@@ -3024,18 +3024,22 @@ extension ReceiverViewController {
     }
 
     private func aboutLinks() -> [SettingsRow] {
-        [
+        var rows: [SettingsRow] = [
             .externalLink(CWL("GitHub 项目"), icon: ("chevron.left.forwardslash.chevron.right", .systemIndigo)) {
                 UIApplication.shared.open(Self.projectURL)
-            },
-            .action(CWL("检查更新"), icon: ("arrow.clockwise.circle.fill", .systemBlue), detail: { [unowned self] in
-                self.checkingForUpdates ? CWL("检查中…") : nil
-            }) { [unowned self] in self.checkForUpdates() },
-            .action(CWL("版本记录"), icon: ("clock.arrow.circlepath", .systemPurple)) { [unowned self] in
-                self.showVersionHistory()
-            },
-            .page(CWL("赞赏与支持"), icon: ("hands.sparkles.fill", .systemOrange)) { ContributionsViewController() }
+            }
         ]
+        // CarDash 集成版关闭了上游版本检查，「检查更新 / 版本记录」入口一并隐藏。
+        if Self.updateChecksEnabled {
+            rows.append(.action(CWL("检查更新"), icon: ("arrow.clockwise.circle.fill", .systemBlue), detail: { [unowned self] in
+                self.checkingForUpdates ? CWL("检查中…") : nil
+            }) { [unowned self] in self.checkForUpdates() })
+            rows.append(.action(CWL("版本记录"), icon: ("clock.arrow.circlepath", .systemPurple)) { [unowned self] in
+                self.showVersionHistory()
+            })
+        }
+        rows.append(.page(CWL("赞赏与支持"), icon: ("hands.sparkles.fill", .systemOrange)) { ContributionsViewController() })
+        return rows
     }
 
     private func usagePage() -> SettingsPageController {
@@ -3079,12 +3083,18 @@ extension ReceiverViewController {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
     }
 
+    /// CarDash 集成版：CarWithin 对照上游仓库（xmz28/CarWithin）的版本检查整体关闭，
+    /// 否则它会拿本 App 的版本去比上游 release，长期弹「有新版本」提醒。
+    private static let updateChecksEnabled = false
+
     private var canAutomaticallyCheckUpdates: Bool {
-        UIApplication.shared.applicationState == .active && !running
+        Self.updateChecksEnabled
+            && UIApplication.shared.applicationState == .active && !running
             && viewIfLoaded?.window != nil && presentedViewController == nil
     }
 
     private func checkForUpdates(manual: Bool = true) {
+        guard Self.updateChecksEnabled else { return }
         guard UIApplication.shared.applicationState == .active, !checkingForUpdates else { return }
         if !manual {
             guard canAutomaticallyCheckUpdates, AppUpdatePolicy().shouldCheck() else { return }
