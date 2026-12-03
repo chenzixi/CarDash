@@ -33,6 +33,7 @@
 		76EAC5BC12E87BC1BB884991 /* ExternalControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C3640C2FA48103C766AA2C9 /* ExternalControllerDriver.swift */; };
 		462BF4144F254DD0918428F9 /* ExternalControllerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 278E948653502D525DCB2237 /* ExternalControllerModels.swift */; };
 		93F065A9840029A85F331CEA /* FarDriverControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 444B266DADC31ED118805974 /* FarDriverControllerDriver.swift */; };
+		A1B2C3D4E5F60718293A4B5C /* APTControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2C3D4E5F60718293A4B5C6D /* APTControllerDriver.swift */; };
 		8B64A3552D30743976FF91B1 /* TelemetrySourceArbiter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49064F65B427A619D6E6D180 /* TelemetrySourceArbiter.swift */; };
 		1B0C7B69C9ECCD9186B5AA4D /* DashboardRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD8D6806AD3229784DC51233 /* DashboardRenderer.swift */; };
 		B90EC9CAAE45372E4207E8F7 /* DiagnosticLogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */; };
@@ -298,6 +299,7 @@
 		0C3640C2FA48103C766AA2C9 /* ExternalControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/ExternalControllerDriver.swift"; sourceTree = "<group>"; };
 		278E948653502D525DCB2237 /* ExternalControllerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalControllerModels.swift"; path = "Sources/NinebotDashCore/Controllers/ExternalControllerModels.swift"; sourceTree = "<group>"; };
 		444B266DADC31ED118805974 /* FarDriverControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "FarDriverControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/FarDriverControllerDriver.swift"; sourceTree = "<group>"; };
+		B2C3D4E5F60718293A4B5C6D /* APTControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "APTControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/APTControllerDriver.swift"; sourceTree = "<group>"; };
 		49064F65B427A619D6E6D180 /* TelemetrySourceArbiter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetrySourceArbiter.swift"; path = "Sources/NinebotDashCore/Controllers/TelemetrySourceArbiter.swift"; sourceTree = "<group>"; };
 		CD8D6806AD3229784DC51233 /* DashboardRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashboardRenderer.swift"; path = "Sources/NinebotDashCore/DashboardRenderer.swift"; sourceTree = "<group>"; };
 		1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiagnosticLogStore.swift"; path = "Sources/NinebotDashCore/DiagnosticLogStore.swift"; sourceTree = "<group>"; };
@@ -591,6 +593,7 @@
 				0C3640C2FA48103C766AA2C9 /* ExternalControllerDriver.swift */,
 				278E948653502D525DCB2237 /* ExternalControllerModels.swift */,
 				444B266DADC31ED118805974 /* FarDriverControllerDriver.swift */,
+				B2C3D4E5F60718293A4B5C6D /* APTControllerDriver.swift */,
 				49064F65B427A619D6E6D180 /* TelemetrySourceArbiter.swift */,
 				CD8D6806AD3229784DC51233 /* DashboardRenderer.swift */,
 				1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */,
@@ -958,6 +961,7 @@
 				76EAC5BC12E87BC1BB884991 /* ExternalControllerDriver.swift in Sources */,
 				462BF4144F254DD0918428F9 /* ExternalControllerModels.swift in Sources */,
 				93F065A9840029A85F331CEA /* FarDriverControllerDriver.swift in Sources */,
+				A1B2C3D4E5F60718293A4B5C /* APTControllerDriver.swift in Sources */,
 				8B64A3552D30743976FF91B1 /* TelemetrySourceArbiter.swift in Sources */,
 				1B0C7B69C9ECCD9186B5AA4D /* DashboardRenderer.swift in Sources */,
 				B90EC9CAAE45372E4207E8F7 /* DiagnosticLogStore.swift in Sources */,
