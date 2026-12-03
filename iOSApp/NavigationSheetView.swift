@@ -46,7 +46,7 @@ struct NavigationSheetView: View {
                 travelPreferencesSection
                 keyConfigurationSection
             }
-            .navigationTitle("高德骑行导航")
+            .navigationTitle("\(controller.mapProvider.shortName)骑行导航")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -56,6 +56,12 @@ struct NavigationSheetView: View {
             .onAppear {
                 showKeySection = !controller.amapKeyConfigured
                 controller.clearNavigationMessages()
+            }
+            .onChange(of: controller.mapProvider) { _ in
+                keyInput = ""
+                searchQuery = ""
+                controller.cancelNavigationSearch(clearResults: true)
+                showKeySection = !controller.amapKeyConfigured
             }
             .onDisappear {
                 searchDebounceTask?.cancel()
@@ -166,7 +172,7 @@ struct NavigationSheetView: View {
             )
 
             if !controller.amapKeyConfigured {
-                Text("请先在下方配置您自己的高德地图 Key，即可搜索地点并规划骑行路线。")
+                Text("请先在下方配置您自己的\(controller.mapProvider.displayName) Key，即可搜索地点并规划骑行路线。")
                     .font(.caption)
                     .foregroundStyle(DS.amber)
             }
@@ -261,6 +267,12 @@ struct NavigationSheetView: View {
 
     private var travelPreferencesSection: some View {
         Section("路线与显示偏好") {
+            Picker("地图服务", selection: $controller.mapProvider) {
+                ForEach(MapServiceProvider.allCases) { provider in
+                    Text(provider.displayName).tag(provider)
+                }
+            }
+
             Picker("骑行路线类型", selection: $controller.navTravelMode) {
                 Text("电动车骑行（推荐）").tag(NavigationTravelMode.electrobike)
                 Text("自行车骑行").tag(NavigationTravelMode.bicycling)
@@ -299,12 +311,12 @@ struct NavigationSheetView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 8) {
                         if showKeyPlain {
-                            TextField("粘贴您的高德地图 Key", text: $keyInput)
+                            TextField(controller.mapProvider.keyFieldTitle, text: $keyInput)
                                 .font(.footnote.monospaced())
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
                         } else {
-                            SecureField("粘贴您的高德地图 Key", text: $keyInput)
+                            SecureField(controller.mapProvider.keyFieldTitle, text: $keyInput)
                                 .font(.footnote.monospaced())
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -355,34 +367,30 @@ struct NavigationSheetView: View {
                     }
 
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("如何准备自己的高德地图 Key（免费）：")
+                        Text("如何准备自己的\(controller.mapProvider.displayName) Key（免费）：")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.primary)
-                        Text("1. 前往高德开放平台控制台，完成个人实名认证并创建应用；")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("2. 点击添加 Key，服务平台务必选择「Web服务」；")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("3. 复制生成的 Key 粘贴到上方保存即可（密钥加密保存在本机，仅在使用高德地图服务时发送给高德）。")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                        ForEach(Array(controller.mapProvider.keySetupSteps.enumerated()), id: \.offset) { index, step in
+                            Text("\(index + 1). \(step)")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.top, 2)
 
                     Button {
-                        if let url = URL(string: "https://console.amap.com/dev/key/app") {
+                        if let url = URL(string: controller.mapProvider.consoleURL) {
                             openURL(url)
                         }
                     } label: {
-                        Label("打开高德开放平台控制台", systemImage: "arrow.up.right.square")
+                        Label("打开\(controller.mapProvider.shortName)开放平台控制台", systemImage: "arrow.up.right.square")
                             .font(.caption.weight(.semibold))
                     }
                 }
                 .padding(.vertical, 4)
             } label: {
                 HStack {
-                    Label("高德地图 Key", systemImage: "key.fill")
+                    Label("\(controller.mapProvider.shortName)地图 Key", systemImage: "key.fill")
                     Spacer()
                     Text(controller.amapKeyConfigured ? "已配置（\(controller.amapKeyMasked)）" : "未配置")
                         .font(.caption.monospaced())
@@ -390,7 +398,7 @@ struct NavigationSheetView: View {
                 }
             }
         } header: {
-            Text("高德地图配置")
+            Text("\(controller.mapProvider.shortName)地图配置")
         }
     }
 

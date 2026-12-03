@@ -41,6 +41,8 @@
 		DF5ED133A0509A6BC54DD46E /* GeneratedWhatsNew.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */; };
 		5ECE4376EEF13A8025EEA451 /* HTTPPreviewServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 25D96F07E19354B21637482D /* HTTPPreviewServer.swift */; };
 		EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */; };
+		AD0000000000000000000111 /* MapServiceProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0000000000000000000112 /* MapServiceProvider.swift */; };
+		AD0000000000000000000113 /* BaiduWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD0000000000000000000114 /* BaiduWebServiceClient.swift */; };
 		915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */; };
 		1B1890B6A78A425A8C0DD160 /* DarkMapTileProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */; };
 		720B6F7B2DE1919F32FEA5A6 /* GeoCoordMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0FD327EF66E516A13C07B9 /* GeoCoordMath.swift */; };
@@ -142,6 +144,8 @@
 		8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeneratedWhatsNew.swift"; path = "Sources/NinebotDashCore/GeneratedWhatsNew.swift"; sourceTree = "<group>"; };
 		25D96F07E19354B21637482D /* HTTPPreviewServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HTTPPreviewServer.swift"; path = "Sources/NinebotDashCore/HTTPPreviewServer.swift"; sourceTree = "<group>"; };
 		A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmapWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/AmapWebServiceClient.swift"; sourceTree = "<group>"; };
+		AD0000000000000000000112 /* MapServiceProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MapServiceProvider.swift"; path = "Sources/NinebotDashCore/Navigation/MapServiceProvider.swift"; sourceTree = "<group>"; };
+		AD0000000000000000000114 /* BaiduWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BaiduWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/BaiduWebServiceClient.swift"; sourceTree = "<group>"; };
 		7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyclingNavigationEngine.swift"; path = "Sources/NinebotDashCore/Navigation/CyclingNavigationEngine.swift"; sourceTree = "<group>"; };
 		72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DarkMapTileProcessor.swift"; path = "Sources/NinebotDashCore/Navigation/DarkMapTileProcessor.swift"; sourceTree = "<group>"; };
 		2A0FD327EF66E516A13C07B9 /* GeoCoordMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeoCoordMath.swift"; path = "Sources/NinebotDashCore/Navigation/GeoCoordMath.swift"; sourceTree = "<group>"; };
@@ -264,6 +268,8 @@
 				8CCF6ED79DA86174D70CA302 /* GeneratedWhatsNew.swift */,
 				25D96F07E19354B21637482D /* HTTPPreviewServer.swift */,
 				A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */,
+				AD0000000000000000000112 /* MapServiceProvider.swift */,
+				AD0000000000000000000114 /* BaiduWebServiceClient.swift */,
 				7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */,
 				72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */,
 				2A0FD327EF66E516A13C07B9 /* GeoCoordMath.swift */,
@@ -450,6 +456,8 @@
 				DF5ED133A0509A6BC54DD46E /* GeneratedWhatsNew.swift in Sources */,
 				5ECE4376EEF13A8025EEA451 /* HTTPPreviewServer.swift in Sources */,
 				EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */,
+				AD0000000000000000000111 /* MapServiceProvider.swift in Sources */,
+				AD0000000000000000000113 /* BaiduWebServiceClient.swift in Sources */,
 				915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */,
 				1B1890B6A78A425A8C0DD160 /* DarkMapTileProcessor.swift in Sources */,
 				720B6F7B2DE1919F32FEA5A6 /* GeoCoordMath.swift in Sources */,
@@ -559,7 +567,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -567,8 +575,8 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.6.3;
-				PRODUCT_BUNDLE_IDENTIFIER = com.zyfzsi.ninebotdash;
+				MARKETING_VERSION = 3.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ninebotdash.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;
@@ -581,7 +589,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 26;
+				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -589,8 +597,8 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.6.3;
-				PRODUCT_BUNDLE_IDENTIFIER = com.zyfzsi.ninebotdash;
+				MARKETING_VERSION = 3.0.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.ninebotdash.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_VERSION = 5.0;

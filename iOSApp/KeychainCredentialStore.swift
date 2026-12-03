@@ -17,6 +17,7 @@ final class KeychainCredentialStore: NinebotCredentialStoreProtocol {
     private let credentialsAccount = "ble_v2_credentials"
     private let profileAccount = "vehicle_profile"
     private let amapKeyAccount = "amap_web_service_key"
+    private let baiduKeyAccount = "baidu_web_service_ak"
 
     func loadCredentials() throws -> NinebotBLECredentials? {
         guard let data = try readItem(account: credentialsAccount) else { return nil }
@@ -60,6 +61,26 @@ final class KeychainCredentialStore: NinebotCredentialStoreProtocol {
 
     func deleteAmapKey() throws {
         try deleteItem(account: amapKeyAccount)
+    }
+
+    func loadBaiduKey() throws -> String? {
+        guard let data = try readItem(account: baiduKeyAccount),
+              let raw = String(data: data, encoding: .utf8) else { return nil }
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    func saveBaiduKey(_ key: String) throws {
+        let cleaned = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let data = cleaned.data(using: .utf8) else {
+            try deleteBaiduKey()
+            return
+        }
+        try writeItem(data: data, account: baiduKeyAccount)
+    }
+
+    func deleteBaiduKey() throws {
+        try deleteItem(account: baiduKeyAccount)
     }
 
     // MARK: - Keychain Primitives

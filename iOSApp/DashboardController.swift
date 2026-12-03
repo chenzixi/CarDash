@@ -67,6 +67,8 @@ private final class RenderPipeline {
     private var batterySettings: BatterySettingsConfig = .default
     private var xiaohaReading: XiaohaBatteryReading?
     private var amapKey: String = ""
+    /// Amap-only key used by the rain-alert weather probe, independent of the selected map provider.
+    private var weatherKey: String = ""
     private var darkMapBackdropEnabled: Bool = true
     private var navSimpleModeEnabled: Bool = false
     private var weatherAlertEnabled: Bool = true
@@ -146,6 +148,7 @@ private final class RenderPipeline {
         xiaohaReading: XiaohaBatteryReading? = nil,
         clearXiaohaReading: Bool = false,
         amapKey: String? = nil,
+        weatherAmapKey: String? = nil,
         darkMapBackdropEnabled: Bool? = nil,
         navSimpleModeEnabled: Bool? = nil,
         weatherAlertEnabled: Bool? = nil,
@@ -176,6 +179,7 @@ private final class RenderPipeline {
                 self.xiaohaReading = xiaohaReading
             }
             if let amapKey { self.amapKey = amapKey }
+            if let weatherAmapKey { self.weatherKey = weatherAmapKey }
             if let darkMapBackdropEnabled { self.darkMapBackdropEnabled = darkMapBackdropEnabled }
             if let navSimpleModeEnabled { self.navSimpleModeEnabled = navSimpleModeEnabled }
             if let weatherAlertEnabled { self.weatherAlertEnabled = weatherAlertEnabled }
@@ -540,13 +544,14 @@ private final class RenderPipeline {
                 }
             }
 
-            // Amap weather + rain alert (Spec §5.2): background refresh every 15 min, same Key as navigation.
+            // Amap weather + rain alert (Spec §5.2): background refresh every 15 min using the Amap key only.
             let weatherGcj = wgsPt.map { GeoCoordMath.wgs84ToGcj02($0) }
-            if !curAmapKey.isEmpty && curWeatherAlert {
-                if let gcj = weatherGcj, weatherService.needsRefresh(key: curAmapKey, gcj02: gcj, uptimeSec: now) {
-                    weatherService.markAttempt(key: curAmapKey, uptimeSec: now)
+            let curWeatherKey: String = lock.withLock { weatherKey }
+            if !curWeatherKey.isEmpty && curWeatherAlert {
+                if let gcj = weatherGcj, weatherService.needsRefresh(key: curWeatherKey, gcj02: gcj, uptimeSec: now) {
+                    weatherService.markAttempt(key: curWeatherKey, uptimeSec: now)
                     let svc = weatherService
-                    let key = curAmapKey
+                    let key = curWeatherKey
                     Task.detached(priority: .utility) {
                         await svc.refresh(key: key, gcj02: gcj)
                     }
@@ -1039,7 +1044,16 @@ final class DashboardController: ObservableObject {
     @Published var bmsTelemetry = BMSTelemetry()
     @Published var discoveredBMSDevices: [BLEDiscoveredDevice] = []
 
-    // Amap cycling navigation state (user-provided Web Service key stored securely in Keychain)
+    // Amap / Baidu cycling navigation state (user-provided Web Service key stored securely in Keychain)
+    @Published var mapProvider: MapServiceProvider = .amap {
+        didSet {
+            UserDefaults.standard.set(mapProvider.rawValue, forKey: "nd_nav_map_provider")
+            guard !isLoadingNavigationConfig, oldValue != mapProvider else { return }
+            tileProcessor.updateClient(activeMapClient)
+            pipeline.update(amapKey: "")
+            reloadActiveMapKey()
+        }
+    }
     @Published var amapKeyConfigured: Bool = false
     @Published var amapKeyMasked: String = "(未配置)"
     @Published var navTravelMode: NavigationTravelMode = .electrobike {
@@ -1080,6 +1094,7 @@ final class DashboardController: ObservableObject {
     @Published var navInfoMessage: String?
 
     private var storedAmapKey: String = ""
+    private var isLoadingNavigationConfig: Bool = false
     private var isReroutingInFlight: Bool = false
     private var activeDestinationPOI: NavigationPOI?
     private var navSessionID: UInt64 = 0
@@ -1090,8 +1105,12 @@ final class DashboardController: ObservableObject {
     private var activeSearchTask: Task<Void, Never>?
     private var activeKeyValidationTask: Task<Void, Never>?
     private let amapClient = AmapWebServiceClient()
+    private let baiduClient = BaiduWebServiceClient()
+    private var activeMapClient: any MapRouteServicing {
+        mapProvider == .baidu ? baiduClient : amapClient
+    }
     private let navEngine = CyclingNavigationEngine()
-    private lazy var tileProcessor = DarkMapTileProcessor(client: amapClient)
+    private lazy var tileProcessor = DarkMapTileProcessor(client: activeMapClient)
 
     private let streamer = NinebotStreamer()
     private let previewServer = HTTPPreviewServer()
@@ -1276,6 +1295,7 @@ final class DashboardController: ObservableObject {
             targetIP: targetIP,
             batterySettings: batterySettings,
             amapKey: storedAmapKey,
+            weatherAmapKey: weatherAmapKeyForPipeline(),
             darkMapBackdropEnabled: navDarkMapBackdropEnabled,
             navSimpleModeEnabled: navSimpleModeEnabled,
             weatherAlertEnabled: weatherAlertEnabled,
@@ -2785,7 +2805,7 @@ final class DashboardController: ObservableObject {
                 : "\(max(5, Int((safeTurnDist / 5.0).rounded()) * 5)) 米"
             return "剩余 \(remDist) · 约 \(remMin) 分钟 · \(turnDist)后\(nextAction)"
         default:
-            return amapKeyConfigured ? "已就绪 · 点击搜索目的地开始骑行导航" : "请先配置您自己的高德地图 Key"
+            return amapKeyConfigured ? "已就绪 · 点击搜索目的地开始骑行导航" : "请先配置您自己的\(mapProvider.displayName) Key"
         }
     }
 
@@ -2806,6 +2826,11 @@ final class DashboardController: ObservableObject {
 
     private func loadStoredNavigationConfig() {
         let d = UserDefaults.standard
+        isLoadingNavigationConfig = true
+        if let savedProvider = d.string(forKey: "nd_nav_map_provider"),
+           let provider = MapServiceProvider(rawValue: savedProvider) {
+            mapProvider = provider
+        }
         if let savedMode = d.string(forKey: "nd_nav_travel_mode"),
            let mode = NavigationTravelMode(rawValue: savedMode) {
             navTravelMode = mode
@@ -2831,15 +2856,60 @@ final class DashboardController: ObservableObject {
                 )
             }
         }
-        if let key = try? credentialStore.loadAmapKey(), !key.isEmpty {
+        isLoadingNavigationConfig = false
+        reloadActiveMapKey()
+    }
+
+    /// Loads the Keychain-stored key of the currently selected map provider into `storedAmapKey`.
+    private func reloadActiveMapKey() {
+        let key = (try? loadMapKey(for: mapProvider)) ?? nil
+        if let key, !key.isEmpty {
             storedAmapKey = key
             amapKeyConfigured = true
             amapKeyMasked = AmapKeyRedactor.mask(key)
+            pipeline.update(amapKey: key)
+        } else {
+            storedAmapKey = ""
+            amapKeyConfigured = false
+            amapKeyMasked = "(未配置)"
+            pipeline.update(amapKey: "")
+        }
+        tileProcessor.clearCache()
+        pipeline.update(amapKey: storedAmapKey, weatherAmapKey: weatherAmapKeyForPipeline())
+    }
+
+    /// Rain-alert weather always runs on Amap, so it needs the Amap key even when Baidu drives navigation.
+    private func weatherAmapKeyForPipeline() -> String {
+        if mapProvider == .amap { return storedAmapKey }
+        let stored: String? = (try? credentialStore.loadAmapKey()) ?? nil
+        return stored ?? ""
+    }
+
+    private func loadMapKey(for provider: MapServiceProvider) throws -> String? {        switch provider {
+        case .amap: return try credentialStore.loadAmapKey()
+        case .baidu: return try credentialStore.loadBaiduKey()
+        }
+    }
+
+    private func saveMapKey(_ key: String, for provider: MapServiceProvider) throws {
+        switch provider {
+        case .amap: try credentialStore.saveAmapKey(key)
+        case .baidu: try credentialStore.saveBaiduKey(key)
+        }
+    }
+
+    private func deleteMapKey(for provider: MapServiceProvider) throws {
+        switch provider {
+        case .amap: try credentialStore.deleteAmapKey()
+        case .baidu: try credentialStore.deleteBaiduKey()
         }
     }
 
     private func uiMessageForNavError(_ error: Error, fallback: String) -> String {
         if let amapErr = error as? AmapNavigationError, let msg = amapErr.errorDescription {
+            return msg
+        }
+        if let baiduErr = error as? BaiduNavigationError, let msg = baiduErr.errorDescription {
             return msg
         }
         return fallback
@@ -2849,15 +2919,23 @@ final class DashboardController: ObservableObject {
         if let amapErr = error as? AmapNavigationError {
             return amapErr.diagnosticCategory
         }
+        if let baiduErr = error as? BaiduNavigationError {
+            return baiduErr.diagnosticCategory
+        }
         return "unexpected_error"
     }
 
     func saveAndValidateAmapKey(_ rawKey: String, completion: ((Bool) -> Void)? = nil) {
+        let provider = mapProvider
+        let client = activeMapClient
         let cleaned = AmapWebServiceClient.normalizedKey(rawKey)
         navErrorMessage = nil
         navInfoMessage = nil
-        guard AmapWebServiceClient.isPlausibleKey(cleaned) else {
-            navErrorMessage = "高德地图 Key 格式无效，请确认已完整复制"
+        let plausible = provider == .baidu
+            ? BaiduWebServiceClient.isPlausibleKey(cleaned)
+            : AmapWebServiceClient.isPlausibleKey(cleaned)
+        guard plausible else {
+            navErrorMessage = "\(provider.displayName) Key 格式无效，请确认已完整复制"
             completion?(false)
             return
         }
@@ -2869,15 +2947,15 @@ final class DashboardController: ObservableObject {
         activeKeyValidationTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await amapClient.validateKey(cleaned)
+                try await client.validateKey(cleaned)
                 guard !Task.isCancelled, self.amapKeyMutationID == mutationID else { return }
                 do {
-                    try credentialStore.saveAmapKey(cleaned)
+                    try saveMapKey(cleaned, for: provider)
                 } catch {
                     guard self.amapKeyMutationID == mutationID else { return }
                     self.isValidatingAmapKey = false
-                    self.navErrorMessage = "保存高德地图 Key 失败，请稍后重试"
-                    self.appendLog("高德地图 Key 本机保存失败（storage_write_error）", category: "NAV")
+                    self.navErrorMessage = "保存\(provider.displayName) Key 失败，请稍后重试"
+                    self.appendLog("\(provider.displayName) Key 本机保存失败（storage_write_error）", category: "NAV")
                     completion?(false)
                     return
                 }
@@ -2888,8 +2966,8 @@ final class DashboardController: ObservableObject {
                 pipeline.update(amapKey: cleaned)
                 tileProcessor.clearCache()
                 isValidatingAmapKey = false
-                navInfoMessage = "高德地图 Key 验证通过并已加密保存"
-                appendLog("高德地图 Key 验证通过并已加密保存", category: "NAV")
+                navInfoMessage = "\(provider.displayName) Key 验证通过并已加密保存"
+                appendLog("\(provider.displayName) Key 验证通过并已加密保存", category: "NAV")
                 completion?(true)
             } catch is CancellationError {
                 guard self.amapKeyMutationID == mutationID else { return }
@@ -2898,14 +2976,15 @@ final class DashboardController: ObservableObject {
             } catch {
                 guard self.amapKeyMutationID == mutationID else { return }
                 isValidatingAmapKey = false
-                navErrorMessage = uiMessageForNavError(error, fallback: "高德地图 Key 验证失败，请稍后重试")
-                appendLog("高德地图 Key 验证失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+                navErrorMessage = uiMessageForNavError(error, fallback: "\(provider.displayName) Key 验证失败，请稍后重试")
+                appendLog("\(provider.displayName) Key 验证失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
                 completion?(false)
             }
         }
     }
 
     func clearAmapKey() {
+        let provider = mapProvider
         amapKeyMutationID &+= 1
         activeKeyValidationTask?.cancel()
         activeKeyValidationTask = nil
@@ -2914,10 +2993,10 @@ final class DashboardController: ObservableObject {
         stopNavigation()
 
         do {
-            try credentialStore.deleteAmapKey()
+            try deleteMapKey(for: provider)
         } catch {
-            navErrorMessage = "清除本机高德地图 Key 失败，请稍后重试"
-            appendLog("清除高德地图 Key 失败（storage_delete_error）", category: "NAV")
+            navErrorMessage = "清除本机\(provider.displayName) Key 失败，请稍后重试"
+            appendLog("清除\(provider.displayName) Key 失败（storage_delete_error）", category: "NAV")
             return
         }
 
@@ -2925,10 +3004,10 @@ final class DashboardController: ObservableObject {
         amapKeyConfigured = false
         amapKeyMasked = "(未配置)"
         navErrorMessage = nil
-        navInfoMessage = "已清除本机保存的高德地图 Key"
+        navInfoMessage = "已清除本机保存的\(provider.displayName) Key"
         pipeline.update(amapKey: "")
         tileProcessor.clearCache()
-        appendLog("已清除本机保存的高德地图 Key", category: "NAV")
+        appendLog("已清除本机保存的\(provider.displayName) Key", category: "NAV")
     }
 
     func searchNavigationSuggestions(_ keywords: String) {
@@ -2949,7 +3028,7 @@ final class DashboardController: ObservableObject {
         activeSearchTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let list = try await amapClient.searchInputTips(key: key, keywords: trimmed, nearGcj02: near)
+                let list = try await activeMapClient.searchInputTips(key: key, keywords: trimmed, nearGcj02: near)
                 guard !Task.isCancelled, self.navSearchRequestID == reqID, !self.storedAmapKey.isEmpty else { return }
                 navSearchResults = list
                 isSearchingNavPOI = false
@@ -2967,7 +3046,7 @@ final class DashboardController: ObservableObject {
     func searchNavigationPlaces(_ keywords: String) {
         let key = storedAmapKey
         guard !key.isEmpty else {
-            navErrorMessage = "请先配置高德地图 Key"
+            navErrorMessage = "请先配置\(mapProvider.displayName) Key"
             return
         }
         let trimmed = keywords.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2986,7 +3065,7 @@ final class DashboardController: ObservableObject {
         activeSearchTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let list = try await amapClient.searchPlaceText(key: key, keywords: trimmed, nearGcj02: near)
+                let list = try await activeMapClient.searchPlaceText(key: key, keywords: trimmed, nearGcj02: near)
                 guard !Task.isCancelled, self.navSearchRequestID == reqID, !self.storedAmapKey.isEmpty else { return }
                 navSearchResults = list
                 isSearchingNavPOI = false
@@ -3000,7 +3079,7 @@ final class DashboardController: ObservableObject {
                 guard self.navSearchRequestID == reqID else { return }
                 isSearchingNavPOI = false
                 navErrorMessage = uiMessageForNavError(error, fallback: "地点搜索失败，请稍后重试")
-                appendLog("高德地点搜索失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+                appendLog("\(mapProvider.shortName)地点搜索失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
             }
         }
     }
@@ -3008,7 +3087,7 @@ final class DashboardController: ObservableObject {
     func startNavigation(to poi: NavigationPOI, autoSwitchTheme: Bool) {
         let key = storedAmapKey
         guard !key.isEmpty else {
-            navErrorMessage = "请先配置高德地图 Key"
+            navErrorMessage = "请先配置\(mapProvider.displayName) Key"
             return
         }
         guard let originGcj = currentRiderGcj02() else {
@@ -3044,7 +3123,7 @@ final class DashboardController: ObservableObject {
         activeRouteTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let route = try await amapClient.planCyclingRoute(
+                let route = try await activeMapClient.planCyclingRoute(
                     key: key,
                     originGcj02: originGcj,
                     destinationGcj02: poi.coordinate,
@@ -3063,7 +3142,8 @@ final class DashboardController: ObservableObject {
                 navInfoMessage = "路线已就绪：\(poi.name)"
                 appendLog(
                     String(
-                        format: "高德%@规划成功：%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                        format: "%@%@规划成功：%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                        mapProvider.shortName,
                         mode.displayName, poi.name, route.totalDistanceMeters, route.totalDurationSeconds, route.steps.count
                     ),
                     category: "NAV"
@@ -3080,7 +3160,7 @@ final class DashboardController: ObservableObject {
                 }
                 isPlanningNavRoute = false
                 navErrorMessage = uiMessageForNavError(error, fallback: "骑行路线规划失败，请稍后重试")
-                appendLog("高德骑行算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+                appendLog("\(mapProvider.shortName)骑行算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
             }
         }
     }
@@ -3098,7 +3178,7 @@ final class DashboardController: ObservableObject {
         isPlanningNavRoute = false
         isReroutingInFlight = false
         navInfoMessage = nil
-        appendLog("已结束高德骑行导航", category: "NAV")
+        appendLog("已结束\(mapProvider.shortName)骑行导航", category: "NAV")
     }
 
     private func handleNavigationArrived(destinationName: String) {
@@ -3144,7 +3224,7 @@ final class DashboardController: ObservableObject {
         activeRouteTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let route = try await amapClient.planCyclingRoute(
+                let route = try await activeMapClient.planCyclingRoute(
                     key: key,
                     originGcj02: originGcj,
                     destinationGcj02: current.destination,

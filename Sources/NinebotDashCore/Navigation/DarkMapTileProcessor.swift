@@ -23,7 +23,7 @@ public final class DarkMapTileProcessor {
     private static let maxConcurrentFetches = 2
 
     private let lock = NSLock()
-    private let client: AmapWebServiceClient
+    private var client: any MapRouteServicing
     private var cache: [String: CachedTile] = [:]
     private var lruOrder: [String] = []
     private var inFlightTasks: [String: Task<Void, Never>] = [:]
@@ -35,8 +35,26 @@ public final class DarkMapTileProcessor {
 
     public var onLog: ((String) -> Void)?
 
-    public init(client: AmapWebServiceClient = AmapWebServiceClient()) {
+    public init(client: any MapRouteServicing = AmapWebServiceClient()) {
         self.client = client
+    }
+
+    /// Swaps the map backend (Amap ↔ Baidu) and drops every cached tinted tile.
+    public func updateClient(_ newClient: any MapRouteServicing) {
+        let tasksToCancel: [Task<Void, Never>] = lock.withLock {
+            generation &+= 1
+            let tasks = Array(inFlightTasks.values)
+            inFlightTasks.removeAll()
+            cache.removeAll()
+            lruOrder.removeAll()
+            failedCooldownUntil.removeAll()
+            activeTile = nil
+            client = newClient
+            return tasks
+        }
+        for t in tasksToCancel {
+            t.cancel()
+        }
     }
 
     public func clearCache() {
@@ -142,7 +160,8 @@ public final class DarkMapTileProcessor {
         let key = cell.cacheKey
         do {
             try Task.checkCancellation()
-            let data = try await client.fetchStaticMapPNG(
+            let activeClient: any MapRouteServicing = lock.withLock { client }
+            let data = try await activeClient.fetchStaticMapPNG(
                 key: apiKey,
                 centerGcj02: cell.center,
                 zoom: cell.zoom,
@@ -180,7 +199,9 @@ public final class DarkMapTileProcessor {
                 return true
             }
             if shouldLog {
-                let category = (error as? AmapNavigationError)?.diagnosticCategory ?? "tile_error"
+                let category = (error as? AmapNavigationError)?.diagnosticCategory
+                    ?? (error as? BaiduNavigationError)?.diagnosticCategory
+                    ?? "tile_error"
                 onLog?("暗黑街道底图加载降级（cell=\(key), code=\(category)）")
             }
         }

@@ -732,11 +732,11 @@ struct ContentView: View {
         let active = controller.isNavigationActive
         let subtitle: String = active
             ? "前往 \(controller.navHUDState.destinationName)"
-            : (controller.amapKeyConfigured ? "已就绪，搜索目的地即可开始" : "需先填写你自己的高德 Key")
+            : (controller.amapKeyConfigured ? "已就绪，搜索目的地即可开始" : "需先填写你自己的\(controller.mapProvider.shortName) Key")
         let buttonTitle = active ? "换地点" : (controller.amapKeyConfigured ? "去哪儿" : "去配置")
         return VStack(alignment: .leading, spacing: 0) {
             ListRow(
-                title: "高德骑行导航",
+                title: "\(controller.mapProvider.shortName)骑行导航",
                 subtitle: subtitle,
                 subtitleColor: active ? DS.textPrimary : DS.textSecondary,
                 subtitleLineLimit: 1,
@@ -1818,10 +1818,10 @@ private struct SettingsSheet: View {
 
                 Section("功能") {
                     SettingsNavRow(
-                        title: "高德骑行导航",
+                        title: "\(controller.mapProvider.shortName)骑行导航",
                         subtitle: controller.amapKeyConfigured
-                            ? "已配置 Key，\(controller.navTravelMode.displayName)"
-                            : "尚未配置高德 Key",
+                            ? "已配置 \(controller.mapProvider.shortName) Key，\(controller.navTravelMode.displayName)"
+                            : "尚未配置\(controller.mapProvider.shortName) Key",
                         icon: "location.north.line.fill",
                         tint: DS.accent,
                         action: onOpenNavigationSettings
