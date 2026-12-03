@@ -398,7 +398,7 @@ public final class BaiduWebServiceClient: MapRouteServicing {
             ))
         }
 
-        guard !steps.isEmpty else {
+        if steps.isEmpty {
             // Baidu occasionally returns a single step without `path`; fall back to a straight connector
             // so navigation still starts instead of hard-failing the whole session.
             if totalDistance > 1.0 {
