@@ -956,7 +956,8 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    /// Opt-in experimental BLE TFT projection trigger (`0x23:0x71`, default OFF -> strictly read-only).    @Published var bleProjectionTriggerEnabled: Bool = false {
+    /// Opt-in experimental BLE TFT projection trigger (`0x23:0x71`, default OFF -> strictly read-only).
+    @Published var bleProjectionTriggerEnabled: Bool = false {
         didSet {
             guard oldValue != bleProjectionTriggerEnabled else { return }
             UserDefaults.standard.set(bleProjectionTriggerEnabled, forKey: "nd_ble_tft_trigger")
