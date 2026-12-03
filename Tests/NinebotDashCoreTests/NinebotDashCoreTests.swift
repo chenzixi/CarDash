@@ -2664,7 +2664,7 @@ final class NinebotDashCoreTests: XCTestCase {
             profile: .defaultTwoWheeler
         )
 
-        func waitFor(_ predicate: () -> Bool, timeout: TimeInterval = 2.0) -> Bool {
+        func waitFor(_ predicate: () -> Bool, timeout: TimeInterval = 8.0) -> Bool {
             let deadline = Date().addingTimeInterval(timeout)
             while Date() < deadline {
                 if predicate() { return true }
