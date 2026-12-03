@@ -219,10 +219,15 @@ struct ContentView: View {
 
                 // 模块二：CarWithin 原样（它自己的设置也在它自己的界面里）
                 if hasVisitedCastTab {
-                    CarWithinModuleView()
-                        .opacity(activeTab == .carWithin ? 1 : 0)
-                        .allowsHitTesting(activeTab == .carWithin)
-                        .accessibilityHidden(activeTab != .carWithin)
+                    CarWithinModuleView(onStarted: {
+                        // CarPlay 这边手动开始投屏 → 停掉 CarDash 的推流（Fail-safe：只在确实在投时停）
+                        if controller.isStreamingToNinebot {
+                            controller.stopNinebotStreaming()
+                        }
+                    })
+                    .opacity(activeTab == .carWithin ? 1 : 0)
+                    .allowsHitTesting(activeTab == .carWithin)
+                    .accessibilityHidden(activeTab != .carWithin)
                 }
             }
             .background(DS.bg.ignoresSafeArea())

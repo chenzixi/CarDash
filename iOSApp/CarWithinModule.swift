@@ -11,23 +11,31 @@
 import SwiftUI
 import UIKit
 
-/// 壳层与 CarWithin 之间的唯一通道：只用于「切到别的 Tab 时停掉这边的会话」。
-/// 不改变模块内部的任何按钮行为。
+/// 壳层与 CarWithin 之间的唯一通道：用于「一边手动开始投屏时，另一边自动停下」。
+/// 只在另一模块真正启动时触发，不改变模块内部任何按钮的行为。
 enum CarWithinModuleBridge {
     fileprivate static weak var controller: ReceiverViewController?
 
-    static var isLoaded: Bool { controller != nil }
+    /// CarWithin 开始投屏时，外壳接住这个回调去停掉 CarDash 那边的推流。
+    static var onModuleStarted: (() -> Void)?
 
-    /// 停止 CarWithin 当前的投屏/连接会话（用于两个模块互斥）。
-    static func stop() {
+    static var isRunning: Bool { controller?.isModuleRunning ?? false }
+
+    /// 停止 CarWithin 当前的投屏/连接会话（仅在它确实在跑时调用，避免无谓地重置界面状态）。
+    static func stopIfRunning() {
+        guard isRunning else { return }
         controller?.stopForModuleSwitch()
     }
 }
 
 struct CarWithinModuleView: View {
+    /// CarWithin 开始投屏时回调（外层用它停掉 CarDash 的推流）。
+    var onStarted: () -> Void = {}
+
     var body: some View {
         CarWithinRootRepresentable()
             .background(Color(uiColor: .systemGroupedBackground))
+            .onAppear { CarWithinModuleBridge.onModuleStarted = onStarted }
     }
 }
 
@@ -35,6 +43,7 @@ private struct CarWithinRootRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UINavigationController {
         let receiver = ReceiverViewController()
         CarWithinModuleBridge.controller = receiver
+        receiver.onModuleStarted = { CarWithinModuleBridge.onModuleStarted?() }
         let navigation = UINavigationController(rootViewController: receiver)
         navigation.navigationBar.prefersLargeTitles = false
         return navigation

@@ -494,7 +494,16 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
     override var prefersHomeIndicatorAutoHidden: Bool { fullscreenContainer != nil }
     private var displayedVideo = false
     private var identity: AccessoryIdentity?
-    private var running = false
+    /// CarDash 壳层回调：本模块真正开始投屏时通知外层（用于让另一个模块停下来）。
+    var onModuleStarted: (() -> Void)?
+    /// CarDash 壳层查询：本模块当前是否在跑投屏。
+    var isModuleRunning: Bool { running }
+
+    private var running = false {
+        didSet {
+            if running, !oldValue { onModuleStarted?() }
+        }
+    }
     private var checkingForUpdates = false
     private var updateCheckTask: Task<Void, Never>?
     private var updateTimer: Timer?

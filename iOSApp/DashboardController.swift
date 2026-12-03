@@ -1470,6 +1470,8 @@ final class DashboardController: ObservableObject {
     }
 
     func startNinebotStreaming() {
+        // CarDash 这边手动开始投屏 → 先停掉 CarWithin 那边的 CarPlay 会话（它会抢同一块仪表屏）。
+        CarWithinModuleBridge.stopIfRunning()
         refreshLocalIP()
         let cleanedIP = targetIP.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanedIP.isEmpty || dashboardModel.brand == .zeeho else {
