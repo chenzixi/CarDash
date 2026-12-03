@@ -255,6 +255,9 @@
 		D45EDEFC48ABD755AE10B169 /* ikcp.c in Sources */ = {isa = PBXBuildFile; fileRef = 80223FFE58BE8763D2015174 /* ikcp.c */; };
 		F31A9D1180EC4930A1D2301D /* DLSecp256k1.c in Sources */ = {isa = PBXBuildFile; fileRef = A067A8DC96CC7087063E2BBF /* DLSecp256k1.c */; };
 		5C96E9AA4FC6E3C96C397EEA /* TDSCarKitCrypto.c in Sources */ = {isa = PBXBuildFile; fileRef = B077FC145701728E96EBA2E8 /* TDSCarKitCrypto.c */; };
+		2464E1C8072FA31135BF96C1 /* certificate.p7b in Resources */ = {isa = PBXBuildFile; fileRef = 92B659B853C03EE2F5BB6541 /* certificate.p7b */; };
+		AE41CF604357C15453DA1A75 /* leaf.cer in Resources */ = {isa = PBXBuildFile; fileRef = DD320BC39FC439778AA1C179 /* leaf.cer */; };
+		957D2AB0DDB96AC25F45F3C4 /* private.x963 in Resources */ = {isa = PBXBuildFile; fileRef = 8AA392E51815A1F05E001BEA /* private.x963 */; };
 		DF751493D06F2D2C84465EC1 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 7C88A786EF482936DB4EB5EF /* Localizable.xcstrings */; };
 		3101520A2D13BFA68680508A /* Receiver.en.html in Resources */ = {isa = PBXBuildFile; fileRef = 94D9550FBF56BF3B6AAC0CCB /* Receiver.en.html */; };
 		1EBCBA4FA7F7295AC21A46E0 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = E4A39D5DBF37A0D80B0DA61C /* InfoPlist.strings */; };
@@ -524,6 +527,9 @@
 		10D6C8C0F523F44482E3320D /* uECC.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "uECC.h"; path = "iOSApp/CarWithin/Crypto/Vendor/micro-ecc/uECC.h"; sourceTree = "<group>"; };
 		774205CAAE93934156B52ADB /* uECC_vli.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "uECC_vli.h"; path = "iOSApp/CarWithin/Crypto/Vendor/micro-ecc/uECC_vli.h"; sourceTree = "<group>"; };
 		E659E951482C4C74F6FFC145 /* TDSCarKitCrypto.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "TDSCarKitCrypto.h"; path = "iOSApp/CarWithin/Crypto/include/TDSCarKitCrypto.h"; sourceTree = "<group>"; };
+		92B659B853C03EE2F5BB6541 /* certificate.p7b */ = {isa = PBXFileReference; lastKnownFileType = file; name = "certificate.p7b"; path = "iOSApp/CarWithin/Resources/BundledIdentity/certificate.p7b"; sourceTree = "<group>"; };
+		DD320BC39FC439778AA1C179 /* leaf.cer */ = {isa = PBXFileReference; lastKnownFileType = file; name = "leaf.cer"; path = "iOSApp/CarWithin/Resources/BundledIdentity/leaf.cer"; sourceTree = "<group>"; };
+		8AA392E51815A1F05E001BEA /* private.x963 */ = {isa = PBXFileReference; lastKnownFileType = file; name = "private.x963"; path = "iOSApp/CarWithin/Resources/BundledIdentity/private.x963"; sourceTree = "<group>"; };
 		7C88A786EF482936DB4EB5EF /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; name = "Localizable.xcstrings"; path = "iOSApp/CarWithin/Resources/Localization/Localizable.xcstrings"; sourceTree = "<group>"; };
 		94D9550FBF56BF3B6AAC0CCB /* Receiver.en.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; name = "Receiver.en.html"; path = "iOSApp/CarWithin/Resources/Localization/Receiver.en.html"; sourceTree = "<group>"; };
 		E4A39D5DBF37A0D80B0DA61C /* InfoPlist.strings */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "InfoPlist.strings"; path = "iOSApp/CarWithin/Resources/Localization/en.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
@@ -823,6 +829,9 @@
 				10D6C8C0F523F44482E3320D /* uECC.h */,
 				774205CAAE93934156B52ADB /* uECC_vli.h */,
 				E659E951482C4C74F6FFC145 /* TDSCarKitCrypto.h */,
+				92B659B853C03EE2F5BB6541 /* certificate.p7b */,
+				DD320BC39FC439778AA1C179 /* leaf.cer */,
+				8AA392E51815A1F05E001BEA /* private.x963 */,
 				7C88A786EF482936DB4EB5EF /* Localizable.xcstrings */,
 				94D9550FBF56BF3B6AAC0CCB /* Receiver.en.html */,
 				E4A39D5DBF37A0D80B0DA61C /* InfoPlist.strings */,
@@ -902,6 +911,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				2CA16B31FED43AAEFC452DCE /* Assets.xcassets in Resources */,
+				2464E1C8072FA31135BF96C1 /* certificate.p7b in Resources */,
+				AE41CF604357C15453DA1A75 /* leaf.cer in Resources */,
+				957D2AB0DDB96AC25F45F3C4 /* private.x963 in Resources */,
 				DF751493D06F2D2C84465EC1 /* Localizable.xcstrings in Resources */,
 				3101520A2D13BFA68680508A /* Receiver.en.html in Resources */,
 				1EBCBA4FA7F7295AC21A46E0 /* InfoPlist.strings in Resources */,
@@ -1217,7 +1229,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -1246,7 +1258,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
