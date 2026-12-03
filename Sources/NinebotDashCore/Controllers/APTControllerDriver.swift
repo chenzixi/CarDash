@@ -135,7 +135,10 @@ public final class APTFrameAccumulator {
 public final class APTControllerDriver: ExternalControllerDriver {
     public let kind: ExternalControllerKind = .aptLegacy
 
-    public var bleProfile: ControllerBLEProfile { APTBLEConstants.bleProfileStatic }
+    /// Shared profile used by the registry for scanning / candidate service lookup.
+    public static let bleProfileStatic: ControllerBLEProfile = APTBLEConstants.bleProfileStatic
+
+    public var bleProfile: ControllerBLEProfile { Self.bleProfileStatic }
 
     private let accumulator = APTFrameAccumulator()
     private var probeAttempts = 0
@@ -290,7 +293,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
         }
 
         let currentFaults = u16LE(f, 19)
-        t.faultFlags = currentFaults
+        t.faultFlags = UInt16(truncatingIfNeeded: currentFaults)
 
         if updated {
             applyPower(into: &t)
