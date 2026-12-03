@@ -36,7 +36,9 @@ struct ExternalControllerSettingsView: View {
                 if cfg.enabled {
                     connectionSection
                     deviceSelectionSection
-                    speedCalibrationSection
+                    if cfg.kind != .aptLegacy {
+                        speedCalibrationSection
+                    }
                     guideSection
                 }
             }
@@ -135,36 +137,44 @@ struct ExternalControllerSettingsView: View {
                     .foregroundStyle(DS.accentText)
             }
 
-            Toggle(isOn: Binding(
-                get: { cfg.useControllerSpeed },
-                set: { v in
-                    var next = cfg
-                    next.useControllerSpeed = v
-                    controller.updateExternalControllerConfig(next)
-                }
-            )) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("使用控制器实时车速")
-                    Text("关闭后车速改用九号蓝牙或手机测速，仍保留实时功率与电压")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
+            if cfg.kind == .aptLegacy {
+                Text("APT 旧版协议目前只解析电压、母线电流、实时功率、控制器/电机温度与档位；车速仍由九号蓝牙或手机测速提供，不接管车速显示。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
-            if cfg.useControllerSpeed {
+            if cfg.kind != .aptLegacy {
                 Toggle(isOn: Binding(
-                    get: { cfg.imuLeadCompensationEnabled },
+                    get: { cfg.useControllerSpeed },
                     set: { v in
                         var next = cfg
-                        next.imuLeadCompensationEnabled = v
+                        next.useControllerSpeed = v
                         controller.updateExternalControllerConfig(next)
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("加速防延迟补偿")
-                        Text("默认关闭。仅在感觉起步或刹车明显滞后时开启，正常情况下开启可能导致急加速表显偏高")
+                        Text("使用控制器实时车速")
+                        Text("关闭后车速改用九号蓝牙或手机测速，仍保留实时功率与电压")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                    }
+                }
+
+                if cfg.useControllerSpeed {
+                    Toggle(isOn: Binding(
+                        get: { cfg.imuLeadCompensationEnabled },
+                        set: { v in
+                            var next = cfg
+                            next.imuLeadCompensationEnabled = v
+                            controller.updateExternalControllerConfig(next)
+                        }
+                    )) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("加速防延迟补偿")
+                            Text("默认关闭。仅在感觉起步或刹车明显滞后时开启，正常情况下开启可能导致急加速表显偏高")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

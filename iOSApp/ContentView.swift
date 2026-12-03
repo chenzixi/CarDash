@@ -945,7 +945,13 @@ struct ContentView: View {
             }
         }()
         let subtitle: String = {
-            if controller.controllerState.isConnected { return controller.controllerState.statusText }
+            if controller.controllerState.isConnected {
+                let t = controller.controllerTelemetry
+                if let watts = t.powerWatts {
+                    return "\(controller.controllerState.statusText) · 功率 \(TelemetrySnapshot.formatPower(watts))"
+                }
+                return controller.controllerState.statusText
+            }
             if !cfg.isDeviceConfigured { return "尚未选择控制器，点此扫描" }
             if let summary = cfg.lastAutoSyncedSummary, !summary.isEmpty { return "已同步：\(summary)" }
             return controller.controllerState.statusText

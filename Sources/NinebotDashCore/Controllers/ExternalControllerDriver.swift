@@ -73,6 +73,8 @@ public enum ExternalControllerRegistry {
         switch kind {
         case .fardriver:
             return FarDriverControllerDriver()
+        case .aptLegacy:
+            return APTControllerDriver()
         }
     }
 
@@ -80,6 +82,8 @@ public enum ExternalControllerRegistry {
         switch kind {
         case .fardriver:
             return FarDriverControllerDriver.bleProfileStatic
+        case .aptLegacy:
+            return APTControllerDriver.bleProfileStatic
         }
     }
 

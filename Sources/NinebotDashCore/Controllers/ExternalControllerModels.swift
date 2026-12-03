@@ -9,30 +9,35 @@ import Foundation
 /// `ExternalControllerDriver` implementation in `ExternalControllerRegistry`.
 public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case fardriver = "fardriver"
+    case aptLegacy = "apt-legacy"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .fardriver: return "远驱控制器"
+        case .aptLegacy: return "APT 控制器"
         }
     }
 
     public var shortBadge: String {
         switch self {
         case .fardriver: return "远驱蓝牙"
+        case .aptLegacy: return "APT 蓝牙"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .fardriver: return "支持主流远驱型号实时车速、功率、电压与参数自动读取"
+        case .aptLegacy: return "支持 APT 旧版协议（T300 / T400 / T500 等直上款）实时电压、母线电流、功率与温度；只读不改参数"
         }
     }
 
     public var supportsAutoReadParams: Bool {
         switch self {
         case .fardriver: return true
+        case .aptLegacy: return false
         }
     }
 }
