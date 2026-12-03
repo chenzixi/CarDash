@@ -1923,6 +1923,14 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.antiPreemptKeepalive) {
                         SettingsLabel(title: "防官方投屏抢屏", subtitle: "停车时保持画面持续刷新，避免后台「九号出行」抢回画面", icon: "shield.lefthalf.filled", tint: DS.amber)
                     }
+                    Toggle(isOn: $controller.autoConnectOnLaunch) {
+                        SettingsLabel(
+                            title: "打开 App 自动连接车机",
+                            subtitle: "启动后自动寻找仪表并开始投屏，省掉手动点「开始投屏」",
+                            icon: "bolt.badge.clock.fill",
+                            tint: DS.green
+                        )
+                    }
                 } header: {
                     Text("仪表与投屏")
                 }

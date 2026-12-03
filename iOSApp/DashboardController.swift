@@ -947,8 +947,16 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    /// Opt-in experimental BLE TFT projection trigger (`0x23:0x71`, default OFF -> strictly read-only).
-    @Published var bleProjectionTriggerEnabled: Bool = false {
+    /// Auto-start casting as soon as the app is opened (default ON): no need to tap 「开始投屏」.
+    @Published var autoConnectOnLaunch: Bool = true {
+        didSet {
+            guard oldValue != autoConnectOnLaunch else { return }
+            UserDefaults.standard.set(autoConnectOnLaunch, forKey: "nd_auto_connect_on_launch")
+            appendLog("打开 App 自动连接车机：\(autoConnectOnLaunch ? "已开启" : "已关闭")", category: "NINEBOT")
+        }
+    }
+
+    /// Opt-in experimental BLE TFT projection trigger (`0x23:0x71`, default OFF -> strictly read-only).    @Published var bleProjectionTriggerEnabled: Bool = false {
         didSet {
             guard oldValue != bleProjectionTriggerEnabled else { return }
             UserDefaults.standard.set(bleProjectionTriggerEnabled, forKey: "nd_ble_tft_trigger")
@@ -1249,6 +1257,9 @@ final class DashboardController: ObservableObject {
         if d.object(forKey: "nd_auto_cast_on_dash_wifi") != nil {
             autoConnectAndCastOnDashboardWiFi = d.bool(forKey: "nd_auto_cast_on_dash_wifi")
         }
+        if d.object(forKey: "nd_auto_connect_on_launch") != nil {
+            autoConnectOnLaunch = d.bool(forKey: "nd_auto_connect_on_launch")
+        }
         if !d.bool(forKey: "nd_ble_tft_mode_v2_default01") {
             bleProjectionMode = .simpleNavi
             d.set(NinebotTFTProjectionMode.simpleNavi.rawValue, forKey: "nd_ble_tft_mode")
@@ -1319,6 +1330,34 @@ final class DashboardController: ObservableObject {
         pipeline.startTimer(fps: targetFps)
         if inBackground {
             pipeline.setPaused(true)
+        }
+        scheduleLaunchAutoConnect()
+    }
+
+    private var launchAutoConnectTask: Task<Void, Never>?
+
+    /// 「打开 App 自动连接车机」：启动后稍等 1.2s（等 Wi-Fi 与首帧就绪），自动开始投屏。
+    private func scheduleLaunchAutoConnect() {
+        guard autoConnectOnLaunch else { return }
+        guard !isStreamingToNinebot else { return }
+        launchAutoConnectTask?.cancel()
+        launchAutoConnectTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            guard !Task.isCancelled, let self else { return }
+            guard self.autoConnectOnLaunch, !self.isStreamingToNinebot else { return }
+            if self.dashboardModel.brand == .zeeho {
+                guard LocalNetworkAddress.wifiIPv4() != nil else {
+                    self.appendLog("启动自动连接：手机未连 Wi-Fi，跳过自动投屏", category: "NINEBOT")
+                    return
+                }
+                self.appendLog("启动自动连接：开始寻找极核仪表并投屏", category: "NINEBOT")
+                self.startNinebotStreaming()
+            } else if self.detectedDashboardWiFi != nil {
+                self.appendLog("启动自动连接：已检测到仪表 Wi-Fi，开始投屏", category: "NINEBOT")
+                self.startNinebotStreaming()
+            } else {
+                self.appendLog("启动自动连接：未检测到仪表 Wi-Fi，等待手动连接", category: "NINEBOT")
+            }
         }
     }
 
