@@ -3839,7 +3839,8 @@ final class NinebotDashCoreTests: XCTestCase {
     }
 
     func testFarDriverScannerFilteringImuLeadCompensationAndNinebotYieldMode() throws {
-        // 1. Scanner false-positive filtering: CONTROLDM359 matches, while ANT BMS / APT / LED with FFE0 do NOT
+        // 1. Scanner false-positive filtering: CONTROLDM359 matches, APT matches the APT driver,
+        //    while ANT BMS / LED / Yadea with FFE0 do NOT match any controller.
         let fdDevice = BLEDiscoveredDevice(id: "1", name: "CONTROLDM359", rssi: -68, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
         let yqDevice = BLEDiscoveredDevice(id: "2", name: "YuanQuFOC680", rssi: -60, advertisesNUS: false, advertisedServiceUUIDs: [])
         let antBms = BLEDiscoveredDevice(id: "3", name: "ANT@BLE24AAUB-NC28", rssi: -65, advertisesNUS: false, advertisedServiceUUIDs: ["FFE0"])
@@ -3849,7 +3850,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: fdDevice), .fardriver)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: yqDevice), .fardriver)
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: antBms))
-        XCTAssertNil(ExternalControllerRegistry.matchedKind(for: aptCtrl))
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptCtrl), .aptLegacy)
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: ledStrip))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: yadea))
 
