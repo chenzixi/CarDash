@@ -431,6 +431,7 @@ struct ContentView: View {
         }
         .overlay(Capsule(style: .continuous).stroke(DS.border.opacity(0.9), lineWidth: 0.8))
         .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+        .frame(maxWidth: 340)
         .padding(.horizontal, 24)
         .padding(.top, 4)
         .padding(.bottom, 6)
