@@ -94,8 +94,8 @@ private struct PanelWindowAppearance: UIViewRepresentable {
 
 // MARK: - Home
 
-/// 底部 Tab 只分两个大模块：CarDash（自绘仪表）与 CarWithin（CarPlay 投屏）。
-/// 两个模块各自的设置、主题、按钮都留在自己的模块里。
+/// 底部 Tab 只分两个大模块：CarDash（自绘仪表）与 CarPlay（CarWithin 的 CarPlay 投屏）。
+/// 两个模块各自的设置、主题、按钮都留在自己的模块里，切换 Tab 不干预任何连接。
 private enum AppTab: String, CaseIterable, Identifiable {
     case carDash
     case carWithin
@@ -105,13 +105,13 @@ private enum AppTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .carDash: return "CarDash"
-        case .carWithin: return "CarWithin"
+        case .carWithin: return "CarPlay"
         }
     }
 
     var iconName: String {
         switch self {
-        case .carDash: return "bolt.car.fill"
+        case .carDash: return "speedometer"
         case .carWithin: return "airplayvideo"
         }
     }
@@ -163,17 +163,11 @@ struct ContentView: View {
     @State private var exportedShareItem: ShareableURL?
     @State private var homeViewportHeight: CGFloat = 0
 
-    /// 切换底部大模块。两个模块互斥：进 CarWithin 停 CarDash 推流，回 CarDash 停 CarWithin 会话。
+    /// 切换底部大模块。只切界面，不动任何连接与投屏状态。
     private func selectTab(_ tab: AppTab) {
         guard activeTab != tab else { return }
-        switch tab {
-        case .carWithin:
+        if tab == .carWithin {
             hasVisitedCastTab = true
-            if controller.isStreamingToNinebot {
-                controller.stopNinebotStreaming()
-            }
-        case .carDash:
-            CarWithinModuleBridge.stop()
         }
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
