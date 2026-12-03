@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>3.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>2</string>
+	<string>3</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
@@ -55,5 +55,25 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_airplay._tcp</string>
+		<string>_tds-carkit._tcp</string>
+		<string>_carplay-ctrl._tcp</string>
+		<string>_EasyConn._tcp</string>
+	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>用于扫描仪表配对二维码（CarWithin 投屏模块）。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>用于把 Siri 与通话语音回传到 iPhone（CarWithin 投屏模块）。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>仅在你选择保存收款码时把图片写入相册（CarWithin 投屏模块）。</string>
+	<key>TDSWiFiNameDetection</key>
+	<string>NO</string>
 </dict>
 </plist>

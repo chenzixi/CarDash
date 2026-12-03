@@ -42,6 +42,52 @@ def collect_resource_files(rel_root: str) -> list[str]:
     return sorted(out)
 
 
+def collect_c_sources(rel_root: str) -> list[str]:
+    """Objective-C / C implementation files (compiled into the app target)."""
+    base = os.path.join(ROOT, rel_root)
+    if not os.path.isdir(base):
+        return []
+    out = []
+    for dirpath, _, filenames in os.walk(base):
+        for f in filenames:
+            if f.endswith((".m", ".mm", ".c")):
+                full = os.path.join(dirpath, f)
+                rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
+                out.append(rel)
+    return sorted(out)
+
+
+def collect_headers(rel_root: str) -> list[str]:
+    base = os.path.join(ROOT, rel_root)
+    if not os.path.isdir(base):
+        return []
+    out = []
+    for dirpath, _, filenames in os.walk(base):
+        for f in filenames:
+            if f.endswith((".h", ".hpp")):
+                full = os.path.join(dirpath, f)
+                rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
+                out.append(rel)
+    return sorted(out)
+
+
+def collect_extra_resources(rel_root: str) -> list[str]:
+    """Any non-source bundle resource (xaassets, xcstrings, strings, json, html...)."""
+    base = os.path.join(ROOT, rel_root)
+    if not os.path.isdir(base):
+        return []
+    out = []
+    skip = (".swift", ".m", ".mm", ".c", ".h", ".hpp", ".md", ".txt")
+    for dirpath, _, filenames in os.walk(base):
+        for f in filenames:
+            if f.endswith(skip):
+                continue
+            full = os.path.join(dirpath, f)
+            rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
+            out.append(rel)
+    return sorted(out)
+
+
 def collect_legal_files() -> list[str]:
     out = []
     for name in ("LICENSE", "NOTICE"):
@@ -54,6 +100,9 @@ core_files = collect_swift_sources("Sources/NinebotDashCore")
 core_resources = collect_resource_files("Sources/NinebotDashCore/Resources")
 legal_files = collect_legal_files()
 ios_files = collect_swift_sources("iOSApp")
+objc_files = collect_c_sources("iOSApp")
+header_files = collect_headers("iOSApp/CarWithin")
+cw_resources = collect_extra_resources("iOSApp/CarWithin/Resources")
 all_sources = core_files + ios_files
 
 # IDs
@@ -124,6 +173,61 @@ for path in core_resources:
     )
     resource_build_ids.append(f"\t\t\t\t{bfile} /* {name} in Resources */,")
     core_children.append(f"\t\t\t\t{fref} /* {name} */,")
+
+for path in objc_files:
+    name = os.path.basename(path)
+    fref = uid(f"fileref:{path}")
+    bfile = uid(f"buildfile:{path}")
+    if name.endswith(".m"):
+        ftype = "sourcecode.c.objc"
+    elif name.endswith(".mm"):
+        ftype = "sourcecode.cpp.objcpp"
+    else:
+        ftype = "sourcecode.c.c"
+    file_refs.append(
+        f'\t\t{fref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = {ftype}; name = "{name}"; path = "{path}"; sourceTree = "<group>"; }};'
+    )
+    build_files.append(
+        f"\t\t{bfile} /* {name} in Sources */ = {{isa = PBXBuildFile; fileRef = {fref} /* {name} */; }};"
+    )
+    source_build_ids.append(f"\t\t\t\t{bfile} /* {name} in Sources */,")
+    ios_children.append(f"\t\t\t\t{fref} /* {name} */,")
+
+for path in header_files:
+    name = os.path.basename(path)
+    fref = uid(f"fileref:{path}")
+    file_refs.append(
+        f'\t\t{fref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "{name}"; path = "{path}"; sourceTree = "<group>"; }};'
+    )
+    ios_children.append(f"\t\t\t\t{fref} /* {name} */,")
+
+for path in cw_resources:
+    name = os.path.basename(path)
+    fref = uid(f"fileref:{path}")
+    bfile = uid(f"buildfile:{path}")
+    lower = name.lower()
+    if lower.endswith(".png"):
+        ftype = "image.png"
+    elif lower.endswith((".jpg", ".jpeg")):
+        ftype = "image.jpeg"
+    elif lower.endswith(".xcstrings"):
+        ftype = "text.json.xcstrings"
+    elif lower.endswith(".strings"):
+        ftype = "text.plist.strings"
+    elif lower.endswith(".json"):
+        ftype = "text.json"
+    elif lower.endswith(".html"):
+        ftype = "text.html"
+    else:
+        ftype = "file"
+    file_refs.append(
+        f'\t\t{fref} /* {name} */ = {{isa = PBXFileReference; lastKnownFileType = {ftype}; name = "{name}"; path = "{path}"; sourceTree = "<group>"; }};'
+    )
+    build_files.append(
+        f"\t\t{bfile} /* {name} in Resources */ = {{isa = PBXBuildFile; fileRef = {fref} /* {name} */; }};"
+    )
+    resource_build_ids.append(f"\t\t\t\t{bfile} /* {name} in Resources */,")
+    ios_children.append(f"\t\t\t\t{fref} /* {name} */,")
 
 legal_children = []
 for path in legal_files:
@@ -324,7 +428,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildSettings = {{
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -336,6 +440,13 @@ pbxproj = f"""// !$*UTF8*$!
 				PRODUCT_BUNDLE_IDENTIFIER = com.ninebotdash.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "iOSApp/CarWithin/App/TDSCarKit-Bridging-Header.h";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/iOSApp/CarWithin/App",
+					"$(SRCROOT)/iOSApp/CarWithin/Crypto/include",
+					"$(SRCROOT)/iOSApp/CarWithin/Crypto/Vendor/micro-ecc",
+				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			}};
@@ -346,7 +457,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildSettings = {{
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -358,6 +469,13 @@ pbxproj = f"""// !$*UTF8*$!
 				PRODUCT_BUNDLE_IDENTIFIER = com.ninebotdash.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_OBJC_BRIDGING_HEADER = "iOSApp/CarWithin/App/TDSCarKit-Bridging-Header.h";
+				HEADER_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/iOSApp/CarWithin/App",
+					"$(SRCROOT)/iOSApp/CarWithin/Crypto/include",
+					"$(SRCROOT)/iOSApp/CarWithin/Crypto/Vendor/micro-ecc",
+				);
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			}};

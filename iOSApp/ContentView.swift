@@ -135,6 +135,15 @@ struct ContentView: View {
     @State private var copiedLogHint = false
     @State private var exportedShareItem: ShareableURL?
     @State private var homeViewportHeight: CGFloat = 0
+    @State private var showCarWithinModule = false
+
+    /// 进入 CarWithin 大模块。两个模块互斥：进投屏模块前先把 CarDash 自己的推流停掉。
+    private func enterCarWithinModule() {
+        if controller.isStreamingToNinebot {
+            controller.stopNinebotStreaming()
+        }
+        showCarWithinModule = true
+    }
 
     private func switchPrimaryTab(_ tab: HomePrimaryTab) {
         let changed = primaryTab != tab
@@ -208,6 +217,9 @@ struct ContentView: View {
                 }
                 .ignoresSafeArea()
             }
+            .fullScreenCover(isPresented: $showCarWithinModule) {
+                CarWithinModuleView(onClose: { showCarWithinModule = false })
+            }
             .tint(DS.accent)
 
             if controller.showWelcomeNotice {
@@ -255,6 +267,24 @@ struct ContentView: View {
 
     private var topPrimaryTabBar: some View {
         HStack(alignment: .center, spacing: 10) {
+            Button {
+                enterCarWithinModule()
+            } label: {
+                Image(systemName: "airplayvideo")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(DS.accentText)
+                    .frame(width: 44, height: 44)
+                    .background(DS.surfaceHigh)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
+                            .stroke(DS.accent.opacity(0.38), lineWidth: 1)
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressableButtonStyle())
+            .accessibilityLabel("进入 CarWithin 投屏模块")
+
             HStack(spacing: 4) {
                 ForEach(HomePrimaryTab.allCases) { tab in
                     let isSelected = primaryTab == tab
