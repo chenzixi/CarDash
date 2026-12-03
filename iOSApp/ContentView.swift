@@ -94,25 +94,30 @@ private struct PanelWindowAppearance: UIViewRepresentable {
 
 // MARK: - Home
 
-private enum HomePrimaryTab: String, CaseIterable, Identifiable {
-    case dashboard
+/// 底部 Tab 分模块：车辆（CarDash 自绘仪表）、投屏（CarWithin）、主题、设置。
+private enum AppTab: String, CaseIterable, Identifiable {
+    case vehicle
+    case cast
     case themes
+    case settings
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .dashboard: return "仪表"
+        case .vehicle: return "车辆"
+        case .cast: return "投屏"
         case .themes: return "主题"
+        case .settings: return "设置"
         }
     }
 
-    func iconName(isSelected: Bool) -> String {
+    var iconName: String {
         switch self {
-        case .dashboard:
-            return "speedometer"
-        case .themes:
-            return isSelected ? "paintpalette.fill" : "paintpalette"
+        case .vehicle: return "bolt.car.fill"
+        case .cast: return "airplayvideo"
+        case .themes: return "paintpalette.fill"
+        case .settings: return "gearshape.fill"
         }
     }
 }
@@ -121,10 +126,10 @@ struct ContentView: View {
     @Environment(\.openURL) private var openURL
     @StateObject private var controller = DashboardController()
     @AppStorage("nd_panel_appearance") private var panelAppearance = PanelAppearance.system
-    @State private var primaryTab: HomePrimaryTab = .dashboard
+    @State private var activeTab: AppTab = .vehicle
     @State private var hasVisitedThemesTab = false
-    @Namespace private var primaryTabNamespace
-    @State private var showSettings = false
+    @State private var hasVisitedCastTab = false
+    @Namespace private var tabNamespace
     @State private var showBLESettings = false
     @State private var showControllerSettings = false
     @State private var showBatterySettings = false
@@ -135,69 +140,79 @@ struct ContentView: View {
     @State private var copiedLogHint = false
     @State private var exportedShareItem: ShareableURL?
     @State private var homeViewportHeight: CGFloat = 0
-    @State private var showCarWithinModule = false
 
-    /// 进入 CarWithin 大模块。两个模块互斥：进投屏模块前先把 CarDash 自己的推流停掉。
-    private func enterCarWithinModule() {
-        if controller.isStreamingToNinebot {
-            controller.stopNinebotStreaming()
+    /// 切换底部模块。两个大模块互斥：进入投屏模块停掉 CarDash 推流，离开投屏模块停掉 CarWithin 会话。
+    private func selectTab(_ tab: AppTab) {
+        guard activeTab != tab else { return }
+        let previous = activeTab
+        switch tab {
+        case .cast:
+            hasVisitedCastTab = true
+            if controller.isStreamingToNinebot {
+                controller.stopNinebotStreaming()
+            }
+        case .vehicle, .themes, .settings:
+            if previous == .cast {
+                CarWithinModuleBridge.stop()
+            }
         }
-        showCarWithinModule = true
-    }
-
-    private func switchPrimaryTab(_ tab: HomePrimaryTab) {
-        let changed = primaryTab != tab
         if tab == .themes {
             hasVisitedThemesTab = true
         }
-        if changed {
-            UISelectionFeedbackGenerator().selectionChanged()
-        }
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-            primaryTab = tab
+        UISelectionFeedbackGenerator().selectionChanged()
+        withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
+            activeTab = tab
         }
     }
 
     var body: some View {
         ZStack {
-            VStack(spacing: 0) {
-                topPrimaryTabBar
+            ZStack {
+                dashboardPage
+                    .opacity(activeTab == .vehicle ? 1 : 0)
+                    .allowsHitTesting(activeTab == .vehicle)
+                    .accessibilityHidden(activeTab != .vehicle)
 
-                ZStack {
-                    dashboardPage
-                        .opacity(primaryTab == .dashboard ? 1 : 0)
-                        .allowsHitTesting(primaryTab == .dashboard)
-                        .accessibilityHidden(primaryTab != .dashboard)
+                if hasVisitedThemesTab || activeTab == .themes {
+                    ThemeGalleryView(
+                        controller: controller,
+                        isActiveTab: activeTab == .themes
+                    )
+                    .opacity(activeTab == .themes ? 1 : 0)
+                    .allowsHitTesting(activeTab == .themes)
+                    .accessibilityHidden(activeTab != .themes)
+                }
 
-                    if hasVisitedThemesTab || primaryTab == .themes {
-                        ThemeGalleryView(
-                            controller: controller,
-                            isActiveTab: primaryTab == .themes
-                        )
-                        .opacity(primaryTab == .themes ? 1 : 0)
-                        .allowsHitTesting(primaryTab == .themes)
-                        .accessibilityHidden(primaryTab != .themes)
-                    }
+                if hasVisitedCastTab {
+                    CarWithinModuleView()
+                        .opacity(activeTab == .cast ? 1 : 0)
+                        .allowsHitTesting(activeTab == .cast)
+                        .accessibilityHidden(activeTab != .cast)
+                }
+
+                if activeTab == .settings {
+                    SettingsSheet(
+                        controller: controller,
+                        appearance: $panelAppearance,
+                        embedded: true,
+                        onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
+                        onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
+                        onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
+                        onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
+                        onOpenWhatsNew: { presentAfterSettings { controller.reopenWhatsNew() } },
+                        onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
+                    )
                 }
             }
             .background(DS.bg.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                bottomTabBar
+            }
             .confirmationDialog("清零本次里程？", isPresented: $confirmResetTrip, titleVisibility: .visible) {
                 Button("清零", role: .destructive) { controller.resetTrip() }
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("将重置本次行程的里程、极速与功率峰值，此操作无法撤销。")
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsSheet(
-                    controller: controller,
-                    appearance: $panelAppearance,
-                    onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
-                    onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
-                    onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
-                    onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
-                    onOpenWhatsNew: { presentAfterSettings { controller.reopenWhatsNew() } },
-                    onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
-                )
             }
             .sheet(isPresented: $showBLESettings) {
                 BLESettingsView(controller: controller)
@@ -216,9 +231,6 @@ struct ContentView: View {
                     exportedShareItem = nil
                 }
                 .ignoresSafeArea()
-            }
-            .fullScreenCover(isPresented: $showCarWithinModule) {
-                CarWithinModuleView(onClose: { showCarWithinModule = false })
             }
             .tint(DS.accent)
 
@@ -251,7 +263,7 @@ struct ContentView: View {
             controller.onHomeAppear()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-openThemesTab") {
-                switchPrimaryTab(.themes)
+                selectTab(.themes)
             }
             if ProcessInfo.processInfo.arguments.contains("-showWhatsNew") {
                 controller.reopenWhatsNew()
@@ -265,93 +277,53 @@ struct ContentView: View {
         }
     }
 
-    private var topPrimaryTabBar: some View {
-        HStack(alignment: .center, spacing: 10) {
-            Button {
-                enterCarWithinModule()
-            } label: {
-                Image(systemName: "airplayvideo")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(DS.accentText)
-                    .frame(width: 44, height: 44)
-                    .background(DS.surfaceHigh)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                            .stroke(DS.accent.opacity(0.38), lineWidth: 1)
-                    )
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityLabel("进入 CarWithin 投屏模块")
-
-            HStack(spacing: 4) {
-                ForEach(HomePrimaryTab.allCases) { tab in
-                    let isSelected = primaryTab == tab
-                    Button {
-                        switchPrimaryTab(tab)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: tab.iconName(isSelected: isSelected))
-                                .font(.system(size: 15, weight: .semibold))
+    /// 浮动胶囊 Tab 栏（参照 iOS 26 液态玻璃样式）：选中项展开成实心胶囊 + 文字。
+    private var bottomTabBar: some View {
+        HStack(spacing: 4) {
+            ForEach(AppTab.allCases) { tab in
+                let selected = activeTab == tab
+                Button {
+                    selectTab(tab)
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: tab.iconName)
+                            .font(.system(size: 17, weight: .semibold))
+                        if selected {
                             Text(tab.title)
-                                .font(.system(size: 16.5, weight: isSelected ? .bold : .semibold))
+                                .font(.system(size: 15, weight: .semibold))
+                                .fixedSize()
+                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
                         }
-                        .foregroundStyle(isSelected ? DS.accentText : DS.textSecondary)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                    .fill(DS.surface)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                            .fill(DS.accent.opacity(0.10))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                            .stroke(DS.accent.opacity(0.48), lineWidth: 1.2)
-                                    )
-                                    .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1.5)
-                                    .matchedGeometryEffect(id: "primaryTabPill", in: primaryTabNamespace)
-                            }
-                        }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
-                }
-            }
-            .padding(4)
-            .frame(maxWidth: .infinity, minHeight: 44)
-            .background(DS.surfaceHigh)
-            .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                    .stroke(DS.border, lineWidth: 1)
-            )
-
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(DS.textPrimary)
-                    .frame(width: 44, height: 44)
-                    .background(DS.surfaceHigh)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                            .stroke(DS.border, lineWidth: 1)
-                    )
+                    .foregroundStyle(selected ? DS.onAccent : DS.textSecondary)
+                    .padding(.horizontal, selected ? 16 : 10)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background {
+                        if selected {
+                            Capsule(style: .continuous)
+                                .fill(DS.accent)
+                                .matchedGeometryEffect(id: "appTabPill", in: tabNamespace)
+                        }
+                    }
                     .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(tab.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            .buttonStyle(PressableButtonStyle())
-            .accessibilityLabel("设置")
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 6)
+        .padding(5)
+        .background {
+            Capsule(style: .continuous)
+                .fill(.ultraThinMaterial)
+                .overlay(Capsule(style: .continuous).fill(DS.surface.opacity(0.55)))
+        }
+        .overlay(Capsule(style: .continuous).stroke(DS.border.opacity(0.9), lineWidth: 0.8))
+        .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
         .padding(.bottom, 6)
-        .background(DS.bg)
+        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: activeTab)
     }
 
     private var dashboardPage: some View {
@@ -369,7 +341,7 @@ struct ContentView: View {
                         selected: controller.selectedTheme,
                         favorites: controller.favoriteThemes,
                         onSelect: { controller.selectedTheme = $0 },
-                        onOpenGallery: { switchPrimaryTab(.themes) }
+                        onOpenGallery: { selectTab(.themes) }
                     )
                 }
 
@@ -462,8 +434,7 @@ struct ContentView: View {
     }
 
     private func presentAfterSettings(_ action: @escaping () -> Void) {
-        showSettings = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: action)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: action)
     }
 
     // MARK: Update banner
@@ -579,7 +550,7 @@ struct ContentView: View {
                 }
                 Spacer(minLength: 4)
                 Button {
-                    switchPrimaryTab(.themes)
+                    selectTab(.themes)
                 } label: {
                     HStack(spacing: 4) {
                         Text(controller.selectedTheme.displayName)
@@ -1826,6 +1797,8 @@ private struct SettingsSheet: View {
     @Environment(\.openURL) private var openURL
     @ObservedObject var controller: DashboardController
     @Binding var appearance: PanelAppearance
+    /// 作为底部 Tab 的一页直接内嵌时，不显示「完成」关闭按钮。
+    var embedded: Bool = false
     let onOpenBLESettings: () -> Void
     let onOpenControllerSettings: () -> Void
     let onOpenBatterySettings: () -> Void
@@ -2111,9 +2084,11 @@ private struct SettingsSheet: View {
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                        .fontWeight(.semibold)
+                if !embedded {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button("完成") { dismiss() }
+                            .fontWeight(.semibold)
+                    }
                 }
             }
         }

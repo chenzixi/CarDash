@@ -2103,6 +2103,10 @@ final class ReceiverViewController: UIViewController, CLLocationManagerDelegate 
         }
     }
 
+    /// CarDash 壳层调用：底部 Tab 切到别的模块时停掉本模块的投屏与会话。
+    /// 只是复用原有的 stop()，不改变模块内任何按钮的行为。
+    func stopForModuleSwitch() { stop() }
+
     private func stop(keepVehicleNavigation: Bool = false, preservingBackgroundAudio: Bool = false) {
         if !keepVehicleNavigation { stopVehicleProjection() }
         instrumentAutoStartGeneration = UUID()

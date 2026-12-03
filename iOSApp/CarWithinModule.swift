@@ -4,89 +4,47 @@
 // CarWithin 模块的宿主外壳。
 // CarWithin 是一个独立的 UIKit App（xmz28/CarWithin，AGPL-3.0-only），
 // 这里只负责：把它原来的根界面（UINavigationController(ReceiverViewController)）
-// 原样塞进 CarDash 的 SwiftUI 视图树，并在最上面加一条属于 CarDash 壳层的返回条。
+// 原样塞进 CarDash 的 SwiftUI 视图树，作为底部「投屏」Tab 的一页。
 // 模块内部的任何投屏/连接按钮与流程都保持原样，不做改动。
 
 #if os(iOS)
 import SwiftUI
 import UIKit
 
-// MARK: - 壳层入口
+/// 壳层与 CarWithin 之间的唯一通道：只用于「切到别的 Tab 时停掉这边的会话」。
+/// 不改变模块内部的任何按钮行为。
+enum CarWithinModuleBridge {
+    fileprivate static weak var controller: ReceiverViewController?
 
-struct CarWithinModuleView: View {
-    var onClose: () -> Void
+    static var isLoaded: Bool { controller != nil }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            ZStack {
-                Color(uiColor: .systemGroupedBackground)
-                CarWithinRootRepresentable()
-            }
-            .ignoresSafeArea(edges: .bottom)
-        }
-        .background(DS.bg.ignoresSafeArea())
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Button(action: onClose) {
-                HStack(spacing: 4) {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .bold))
-                    Text("CarDash")
-                        .font(.system(size: 15, weight: .semibold))
-                }
-                .foregroundStyle(DS.accentText)
-                .padding(.horizontal, 12)
-                .frame(height: 34)
-                .background(DS.surfaceHigh)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(DS.border, lineWidth: 1)
-                )
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回 CarDash 仪表")
-
-            Spacer(minLength: 0)
-
-            HStack(spacing: 6) {
-                Image(systemName: "airplayvideo")
-                    .font(.system(size: 13, weight: .semibold))
-                Text("CarWithin 投屏模块")
-                    .font(.system(size: 14, weight: .semibold))
-            }
-            .foregroundStyle(DS.textSecondary)
-
-            Spacer(minLength: 0)
-
-            // 与左侧按钮等宽，保证标题视觉居中
-            Color.clear.frame(width: 78, height: 34)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(DS.bg)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(DS.separator)
-                .frame(height: 0.5)
-        }
+    /// 停止 CarWithin 当前的投屏/连接会话（用于两个模块互斥）。
+    static func stop() {
+        controller?.stopForModuleSwitch()
     }
 }
 
-// MARK: - UIKit 桥
+struct CarWithinModuleView: View {
+    var body: some View {
+        CarWithinRootRepresentable()
+            .background(Color(uiColor: .systemGroupedBackground))
+    }
+}
 
 private struct CarWithinRootRepresentable: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UINavigationController {
-        let navigation = UINavigationController(rootViewController: ReceiverViewController())
+        let receiver = ReceiverViewController()
+        CarWithinModuleBridge.controller = receiver
+        let navigation = UINavigationController(rootViewController: receiver)
         navigation.navigationBar.prefersLargeTitles = false
         return navigation
     }
 
     func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {}
+
+    static func dismantleUIViewController(_ uiViewController: UINavigationController, coordinator: ()) {
+        CarWithinModuleBridge.controller = nil
+    }
 }
 
 #endif
