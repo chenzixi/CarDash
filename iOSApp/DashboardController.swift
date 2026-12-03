@@ -3065,8 +3065,8 @@ final class DashboardController: ObservableObject {
         activeSearchTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let list = try await activeMapClient.searchPlaceText(key: key, keywords: trimmed, nearGcj02: near)
-                guard !Task.isCancelled, self.navSearchRequestID == reqID, !self.storedAmapKey.isEmpty else { return }
+                let list = try await activeMapClient.searchPlaceText(key: key, keywords: trimmed, nearGcj02: near, pageSize: 15)
+                guard !Task.isCancelled, self.navSearchRequestID == reqID, self.amapKeyConfigured else { return }
                 navSearchResults = list
                 isSearchingNavPOI = false
                 if list.isEmpty {
