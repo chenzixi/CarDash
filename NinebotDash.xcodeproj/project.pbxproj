@@ -107,8 +107,11 @@
 		7EA103AF9E837EE41E964E8A /* BMSLiveSummaryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D47C67B0A2D163108BD713A9 /* BMSLiveSummaryView.swift */; };
 		81181D7457E22D4F5F723089 /* BMSOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F5A7E7D446E3394D050E91A /* BMSOverlay.swift */; };
 		FDBD02D88F45F66383D4A8FA /* BMSVoltageTrendView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8F16B70DBB92F589281BDAF /* BMSVoltageTrendView.swift */; };
-		7EA2D2E68D05D7EFA7734801 /* BackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = D09559B781E09BF8FFD6892F /* BackgroundKeepAlive.swift */; };
 		F2142C477785284E619E5023 /* BrowserReceiverPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C0CF15D7B705C166A4AAD26 /* BrowserReceiverPage.swift */; };
+		4CD897BAD2C6CB28A51F7DF0 /* CWBackgroundKeepAlive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4851FE3DF4CAB64DF1210CC3 /* CWBackgroundKeepAlive.swift */; };
+		CFCF470FC21DD5F4606DA637 /* CWNinebotH264Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F849FC9EC128AB9859B001C /* CWNinebotH264Encoder.swift */; };
+		80F4AF78672CB4DA28008D25 /* CWNinebotProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78623C68F23067E21AD5AF17 /* CWNinebotProtocol.swift */; };
+		D4D273073EDA778AF3FD050C /* CWNinebotUDPSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60A0A94D37D597325D10A185 /* CWNinebotUDPSocket.swift */; };
 		8A35411849DC369B4DE6C01E /* CarLifeOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3373D474E3FD376F1CD49563 /* CarLifeOutput.swift */; };
 		3D4A1F4FBB3CE31143FC58A8 /* CarLinkRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F8E54C3A664A1304D8D8DA /* CarLinkRelay.swift */; };
 		97D18ABD80F3B8A0C09DB1B9 /* CarPlayAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98C2B7BA03C47A2361FA74AA /* CarPlayAudio.swift */; };
@@ -140,11 +143,8 @@
 		1C048893CBAEF267E92D283D /* MotorcycleOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37A99FF0543B393828F4E6EE /* MotorcycleOutput.swift */; };
 		8F279E90A7496C8788FA5E98 /* MotorcycleProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C445903555CDB49BF795C9D /* MotorcycleProfile.swift */; };
 		D41032127C87A9421834EEB6 /* NativeReceiver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BF5445B0225B6F4FBB3F27F /* NativeReceiver.swift */; };
-		7F54398A20C7C0A333467F6B /* NinebotH264Encoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE4CE659794C956ED2BD2150 /* NinebotH264Encoder.swift */; };
 		A2F8A7BB4C4FB46B17A0CF35 /* NinebotKCPVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = 46E38DC51F2BABD14694FD7E /* NinebotKCPVideo.swift */; };
 		EE0C8E0659773B86B39BEE10 /* NinebotOutput.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6411DE572854FF6B089E84CE /* NinebotOutput.swift */; };
-		EB9DC5B424AD35709B704755 /* NinebotProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = 161568670C3DC4DA7D811C49 /* NinebotProtocol.swift */; };
-		06FA3DFE54FCFD6A1ACA94CE /* NinebotUDPSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AA6EBDD9E4C1F011077B352 /* NinebotUDPSocket.swift */; };
 		AF54804BDAAAC20113FBB09A /* NinebotVehicleConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D60D3B6E79ED740DF0ADD861 /* NinebotVehicleConnection.swift */; };
 		348D6C8C9E6318273BE59B64 /* NinebotVehicleKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 087464ED55609DA797DD80C4 /* NinebotVehicleKeyStore.swift */; };
 		36CD287E7166E0E9EBC4AFF4 /* NinebotVehiclePairingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D6350B2A75120D71E4571E6 /* NinebotVehiclePairingView.swift */; };
@@ -369,8 +369,11 @@
 		D47C67B0A2D163108BD713A9 /* BMSLiveSummaryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BMSLiveSummaryView.swift"; path = "iOSApp/CarWithin/App/BMSLiveSummaryView.swift"; sourceTree = "<group>"; };
 		9F5A7E7D446E3394D050E91A /* BMSOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BMSOverlay.swift"; path = "iOSApp/CarWithin/App/BMSOverlay.swift"; sourceTree = "<group>"; };
 		B8F16B70DBB92F589281BDAF /* BMSVoltageTrendView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BMSVoltageTrendView.swift"; path = "iOSApp/CarWithin/App/BMSVoltageTrendView.swift"; sourceTree = "<group>"; };
-		D09559B781E09BF8FFD6892F /* BackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BackgroundKeepAlive.swift"; path = "iOSApp/CarWithin/App/BackgroundKeepAlive.swift"; sourceTree = "<group>"; };
 		2C0CF15D7B705C166A4AAD26 /* BrowserReceiverPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BrowserReceiverPage.swift"; path = "iOSApp/CarWithin/App/BrowserReceiverPage.swift"; sourceTree = "<group>"; };
+		4851FE3DF4CAB64DF1210CC3 /* CWBackgroundKeepAlive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CWBackgroundKeepAlive.swift"; path = "iOSApp/CarWithin/App/CWBackgroundKeepAlive.swift"; sourceTree = "<group>"; };
+		3F849FC9EC128AB9859B001C /* CWNinebotH264Encoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CWNinebotH264Encoder.swift"; path = "iOSApp/CarWithin/App/CWNinebotH264Encoder.swift"; sourceTree = "<group>"; };
+		78623C68F23067E21AD5AF17 /* CWNinebotProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CWNinebotProtocol.swift"; path = "iOSApp/CarWithin/App/CWNinebotProtocol.swift"; sourceTree = "<group>"; };
+		60A0A94D37D597325D10A185 /* CWNinebotUDPSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CWNinebotUDPSocket.swift"; path = "iOSApp/CarWithin/App/CWNinebotUDPSocket.swift"; sourceTree = "<group>"; };
 		3373D474E3FD376F1CD49563 /* CarLifeOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CarLifeOutput.swift"; path = "iOSApp/CarWithin/App/CarLifeOutput.swift"; sourceTree = "<group>"; };
 		38F8E54C3A664A1304D8D8DA /* CarLinkRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CarLinkRelay.swift"; path = "iOSApp/CarWithin/App/CarLinkRelay.swift"; sourceTree = "<group>"; };
 		98C2B7BA03C47A2361FA74AA /* CarPlayAudio.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CarPlayAudio.swift"; path = "iOSApp/CarWithin/App/CarPlayAudio.swift"; sourceTree = "<group>"; };
@@ -402,11 +405,8 @@
 		37A99FF0543B393828F4E6EE /* MotorcycleOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MotorcycleOutput.swift"; path = "iOSApp/CarWithin/App/MotorcycleOutput.swift"; sourceTree = "<group>"; };
 		6C445903555CDB49BF795C9D /* MotorcycleProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MotorcycleProfile.swift"; path = "iOSApp/CarWithin/App/MotorcycleProfile.swift"; sourceTree = "<group>"; };
 		3BF5445B0225B6F4FBB3F27F /* NativeReceiver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NativeReceiver.swift"; path = "iOSApp/CarWithin/App/NativeReceiver.swift"; sourceTree = "<group>"; };
-		CE4CE659794C956ED2BD2150 /* NinebotH264Encoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotH264Encoder.swift"; path = "iOSApp/CarWithin/App/NinebotH264Encoder.swift"; sourceTree = "<group>"; };
 		46E38DC51F2BABD14694FD7E /* NinebotKCPVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotKCPVideo.swift"; path = "iOSApp/CarWithin/App/NinebotKCPVideo.swift"; sourceTree = "<group>"; };
 		6411DE572854FF6B089E84CE /* NinebotOutput.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotOutput.swift"; path = "iOSApp/CarWithin/App/NinebotOutput.swift"; sourceTree = "<group>"; };
-		161568670C3DC4DA7D811C49 /* NinebotProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotProtocol.swift"; path = "iOSApp/CarWithin/App/NinebotProtocol.swift"; sourceTree = "<group>"; };
-		2AA6EBDD9E4C1F011077B352 /* NinebotUDPSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotUDPSocket.swift"; path = "iOSApp/CarWithin/App/NinebotUDPSocket.swift"; sourceTree = "<group>"; };
 		D60D3B6E79ED740DF0ADD861 /* NinebotVehicleConnection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotVehicleConnection.swift"; path = "iOSApp/CarWithin/App/NinebotVehicleConnection.swift"; sourceTree = "<group>"; };
 		087464ED55609DA797DD80C4 /* NinebotVehicleKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotVehicleKeyStore.swift"; path = "iOSApp/CarWithin/App/NinebotVehicleKeyStore.swift"; sourceTree = "<group>"; };
 		2D6350B2A75120D71E4571E6 /* NinebotVehiclePairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotVehiclePairingView.swift"; path = "iOSApp/CarWithin/App/NinebotVehiclePairingView.swift"; sourceTree = "<group>"; };
@@ -668,8 +668,11 @@
 				D47C67B0A2D163108BD713A9 /* BMSLiveSummaryView.swift */,
 				9F5A7E7D446E3394D050E91A /* BMSOverlay.swift */,
 				B8F16B70DBB92F589281BDAF /* BMSVoltageTrendView.swift */,
-				D09559B781E09BF8FFD6892F /* BackgroundKeepAlive.swift */,
 				2C0CF15D7B705C166A4AAD26 /* BrowserReceiverPage.swift */,
+				4851FE3DF4CAB64DF1210CC3 /* CWBackgroundKeepAlive.swift */,
+				3F849FC9EC128AB9859B001C /* CWNinebotH264Encoder.swift */,
+				78623C68F23067E21AD5AF17 /* CWNinebotProtocol.swift */,
+				60A0A94D37D597325D10A185 /* CWNinebotUDPSocket.swift */,
 				3373D474E3FD376F1CD49563 /* CarLifeOutput.swift */,
 				38F8E54C3A664A1304D8D8DA /* CarLinkRelay.swift */,
 				98C2B7BA03C47A2361FA74AA /* CarPlayAudio.swift */,
@@ -701,11 +704,8 @@
 				37A99FF0543B393828F4E6EE /* MotorcycleOutput.swift */,
 				6C445903555CDB49BF795C9D /* MotorcycleProfile.swift */,
 				3BF5445B0225B6F4FBB3F27F /* NativeReceiver.swift */,
-				CE4CE659794C956ED2BD2150 /* NinebotH264Encoder.swift */,
 				46E38DC51F2BABD14694FD7E /* NinebotKCPVideo.swift */,
 				6411DE572854FF6B089E84CE /* NinebotOutput.swift */,
-				161568670C3DC4DA7D811C49 /* NinebotProtocol.swift */,
-				2AA6EBDD9E4C1F011077B352 /* NinebotUDPSocket.swift */,
 				D60D3B6E79ED740DF0ADD861 /* NinebotVehicleConnection.swift */,
 				087464ED55609DA797DD80C4 /* NinebotVehicleKeyStore.swift */,
 				2D6350B2A75120D71E4571E6 /* NinebotVehiclePairingView.swift */,
@@ -1020,8 +1020,11 @@
 				7EA103AF9E837EE41E964E8A /* BMSLiveSummaryView.swift in Sources */,
 				81181D7457E22D4F5F723089 /* BMSOverlay.swift in Sources */,
 				FDBD02D88F45F66383D4A8FA /* BMSVoltageTrendView.swift in Sources */,
-				7EA2D2E68D05D7EFA7734801 /* BackgroundKeepAlive.swift in Sources */,
 				F2142C477785284E619E5023 /* BrowserReceiverPage.swift in Sources */,
+				4CD897BAD2C6CB28A51F7DF0 /* CWBackgroundKeepAlive.swift in Sources */,
+				CFCF470FC21DD5F4606DA637 /* CWNinebotH264Encoder.swift in Sources */,
+				80F4AF78672CB4DA28008D25 /* CWNinebotProtocol.swift in Sources */,
+				D4D273073EDA778AF3FD050C /* CWNinebotUDPSocket.swift in Sources */,
 				8A35411849DC369B4DE6C01E /* CarLifeOutput.swift in Sources */,
 				3D4A1F4FBB3CE31143FC58A8 /* CarLinkRelay.swift in Sources */,
 				97D18ABD80F3B8A0C09DB1B9 /* CarPlayAudio.swift in Sources */,
@@ -1053,11 +1056,8 @@
 				1C048893CBAEF267E92D283D /* MotorcycleOutput.swift in Sources */,
 				8F279E90A7496C8788FA5E98 /* MotorcycleProfile.swift in Sources */,
 				D41032127C87A9421834EEB6 /* NativeReceiver.swift in Sources */,
-				7F54398A20C7C0A333467F6B /* NinebotH264Encoder.swift in Sources */,
 				A2F8A7BB4C4FB46B17A0CF35 /* NinebotKCPVideo.swift in Sources */,
 				EE0C8E0659773B86B39BEE10 /* NinebotOutput.swift in Sources */,
-				EB9DC5B424AD35709B704755 /* NinebotProtocol.swift in Sources */,
-				06FA3DFE54FCFD6A1ACA94CE /* NinebotUDPSocket.swift in Sources */,
 				AF54804BDAAAC20113FBB09A /* NinebotVehicleConnection.swift in Sources */,
 				348D6C8C9E6318273BE59B64 /* NinebotVehicleKeyStore.swift in Sources */,
 				36CD287E7166E0E9EBC4AFF4 /* NinebotVehiclePairingView.swift in Sources */,
