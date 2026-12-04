@@ -280,19 +280,19 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
         guard p.count >= 16 else { return false }
         var updated = false
 
-        let volts = Double(Self.beU16(p, 0)) / 10.0
+        let volts = Double(Self.leU16(p, 0)) / 10.0
         if volts >= 15.0 && volts <= 135.0 {
             t.packVoltageVolts = volts
             updated = true
         }
 
-        let amps = Double(Self.beS16(p, 2)) / 10.0
+        let amps = Double(Self.leS16(p, 2)) / 10.0
         if amps >= -350.0 && amps <= 650.0 {
             t.lineCurrentAmps = amps
             updated = true
         }
 
-        let rpm = Self.beS16(p, 4)
+        let rpm = Self.leS16(p, 4)
         if abs(rpm) <= 20_000 {
             t.rawRpm = rpm
             t.motorRpm = Double(rpm)
@@ -312,7 +312,7 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
         }
 
         if p.count >= 9 {
-            let phasePeak = Double(Self.beU16(p, 8)) / 10.0
+            let phasePeak = Double(Self.leU16(p, 8)) / 10.0
             if phasePeak >= 0 && phasePeak <= 650.0 {
                 t.phaseACurrentAmps = phasePeak
                 updated = true
@@ -328,7 +328,7 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
         }
 
         if p.count >= 17 {
-            t.faultFlags = UInt16(truncatingIfNeeded: Self.beU16(p, 15))
+            t.faultFlags = UInt16(truncatingIfNeeded: Self.leU16(p, 15))
         }
 
         if updated {
@@ -346,15 +346,15 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
         if watts < t.peakRegenWatts { t.peakRegenWatts = watts }
     }
 
-    // MARK: - Byte helpers (big-endian, matching the A8 layout)
+    // MARK: - Byte helpers (little-endian, matching the captured A8 realtime frames)
 
-    private static func beU16(_ b: [UInt8], _ i: Int) -> Int {
+    private static func leU16(_ b: [UInt8], _ i: Int) -> Int {
         guard b.count > i + 1 else { return 0 }
-        return (Int(b[i]) << 8) | Int(b[i + 1])
+        return Int(b[i]) | (Int(b[i + 1]) << 8)
     }
 
-    private static func beS16(_ b: [UInt8], _ i: Int) -> Int {
-        let v = beU16(b, i)
+    private static func leS16(_ b: [UInt8], _ i: Int) -> Int {
+        let v = leU16(b, i)
         return v >= 0x8000 ? v - 0x10000 : v
     }
 }

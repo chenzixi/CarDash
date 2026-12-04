@@ -14,18 +14,18 @@ final class APTNeoPoloA8DriverTests: XCTestCase {
     /// 31-byte realtime payload (big-endian), mirrors the A8 `0x24 / 0x01` layout.
     private static func samplePayload() -> [UInt8] {
         var p = [UInt8](repeating: 0, count: 31)
-        // 72.4 V
-        p[0] = 0x02; p[1] = 0xD4
-        // 12.3 A bus current
-        p[2] = 0x00; p[3] = 0x7B
-        // 300 rpm
-        p[4] = 0x01; p[5] = 0x2C
+        // 72.4 V (little-endian)
+        p[0] = 0xD4; p[1] = 0x02
+        // 12.3 A bus current (little-endian)
+        p[2] = 0x7B; p[3] = 0x00
+        // 300 rpm (little-endian)
+        p[4] = 0x2C; p[5] = 0x01
         // controller 45 C -> 100, motor 40 C -> 95
         p[6] = 100; p[7] = 95
-        // 20.0 A phase peak
-        p[8] = 0x00; p[9] = 0xC8
-        // 3.6 V throttle
-        p[10] = 0x01; p[11] = 0x68
+        // 20.0 A phase peak (little-endian)
+        p[8] = 0xC8; p[9] = 0x00
+        // 3.6 V throttle (little-endian)
+        p[10] = 0x68; p[11] = 0x01
         // gear 3
         p[12] = 0x03
         return p
