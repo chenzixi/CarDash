@@ -144,7 +144,7 @@ struct ExternalControllerSettingsView: View {
             }
 
             if cfg.kind == .aptA8 {
-                Text("APT NeoPolo（新版）目前解析电压、母线电流、实时功率、控制器/电机温度、转速与档位；车速仍由九号蓝牙或手机测速提供，不接管车速显示。")
+                Text("APT NeoPolo（新版）解析电压、母线电流、实时功率、控制器/电机温度、转速与档位；车速按控制器转速结合轮周长/极对数/传动比换算，可在下方开关中选择是否接管车速显示。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }

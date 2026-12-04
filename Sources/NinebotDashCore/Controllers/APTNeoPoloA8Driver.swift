@@ -207,6 +207,7 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
         config: ExternalControllerConfig
     ) {
         applyPower(into: &telemetry)
+        applySpeed(into: &telemetry, config: config)
     }
 
     public func ingestNotification(
@@ -239,12 +240,17 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
             didAnnounceProtocol = true
             diag = "APT NeoPolo A8 协议已识别（A8 帧族）"
         }
+        applySpeed(into: &telemetry, config: config)
+        if telemetry.speedKmh != nil {
+            telemetry.lastSpeedUpdatedAt = now
+            telemetry.lastSpeedUpdatedUptime = uptime
+        }
         telemetry.detectedProtocolLabel = "APT NeoPolo(A8)"
 
         return ControllerDecodeResult(
             validFrames: frames.count,
             droppedBytes: dropped,
-            speedUpdated: false,
+            speedUpdated: telemetry.speedKmh != nil,
             telemetryUpdated: telemetryUpdated,
             autoParamsUpdated: false,
             protocolLabel: "APT NeoPolo(A8)",
@@ -344,6 +350,15 @@ public final class APTNeoPoloA8Driver: ExternalControllerDriver {
         t.powerWatts = watts
         if watts > t.peakPowerWatts { t.peakPowerWatts = watts }
         if watts < t.peakRegenWatts { t.peakRegenWatts = watts }
+    }
+
+    /// Converts the motor RPM reported by the controller into road speed (same
+    /// pole-pair / gear-ratio / circumference formula as the FarDriver driver).
+    private func applySpeed(into t: inout ExternalControllerTelemetry, config: ExternalControllerConfig) {
+        guard let raw = t.rawRpm else { return }
+        let (motorRpm, speedKmh) = FarDriverControllerDriver.computeSpeed(rawRpm: raw, config: config)
+        t.motorRpm = motorRpm
+        t.speedKmh = speedKmh
     }
 
     // MARK: - Byte helpers (little-endian, matching the captured A8 realtime frames)
