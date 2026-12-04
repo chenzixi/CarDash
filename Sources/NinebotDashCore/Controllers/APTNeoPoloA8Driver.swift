@@ -115,7 +115,14 @@ public enum APTNeoPoloA8Constants {
             skipMtuRequest: true,
             usesRandomAddressPerBoot: false,
             allowAnyNotifyCharacteristicFallback: true,
-            writeNotifyCharacteristicShared: true
+            writeNotifyCharacteristicShared: true,
+            // A8 uses ONE characteristic (FFE1) for both write and notify. Mirroring every
+            // poll onto FFE2 is a leftover diagnostic behaviour that the reference
+            // implementation never does and that can disturb the controller.
+            mirrorWriteToExtraCharacteristics: false,
+            // A8 answers only part of the polls; a 5 s window forces a full BLE
+            // teardown/reconnect every time a poll is skipped.
+            staleFrameTimeoutOverrideSec: 10.0
         )
     }
 }

@@ -95,6 +95,10 @@ final class APTNeoPoloA8DriverTests: XCTestCase {
         let driver = ExternalControllerRegistry.makeDriver(for: .aptA8)
         XCTAssertEqual(driver.kind, .aptA8)
         XCTAssertTrue(driver.bleProfile.writeNotifyCharacteristicShared)
+        // A8 owns a single shared channel: no diagnostic mirroring onto the second
+        // writable characteristic, and a wider silent-frame window (it skips polls).
+        XCTAssertFalse(driver.bleProfile.mirrorWriteToExtraCharacteristics)
+        XCTAssertEqual(driver.bleProfile.staleFrameTimeoutOverrideSec, 10.0)
         XCTAssertTrue(ExternalControllerKind.allCases.contains(.aptA8))
     }
 

@@ -416,11 +416,18 @@ public final class ExternalControllerBLEClient {
 
         // 2. Detect silent power-off / link drop
         let reference = lastValidFrameUptime ?? connectedAtUptime
-        if reference > 0 && (now - reference) >= timing.staleFrameTimeoutSec {
+        let staleTimeout = effectiveStaleFrameTimeoutSec
+        if reference > 0 && (now - reference) >= staleTimeout {
             let msg = lastValidFrameUptime == nil ? "未收到控制器数据" : "控制器数据中断"
-            emitLog("外接控制器超过 \(String(format: "%.1f", timing.staleFrameTimeoutSec))s 无有效帧，主动断开重连（\(msg)）")
+            emitLog("外接控制器超过 \(String(format: "%.1f", staleTimeout))s 无有效帧，主动断开重连（\(msg)）")
             forceReconnectOnQueue(reason: msg)
         }
+    }
+
+    /// Some protocols only answer a fraction of the polls; they declare a wider window so a
+    /// skipped reply does not tear the whole BLE link down.
+    private var effectiveStaleFrameTimeoutSec: TimeInterval {
+        driver.bleProfile.staleFrameTimeoutOverrideSec ?? timing.staleFrameTimeoutSec
     }
 
     private func forceReconnectOnQueue(reason: String) {

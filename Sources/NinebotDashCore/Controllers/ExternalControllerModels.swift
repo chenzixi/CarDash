@@ -443,6 +443,13 @@ public struct ControllerBLEProfile: Sendable, Equatable {
     public let allowAnyNotifyCharacteristicFallback: Bool
     /// When true, write and notify must share the same GATT characteristic (APT A8).
     public let writeNotifyCharacteristicShared: Bool
+    /// When true, every TX chunk is mirrored onto the remaining writable characteristics.
+    /// Diagnostic-only: controllers such as APT A8 ignore a second command channel and may
+    /// be disturbed by the duplicate write, so they opt out.
+    public let mirrorWriteToExtraCharacteristics: Bool
+    /// Per-protocol override for the silent-frame watchdog. Some controllers only answer
+    /// a fraction of polls, so the default 5 s window tears the link down too eagerly.
+    public let staleFrameTimeoutOverrideSec: TimeInterval?
 
     public init(
         preferredServiceUUIDs: [String],
@@ -453,7 +460,9 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         skipMtuRequest: Bool = true,
         usesRandomAddressPerBoot: Bool = true,
         allowAnyNotifyCharacteristicFallback: Bool = true,
-        writeNotifyCharacteristicShared: Bool = false
+        writeNotifyCharacteristicShared: Bool = false,
+        mirrorWriteToExtraCharacteristics: Bool = true,
+        staleFrameTimeoutOverrideSec: TimeInterval? = nil
     ) {
         self.preferredServiceUUIDs = preferredServiceUUIDs
         self.fallbackServiceUUIDs = fallbackServiceUUIDs
@@ -464,6 +473,8 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         self.usesRandomAddressPerBoot = usesRandomAddressPerBoot
         self.allowAnyNotifyCharacteristicFallback = allowAnyNotifyCharacteristicFallback
         self.writeNotifyCharacteristicShared = writeNotifyCharacteristicShared
+        self.mirrorWriteToExtraCharacteristics = mirrorWriteToExtraCharacteristics
+        self.staleFrameTimeoutOverrideSec = staleFrameTimeoutOverrideSec
     }
 
     public var allCandidateServiceUUIDs: [String] {

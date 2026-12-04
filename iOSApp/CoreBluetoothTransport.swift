@@ -1538,10 +1538,15 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         controllerNotifyCharacteristic = notifyChar
         controllerWriteCharacteristic = chosenWrite
-        controllerExtraWriteCharacteristics = chars.filter {
-            $0.uuid != chosenWrite?.uuid
-                && ( $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
-        }
+        // Mirroring onto every other writable characteristic is a diagnostics-only aid.
+        // Protocols that own a single shared channel (APT A8) must opt out, otherwise the
+        // duplicate write on the secondary characteristic can disturb the controller.
+        controllerExtraWriteCharacteristics = profile.mirrorWriteToExtraCharacteristics
+            ? chars.filter {
+                $0.uuid != chosenWrite?.uuid
+                    && ( $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
+            }
+            : []
         controllerAdapter?.onLog?(
             "控制器特征清单：\(chars.map { controllerCharacteristicDescription($0) }.joined(separator: "，"))"
             + " → notify=\(notifyChar.uuid.uuidString) write=\(chosenWrite?.uuid.uuidString ?? "无")"
