@@ -55,6 +55,25 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var controllerSavedUUIDFallbackWork: DispatchWorkItem?
     private var _connectedControllerPeripheralID: String?
     private var controllerAdapter: CoreBluetoothControllerChannelAdapter?
+    private var controllerRxLogCount = 0
+    private var controllerTxLogCount = 0
+
+    /// Compact hex preview used by the diagnostic log (bounded so exported logs stay readable).
+    static func controllerHexPreview(_ data: Data, limit: Int = 24) -> String {
+        let head = data.prefix(limit)
+        let hex = head.map { String(format: "%02X", $0) }.joined(separator: " ")
+        return data.count > limit ? "\(hex) …" : hex
+    }
+
+    private func controllerCharacteristicDescription(_ c: CBCharacteristic) -> String {
+        var props: [String] = []
+        if c.properties.contains(.read) { props.append("read") }
+        if c.properties.contains(.write) { props.append("write") }
+        if c.properties.contains(.writeWithoutResponse) { props.append("writeNR") }
+        if c.properties.contains(.notify) { props.append("notify") }
+        if c.properties.contains(.indicate) { props.append("indicate") }
+        return "\(c.uuid.uuidString)[\(props.joined(separator: "|"))]"
+    }
 
     // Independent tertiary peripheral slot for smart BLE BMS & metering modules (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
     // running simultaneously alongside Ninebot NUS, external motor controller, and passive Xiaoha scanning.
@@ -352,6 +371,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.writeWithoutResponse)
                 ? .withoutResponse
                 : .withResponse
+            if self.controllerTxLogCount < 12 {
+                self.controllerTxLogCount += 1
+                self.controllerAdapter?.onLog?("控制器 TX \(Self.controllerHexPreview(data)) (\(data.count)B) → \(writeChar.uuid.uuidString) · \(writeType == .withoutResponse ? "无应答" : "有应答")")
+            }
             let maxLen = max(20, peripheral.maximumWriteValueLength(for: writeType))
             var offset = 0
             while offset < data.count {
@@ -1263,6 +1286,14 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         if peripheral.identifier == controllerPeripheral?.identifier,
            characteristic.uuid == controllerNotifyCharacteristic?.uuid {
+            // Raw RX trace: without it an unknown controller protocol is undebuggable from a log export.
+            if controllerRxLogCount < 24 {
+                controllerRxLogCount += 1
+                controllerAdapter?.onLog?("控制器 RX \(Self.controllerHexPreview(data, limit: 32)) (\(data.count)B) ← \(characteristic.uuid.uuidString)")
+            } else if controllerRxLogCount == 24 {
+                controllerRxLogCount += 1
+                controllerAdapter?.onLog?("控制器 RX 原始日志已达 24 帧上限，后续仅统计")
+            }
             controllerAdapter?.onNotification?(data)
             return
         }
@@ -1348,6 +1379,8 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         controllerWriteCharacteristic = nil
         controllerNotifyCharacteristic = nil
         controllerNotifiedReady = false
+        controllerRxLogCount = 0
+        controllerTxLogCount = 0
         peripheral.delegate = self
         syncUnderlyingScanOnQueue()
         central.connect(peripheral, options: nil)
@@ -1469,6 +1502,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         controllerNotifyCharacteristic = notifyChar
         controllerWriteCharacteristic = chosenWrite
+        controllerAdapter?.onLog?(
+            "控制器特征清单：\(chars.map { controllerCharacteristicDescription($0) }.joined(separator: "，"))"
+            + " → notify=\(notifyChar.uuid.uuidString) write=\(chosenWrite?.uuid.uuidString ?? "无")"
+        )
         peripheral.setNotifyValue(true, for: notifyChar)
     }
 

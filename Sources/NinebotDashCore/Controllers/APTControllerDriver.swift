@@ -220,7 +220,8 @@ public final class APTControllerDriver: ExternalControllerDriver {
         lastKeepaliveUptime: TimeInterval?
     ) -> Data? {
         // Strictly read-only probe cadence: never touch controller parameters.
-        let minGap: TimeInterval = 1.5
+        let silent = lastValidFrameUptime == nil
+        let minGap: TimeInterval = silent ? 0.45 : 1.5
         if let lastTx = lastKeepaliveUptime, (uptime - lastTx) < minGap {
             return nil
         }
@@ -228,14 +229,14 @@ public final class APTControllerDriver: ExternalControllerDriver {
             return nil
         }
 
-        if lastValidFrameUptime == nil {
-            // Wait briefly for a spontaneous stream before poking the module.
-            guard (uptime - connectedAtUptime) >= 0.8 else { return nil }
+        if silent {
+            // Bidirectional probe: the module normally only answers a vendor request,
+            // so alternate both known frames if the first one stays unanswered.
+            guard (uptime - connectedAtUptime) >= 0.4 else { return nil }
             probeAttempts += 1
-            if probeAttempts <= 2 {
-                return APTBLEConstants.probePacket
-            }
-            return APTBLEConstants.probeFallbackPacket
+            return probeAttempts % 2 == 1
+                ? APTBLEConstants.probePacket
+                : APTBLEConstants.probeFallbackPacket
         }
 
         probeAttempts += 1

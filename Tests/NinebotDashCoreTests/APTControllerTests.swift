@@ -173,12 +173,12 @@ final class APTControllerTests: XCTestCase {
 
         // Right after connect: stay quiet, give the module a chance to stream on its own.
         XCTAssertNil(driver.makeReadOnlyKeepaliveIfNeeded(
-            uptime: 1.0, connectedAtUptime: 0.5, lastValidFrameUptime: nil, lastKeepaliveUptime: nil
+            uptime: 0.7, connectedAtUptime: 0.5, lastValidFrameUptime: nil, lastKeepaliveUptime: nil
         ))
         // Still silent: send the vendor probe frame.
         XCTAssertEqual(
             driver.makeReadOnlyKeepaliveIfNeeded(
-                uptime: 2.0, connectedAtUptime: 0.5, lastValidFrameUptime: nil, lastKeepaliveUptime: nil
+                uptime: 1.0, connectedAtUptime: 0.5, lastValidFrameUptime: nil, lastKeepaliveUptime: nil
             ),
             APTBLEConstants.probePacket
         )
