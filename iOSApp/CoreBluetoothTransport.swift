@@ -1480,17 +1480,28 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
 
         var chosenWrite: CBCharacteristic?
+        let writeable: (CBCharacteristic) -> Bool = {
+            $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write)
+        }
+        // Pass 1: dedicated write characteristic distinct from the notify one, in profile order.
+        // On modules such as APT where FFE1 carries notify+write and FFE2 is the real command
+        // channel, writing to FFE1 would be ignored by the controller.
         for cand in profile.preferredWriteUUIDs {
             if let hit = chars.first(where: {
                 uuidMatches($0.uuid, expectedUUID: cand)
-                    && ($0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
+                    && writeable($0)
+                    && $0 !== chosenNotify
             }) {
                 chosenWrite = hit
                 break
             }
         }
-        if chosenWrite == nil, let n = chosenNotify,
-           n.properties.contains(.writeWithoutResponse) || n.properties.contains(.write) {
+        // Pass 2: any other write characteristic that is not the notify one.
+        if chosenWrite == nil {
+            chosenWrite = chars.first(where: { writeable($0) && $0 !== chosenNotify })
+        }
+        // Pass 3: fall back to the notify char itself only when it also supports write.
+        if chosenWrite == nil, let n = chosenNotify, writeable(n) {
             chosenWrite = n
         }
 
