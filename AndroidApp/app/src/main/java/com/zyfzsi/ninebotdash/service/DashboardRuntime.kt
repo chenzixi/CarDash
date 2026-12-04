@@ -2021,6 +2021,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 lastHistoryUptimeSec = lastBleHistoryUptime
             )
             snap = arb.snapshot
+            // 外接控制器 MOS 温度：投屏仪表（如 MotoSport 底部状态行的「控温」）用它，断开即清空。
+            snap = snap.copy(
+                controllerTempC = if (state.externalControllerConfig.enabled && ctrlConnected) ctrl.controllerTempC else null
+            )
             rawBleSpeed = arb.rawDirectSpeedForDiag
             compensatedSpeedForDiag = arb.compensatedDirectSpeedForDiag
             bleSpeedAgeSec = arb.directSpeedAgeSec

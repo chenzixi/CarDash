@@ -256,7 +256,9 @@ data class TelemetrySnapshot(
     val vehicleTripDistanceKm: Double? = null,
     val vehicleRunningTimeSec: Double? = null,
     val weather: WeatherReading = WeatherReading(),
-    val nitro: NitroReading = NitroReading()
+    val nitro: NitroReading = NitroReading(),
+    /** 外接控制器（APT A8 / 远驱）MOS 温度 ℃，无读数时为 null。 */
+    val controllerTempC: Int? = null
 ) {
     val displayedTripDistanceKm: Double
         get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)

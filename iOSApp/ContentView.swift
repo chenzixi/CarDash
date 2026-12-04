@@ -810,6 +810,12 @@ struct ContentView: View {
                     MetricTile(label: "车速", value: t.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
                     MetricTile(label: "电压", value: t.packVoltageVolts.map { String(format: "%.1f", $0) } ?? "--", unit: "V", accent: DS.green)
+                    MetricTile(
+                        label: "控制器温度",
+                        value: t.controllerTempC.map { "\($0)" } ?? "--",
+                        unit: "℃",
+                        accent: Self.temperatureAccent(t.controllerTempC, warn: 75, critical: 90)
+                    )
                 }
             }
         }
@@ -827,6 +833,14 @@ struct ContentView: View {
         let rounded = watts.rounded()
         if abs(rounded) >= 1000 { return (String(format: "%.1f", rounded / 1000), "kW") }
         return (String(format: "%.0f", rounded), "W")
+    }
+
+    /// 温度配色：正常保持次级文字色，偏高转琥珀，过高转红，便于扫一眼发现过热。
+    private static func temperatureAccent(_ celsius: Int?, warn: Int, critical: Int) -> Color {
+        guard let celsius else { return DS.textSecondary }
+        if celsius >= critical { return DS.red }
+        if celsius >= warn { return DS.amber }
+        return DS.textSecondary
     }
 
     // MARK: Vehicle & navigation rows
@@ -1003,7 +1017,15 @@ struct ContentView: View {
             icon: "battery.75percent",
             tint: DS.green,
             action: { showBatterySettings = true }
-        )
+        ) {
+            if !controller.bmsConfig.enabled || !controller.bmsConfig.isDeviceConfigured {
+                PillButton(title: "配置", filled: false) { showBatterySettings = true }
+            } else if controller.isBMSActive {
+                PillButton(title: "断开", color: DS.red, filled: false) { controller.toggleBMSConnection() }
+            } else {
+                PillButton(title: "连接") { controller.toggleBMSConnection() }
+            }
+        }
     }
 
     // MARK: Tools
@@ -1556,6 +1578,8 @@ private struct MetricTile: View {
             Text(label)
                 .font(.caption)
                 .foregroundStyle(DS.textSecondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             HStack(alignment: .lastTextBaseline, spacing: 3) {
                 Text(value)
                     .font(.title3.weight(.bold).monospacedDigit())

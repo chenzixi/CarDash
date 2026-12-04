@@ -165,6 +165,8 @@ public final class DashboardRenderer {
             )
             // Shared rain alert strip on top of every theme (Spec §3.4).
             drawWeatherAlertBanner(canvas: canvas, s: snapshot)
+            // Shared external-controller temperature badge (bottom-right, every theme & screen size).
+            drawControllerTempBadge(canvas: canvas, s: snapshot, theme: theme)
 
             if needsZeehoViewport || needsLegacyViewport {
                 canvas.restore()
@@ -814,4 +816,50 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         }
         return out
     }
+}
+
+// MARK: - Shared External Controller Temperature Badge
+
+/// 外接控制器（APT NeoPolo A8 / 远驱）MOS 温度徽标。
+///
+/// 与雨情横幅同一层级画在所有主题之上，因此 24 个主题、4 种屏幕尺寸都自动生效，
+/// 不需要改任何主题文件；只在快照带 `controllerTempC` 时出现（即外接控制器已连上并回包），
+/// 其余情况一个像素都不画。
+/// 位置固定在右下角安全区内；若该屏幕的原生浮层禁绘区正好压在这里，就往左让开。
+private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, theme: DashboardTheme) {
+    guard let temp = s.controllerTempC else { return }
+    // MotoSport 主题把温度做进了底部状态行（极速/均速/续航/控温），这里不再叠加浮层，避免遮挡「续航」。
+    if theme.rawValue == DashboardTheme.motoSport.rawValue { return }
+    let sp = canvas.screen
+    let h = dClamp(sp.height * 0.062, 20.0, 34.0)
+    let text = "控温 \(temp)℃"
+    let w = dClamp(h * (1.6 + Double(strLen(text)) * 0.44), h * 3.6, sp.width * 0.32)
+    var x = sp.width - sp.rightInset - w - 8.0
+    let y = sp.height - sp.bottomInset - h - 8.0
+    if let fk = sp.floatingKeepout,
+       fk.minX < x + w, fk.maxX > x, fk.minY < y + h, fk.maxY > y {
+        x = dMax(sp.leftInset + 8.0, fk.minX - w - 8.0)
+    }
+    let accent = temp >= 90
+        ? rgba(255.0, 84.0, 84.0)
+        : (temp >= 75 ? rgba(255.0, 176.0, 32.0) : rgba(120.0, 205.0, 255.0))
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+    canvas.drawPill(
+        rect: DashRect(x: x, y: y, width: w, height: h),
+        fill: rgba(8.0, 12.0, 22.0, 0.82),
+        stroke: withAlpha(accent, 0.9),
+        radius: h * 0.5
+    )
+    canvas.drawText(
+        text: text,
+        x: x + w * 0.5,
+        y: y + h * 0.5,
+        size: dClamp(h * 0.52, 11.0, 18.0),
+        weight: DashFontWeight.semibold,
+        color: accent,
+        align: DashTextAlign.center
+    )
+    canvas.restore()
 }

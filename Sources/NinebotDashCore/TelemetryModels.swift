@@ -423,6 +423,9 @@ public struct TelemetrySnapshot: Sendable {
     /// Global Nitro Boost (`氮气模式`) live state (factory `0x01:0x5E` or cross-power algorithmic boost).
     public var nitro: NitroReading
 
+    /// External controller (APT NeoPolo A8 / FarDriver) MOS temperature in ℃ (`nil` when no controller reports it).
+    public var controllerTempC: Int?
+
     public init(
         speedKmh: Double = 0,
         maxSpeedKmh: Double = 0,
@@ -461,7 +464,8 @@ public struct TelemetrySnapshot: Sendable {
         vehicleTripDistanceKm: Double? = nil,
         vehicleRunningTimeSec: TimeInterval? = nil,
         weather: WeatherReading = WeatherReading(),
-        nitro: NitroReading = NitroReading()
+        nitro: NitroReading = NitroReading(),
+        controllerTempC: Int? = nil
     ) {
         self.speedKmh = speedKmh
         self.maxSpeedKmh = maxSpeedKmh
@@ -501,6 +505,7 @@ public struct TelemetrySnapshot: Sendable {
         self.vehicleRunningTimeSec = vehicleRunningTimeSec
         self.weather = weather
         self.nitro = nitro
+        self.controllerTempC = controllerTempC
     }
 
     /// Prefers Gen2 original vehicle trip distance (`0x01:0xB9`) when live & non-simulated, falling back to App stats.

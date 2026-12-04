@@ -35,7 +35,8 @@ object WhatsNewCatalog {
             WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.PALETTE, title = "主题页与收藏", summary = "顶部直接切主题页，支持按风格筛选和收藏常用主题。"),
             WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "氮气加速特效", summary = "设置里可开启，触发氮气或猛加速时亮起紫色穿梭特效。"),
             WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BATTERY, title = "蓝宝计量板", summary = "支持蓝牙连接蓝宝计量模块，随时看电量和功率。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SPARKLES, title = "版本更新提示", summary = "以后每次更新打开就能看到社区新作品和新功能。")
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SPARKLES, title = "版本更新提示", summary = "以后每次更新打开就能看到社区新作品和新功能。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "控制器温度上屏", summary = "外接 APT / 远驱控制器连上后，MotoSport 仪表底部多一格「控温」，手机主屏与投屏都能看。")
         ),
         bugfixSummary = "修复了若干 bug（笑），用起来更稳了。"
     )

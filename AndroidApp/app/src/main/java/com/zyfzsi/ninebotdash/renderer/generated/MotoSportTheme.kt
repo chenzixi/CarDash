@@ -641,7 +641,15 @@ private fun drawMotoBottomCapsules(canvas: DashCanvas, rect: DashRect, ctx: Dash
     val s = ctx.s
     val rngOrHead = resolveMetricSlot(blePrimary = MetricKind.VEHICLE_RANGE, gpsFallback = MetricKind.COMPASS_HEADING, ctx = ctx, pal = themePal)
 
-    val caps: List<MotoCapsuleSpec> = listOf(MotoCapsuleSpec(label = "极速", value = fmt1(s.maxSpeedKmh), unit = "km/h", accent = rgba(255.0, 168.0, 70.0)), MotoCapsuleSpec(label = "均速", value = fmt1(s.avgSpeedKmh), unit = "km/h", accent = pal.cyan), MotoCapsuleSpec(label = rngOrHead.label, value = rngOrHead.value, unit = rngOrHead.unit, accent = pal.lime))
+    var caps: List<MotoCapsuleSpec> = listOf(MotoCapsuleSpec(label = "极速", value = fmt1(s.maxSpeedKmh), unit = "km/h", accent = rgba(255.0, 168.0, 70.0)), MotoCapsuleSpec(label = "均速", value = fmt1(s.avgSpeedKmh), unit = "km/h", accent = pal.cyan), MotoCapsuleSpec(label = rngOrHead.label, value = rngOrHead.value, unit = rngOrHead.unit, accent = pal.lime))
+    // 外接控制器（APT A8 / 远驱）MOS 温度：有读数时在原行末尾多占一格，1:1 融入这一行，
+    // 不叠加浮层、不遮挡「续航」数值；断开后自动消失。
+    val _opt7 = s.controllerTempC
+    if (_opt7 != null) {
+        val temp = _opt7
+        val tempAccent = if (temp >= 90) rgba(255.0, 84.0, 84.0) else (if (temp >= 75) rgba(255.0, 176.0, 32.0) else pal.cyan)
+        caps = caps + listOf(MotoCapsuleSpec(label = "控温", value = "${temp}", unit = "℃", accent = tempAccent))
+    }
 
     val gap = mWx(m, 14.0)
     val showTires = hasPriorityTirePressure(ctx)

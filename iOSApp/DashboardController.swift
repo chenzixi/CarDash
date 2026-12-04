@@ -363,6 +363,9 @@ private final class RenderPipeline {
             activeDirectSpeedHz = arb.activeDirectSpeedHz
             sourceSwitchReason = arb.sourceSwitchReason
 
+            // 外接控制器 MOS/控制器温度：投屏仪表上的小徽标用它；断开后立即清空，避免残留旧读数。
+            snap.controllerTempC = (curCtrlCfg.enabled && ctrlConnected) ? ctrl.controllerTempC : nil
+
             if arb.controllerOwnsSpeedAndPower != lastNinebotYieldMode {
                 lastNinebotYieldMode = arb.controllerOwnsSpeedAndPower
                 bleClient.setExternalControllerYieldMode(arb.controllerOwnsSpeedAndPower)
@@ -1824,7 +1827,12 @@ final class DashboardController: ObservableObject {
 
     func updateExternalControllerConfig(_ updated: ExternalControllerConfig) {
         let prev = externalControllerConfig
-        let normalized = updated.normalized()
+        var normalized = updated.normalized()
+        // Switching protocol family re-seeds the pole-pair default so the user does not
+        // have to remember that A8 wants a value below 16.
+        if prev.kind != normalized.kind && !normalized.manualOverridePolePairs {
+            normalized.motorPolePairs = normalized.kind.defaultMotorPolePairs
+        }
         externalControllerConfig = normalized
         persistExternalControllerConfig(normalized)
         pipeline.update(controllerConfig: normalized)
@@ -1873,8 +1881,17 @@ final class DashboardController: ObservableObject {
     private func loadStoredExternalControllerConfig() {
         if let data = UserDefaults.standard.data(forKey: "nd_ext_controller_config"),
            let decoded = try? JSONDecoder().decode(ExternalControllerConfig.self, from: data) {
-            externalControllerConfig = decoded.normalized()
-            externalControllerClient.updateConfig(externalControllerConfig)
+            var stored = decoded.normalized()
+            // Migration: configs saved before A8 knew it reports mechanical RPM still carry a
+            // hub-motor pole count (>= 16), which shrinks the displayed speed several times.
+            if stored.kind == .aptA8,
+               !stored.manualOverridePolePairs,
+               stored.motorPolePairs >= 16 {
+                stored.motorPolePairs = stored.kind.defaultMotorPolePairs
+                persistExternalControllerConfig(stored)
+            }
+            externalControllerConfig = stored
+            externalControllerClient.updateConfig(stored)
         }
     }
 

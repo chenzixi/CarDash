@@ -45,6 +45,21 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         case .aptA8: return false
         }
     }
+
+    /// Pole-pair default that matches how this protocol family reports RPM.
+    ///
+    /// FarDriver reports electrical RPM for hub motors, so 20 (the usual hub motor
+    /// pole-pair count) drives the electrical-to-mechanical conversion. APT A8 already
+    /// reports mechanical motor RPM, so any value below 16 selects the "use raw RPM
+    /// as-is" branch; 4 is picked as a neutral placeholder that keeps that behaviour
+    /// regardless of the real pole count shown in the controller's own app.
+    public var defaultMotorPolePairs: Int {
+        switch self {
+        case .fardriver: return 20
+        case .aptLegacy: return 20
+        case .aptA8: return 4
+        }
+    }
 }
 
 /// Common wheel/tire circumference presets for quick setup (in meters).

@@ -144,7 +144,7 @@ struct ExternalControllerSettingsView: View {
             }
 
             if cfg.kind == .aptA8 {
-                Text("APT NeoPolo（新版）解析电压、母线电流、实时功率、控制器/电机温度、转速与档位；车速按控制器转速结合轮周长/极对数/传动比换算，可在下方开关中选择是否接管车速显示。")
+                Text("APT NeoPolo（新版）解析电压、母线电流、实时功率、控制器/电机温度、转速与档位；车速按控制器转速结合轮周长/极对数/传动比换算，可在下方开关中选择是否接管车速显示。极对数默认 4（小于 16 时直接按控制器转速换算），无需照抄控制器 App 里显示的数值。")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
@@ -336,7 +336,7 @@ struct ExternalControllerSettingsView: View {
             HStack {
                 Text("电机极对数")
                 Spacer()
-                TextField("20", text: $polePairsText)
+                TextField("\(cfg.kind.defaultMotorPolePairs)", text: $polePairsText)
                     .multilineTextAlignment(.trailing)
                     .keyboardType(.numberPad)
                     .frame(width: 80)

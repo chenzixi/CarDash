@@ -1001,11 +1001,17 @@ private func drawMotoBottomCapsules(
     let s = ctx.s
     let rngOrHead = resolveMetricSlot(blePrimary: MetricKind.vehicleRange, gpsFallback: MetricKind.compassHeading, ctx: ctx, pal: themePal)
 
-    let caps: [MotoCapsuleSpec] = [
+    var caps: [MotoCapsuleSpec] = [
         MotoCapsuleSpec(label: "极速", value: fmt1(s.maxSpeedKmh), unit: "km/h", accent: rgba(255.0, 168.0, 70.0)),
         MotoCapsuleSpec(label: "均速", value: fmt1(s.avgSpeedKmh), unit: "km/h", accent: pal.cyan),
         MotoCapsuleSpec(label: rngOrHead.label, value: rngOrHead.value, unit: rngOrHead.unit, accent: pal.lime)
     ]
+    // 外接控制器（APT A8 / 远驱）MOS 温度：有读数时在原行末尾多占一格，1:1 融入这一行，
+    // 不叠加浮层、不遮挡「续航」数值；断开后自动消失。
+    if let temp = s.controllerTempC {
+        let tempAccent = temp >= 90 ? rgba(255.0, 84.0, 84.0) : (temp >= 75 ? rgba(255.0, 176.0, 32.0) : pal.cyan)
+        caps = caps + [MotoCapsuleSpec(label: "控温", value: "\(temp)", unit: "℃", accent: tempAccent)]
+    }
 
     let gap = mWx(m, 14.0)
     let showTires = hasPriorityTirePressure(ctx)
