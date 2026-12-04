@@ -156,6 +156,9 @@ public final class APTControllerDriver: ExternalControllerDriver {
         if device.advertisesNUS || device.looksLikeNinebotSN {
             return false
         }
+        // Newer NeoPolo firmware speaks the A8 frame family, handled by APTNeoPoloA8Driver.
+        let upper = device.name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard !upper.contains("NEOPOLO"), !upper.contains("I2616E") else { return false }
         if APTBLEConstants.matchesName(device.name) {
             return true
         }

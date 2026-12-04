@@ -1502,17 +1502,23 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         let writeable: (CBCharacteristic) -> Bool = {
             $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write)
         }
+        // Shared-channel protocols (APT A8) expose write and notify on the SAME characteristic.
+        if profile.writeNotifyCharacteristicShared, let n = chosenNotify, writeable(n) {
+            chosenWrite = n
+        }
         // Pass 1: dedicated write characteristic distinct from the notify one, in profile order.
         // On modules such as APT where FFE1 carries notify+write and FFE2 is the real command
         // channel, writing to FFE1 would be ignored by the controller.
-        for cand in profile.preferredWriteUUIDs {
-            if let hit = chars.first(where: {
-                uuidMatches($0.uuid, expectedUUID: cand)
-                    && writeable($0)
-                    && $0 !== chosenNotify
-            }) {
-                chosenWrite = hit
-                break
+        if chosenWrite == nil {
+            for cand in profile.preferredWriteUUIDs {
+                if let hit = chars.first(where: {
+                    uuidMatches($0.uuid, expectedUUID: cand)
+                        && writeable($0)
+                        && $0 !== chosenNotify
+                }) {
+                    chosenWrite = hit
+                    break
+                }
             }
         }
         // Pass 2: any other write characteristic that is not the notify one.

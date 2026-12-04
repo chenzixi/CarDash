@@ -75,6 +75,8 @@ public enum ExternalControllerRegistry {
             return FarDriverControllerDriver()
         case .aptLegacy:
             return APTControllerDriver()
+        case .aptA8:
+            return APTNeoPoloA8Driver()
         }
     }
 
@@ -84,6 +86,8 @@ public enum ExternalControllerRegistry {
             return FarDriverControllerDriver.bleProfileStatic
         case .aptLegacy:
             return APTControllerDriver.bleProfileStatic
+        case .aptA8:
+            return APTNeoPoloA8Driver.bleProfileStatic
         }
     }
 

@@ -10,13 +10,15 @@ import Foundation
 public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case fardriver = "fardriver"
     case aptLegacy = "apt-legacy"
+    case aptA8 = "apt-a8"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .fardriver: return "远驱控制器"
-        case .aptLegacy: return "APT 控制器"
+        case .aptLegacy: return "APT 控制器（旧版）"
+        case .aptA8: return "APT NeoPolo（新版）"
         }
     }
 
@@ -24,6 +26,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "远驱蓝牙"
         case .aptLegacy: return "APT 蓝牙"
+        case .aptA8: return "APT 新版蓝牙"
         }
     }
 
@@ -31,6 +34,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return "支持主流远驱型号实时车速、功率、电压与参数自动读取"
         case .aptLegacy: return "支持 APT 旧版协议（T300 / T400 / T500 等直上款）实时电压、母线电流、功率与温度；只读不改参数"
+        case .aptA8: return "支持 APT NeoPolo 新版（A8 帧族）实时电压、母线电流、功率、温度、转速与档位；只读不改参数"
         }
     }
 
@@ -38,6 +42,7 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         switch self {
         case .fardriver: return true
         case .aptLegacy: return false
+        case .aptA8: return false
         }
     }
 }
@@ -436,6 +441,8 @@ public struct ControllerBLEProfile: Sendable, Equatable {
     public let skipMtuRequest: Bool
     public let usesRandomAddressPerBoot: Bool
     public let allowAnyNotifyCharacteristicFallback: Bool
+    /// When true, write and notify must share the same GATT characteristic (APT A8).
+    public let writeNotifyCharacteristicShared: Bool
 
     public init(
         preferredServiceUUIDs: [String],
@@ -445,7 +452,8 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         nameHintPrefixes: [String] = [],
         skipMtuRequest: Bool = true,
         usesRandomAddressPerBoot: Bool = true,
-        allowAnyNotifyCharacteristicFallback: Bool = true
+        allowAnyNotifyCharacteristicFallback: Bool = true,
+        writeNotifyCharacteristicShared: Bool = false
     ) {
         self.preferredServiceUUIDs = preferredServiceUUIDs
         self.fallbackServiceUUIDs = fallbackServiceUUIDs
@@ -455,6 +463,7 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         self.skipMtuRequest = skipMtuRequest
         self.usesRandomAddressPerBoot = usesRandomAddressPerBoot
         self.allowAnyNotifyCharacteristicFallback = allowAnyNotifyCharacteristicFallback
+        self.writeNotifyCharacteristicShared = writeNotifyCharacteristicShared
     }
 
     public var allCandidateServiceUUIDs: [String] {

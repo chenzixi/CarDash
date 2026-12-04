@@ -143,6 +143,12 @@ struct ExternalControllerSettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
+            if cfg.kind == .aptA8 {
+                Text("APT NeoPolo（新版）目前解析电压、母线电流、实时功率、控制器/电机温度、转速与档位；车速仍由九号蓝牙或手机测速提供，不接管车速显示。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+
             if cfg.kind != .aptLegacy {
                 Toggle(isOn: Binding(
                     get: { cfg.useControllerSpeed },
