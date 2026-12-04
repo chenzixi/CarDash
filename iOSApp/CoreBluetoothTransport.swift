@@ -46,6 +46,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var controllerPeripheral: CBPeripheral?
     private var controllerWriteCharacteristic: CBCharacteristic?
     private var controllerNotifyCharacteristic: CBCharacteristic?
+    /// Additional write-capable characteristics discovered on the controller service.
+    /// Diagnostic builds mirror the vendor probe to every writable channel so the
+    /// correct command characteristic can be identified from a captured log.
+    private var controllerExtraWriteCharacteristics: [CBCharacteristic] = []
     private var controllerProfile: ControllerBLEProfile?
     private var controllerUserScanning = false
     private var controllerPendingDeviceID: String?
@@ -366,22 +370,26 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         queue.async { [weak self] in
             guard let self,
                   let peripheral = self.controllerPeripheral,
-                  let writeChar = self.controllerWriteCharacteristic,
                   peripheral.state == .connected else { return }
-            let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.writeWithoutResponse)
-                ? .withoutResponse
-                : .withResponse
-            if self.controllerTxLogCount < 12 {
-                self.controllerTxLogCount += 1
-                self.controllerAdapter?.onLog?("控制器 TX \(Self.controllerHexPreview(data)) (\(data.count)B) → \(writeChar.uuid.uuidString) · \(writeType == .withoutResponse ? "无应答" : "有应答")")
-            }
-            let maxLen = max(20, peripheral.maximumWriteValueLength(for: writeType))
-            var offset = 0
-            while offset < data.count {
-                let end = min(offset + maxLen, data.count)
-                let chunk = (offset == 0 && end == data.count) ? data : data.subdata(in: offset..<end)
-                peripheral.writeValue(chunk, for: writeChar, type: writeType)
-                offset = end
+            let targets: [CBCharacteristic] = Array(
+                [self.controllerWriteCharacteristic].compactMap { $0 }
+            ) + self.controllerExtraWriteCharacteristics
+            for writeChar in targets {
+                let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.writeWithoutResponse)
+                    ? .withoutResponse
+                    : .withResponse
+                if self.controllerTxLogCount < 40 {
+                    self.controllerTxLogCount += 1
+                    self.controllerAdapter?.onLog?("控制器 TX \(Self.controllerHexPreview(data)) (\(data.count)B) → \(writeChar.uuid.uuidString) · \(writeType == .withoutResponse ? "无应答" : "有应答")")
+                }
+                let maxLen = max(20, peripheral.maximumWriteValueLength(for: writeType))
+                var offset = 0
+                while offset < data.count {
+                    let end = min(offset + maxLen, data.count)
+                    let chunk = (offset == 0 && end == data.count) ? data : data.subdata(in: offset..<end)
+                    peripheral.writeValue(chunk, for: writeChar, type: writeType)
+                    offset = end
+                }
             }
         }
     }
@@ -1285,14 +1293,23 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             return
         }
         if peripheral.identifier == controllerPeripheral?.identifier,
+           characteristic.uuid != controllerNotifyCharacteristic?.uuid {
+            // Diagnostic: some controller firmwares answer on a non-notify characteristic.
+            if controllerRxLogCount < 60 {
+                controllerRxLogCount += 1
+                controllerAdapter?.onLog?("控制器 RX(旁路) \(Self.controllerHexPreview(data, limit: 64)) (\(data.count)B) ← \(characteristic.uuid.uuidString)")
+            }
+            return
+        }
+        if peripheral.identifier == controllerPeripheral?.identifier,
            characteristic.uuid == controllerNotifyCharacteristic?.uuid {
             // Raw RX trace: without it an unknown controller protocol is undebuggable from a log export.
-            if controllerRxLogCount < 24 {
+            if controllerRxLogCount < 60 {
                 controllerRxLogCount += 1
-                controllerAdapter?.onLog?("控制器 RX \(Self.controllerHexPreview(data, limit: 32)) (\(data.count)B) ← \(characteristic.uuid.uuidString)")
-            } else if controllerRxLogCount == 24 {
+                controllerAdapter?.onLog?("控制器 RX \(Self.controllerHexPreview(data, limit: 64)) (\(data.count)B) ← \(characteristic.uuid.uuidString)")
+            } else if controllerRxLogCount == 60 {
                 controllerRxLogCount += 1
-                controllerAdapter?.onLog?("控制器 RX 原始日志已达 24 帧上限，后续仅统计")
+                controllerAdapter?.onLog?("控制器 RX 原始日志已达 60 帧上限，后续仅统计")
             }
             controllerAdapter?.onNotification?(data)
             return
@@ -1378,6 +1395,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         controllerPeripheral = peripheral
         controllerWriteCharacteristic = nil
         controllerNotifyCharacteristic = nil
+        controllerExtraWriteCharacteristics = []
         controllerNotifiedReady = false
         controllerRxLogCount = 0
         controllerTxLogCount = 0
@@ -1417,6 +1435,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         controllerPeripheral = nil
         controllerWriteCharacteristic = nil
         controllerNotifyCharacteristic = nil
+        controllerExtraWriteCharacteristics = []
         controllerNotifiedReady = false
         lock.withLock { _connectedControllerPeripheralID = nil }
     }
@@ -1513,11 +1532,19 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         controllerNotifyCharacteristic = notifyChar
         controllerWriteCharacteristic = chosenWrite
+        controllerExtraWriteCharacteristics = chars.filter {
+            $0.uuid != chosenWrite?.uuid
+                && ( $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
+        }
         controllerAdapter?.onLog?(
             "控制器特征清单：\(chars.map { controllerCharacteristicDescription($0) }.joined(separator: "，"))"
             + " → notify=\(notifyChar.uuid.uuidString) write=\(chosenWrite?.uuid.uuidString ?? "无")"
         )
         peripheral.setNotifyValue(true, for: notifyChar)
+        // Diagnostic: some modules only expose their current state after an explicit read.
+        for characteristic in chars {
+            peripheral.readValue(for: characteristic)
+        }
     }
 
     // MARK: - Smart BMS Internal Helpers
