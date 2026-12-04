@@ -55,7 +55,7 @@ final class APTNeoPoloA8DriverTests: XCTestCase {
         // 72.4 V * 12.3 A = 890.52 W
         XCTAssertEqual(telemetry.powerWatts ?? 0, 890.52, accuracy: 0.5)
         // Road speed derived from controller RPM: 300 raw -> 60 motor rpm -> ~5.11 km/h
-        XCTAssertEqual(telemetry.motorRpm, 60.0, accuracy: 0.001)
+        XCTAssertEqual(telemetry.motorRpm ?? 0, 60.0, accuracy: 0.001)
         XCTAssertEqual(telemetry.speedKmh ?? 0, 5.112, accuracy: 0.01)
         XCTAssertNotNil(telemetry.lastSpeedUpdatedAt)
         XCTAssertNotNil(telemetry.lastSpeedUpdatedUptime)
