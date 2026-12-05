@@ -40,6 +40,7 @@ struct BatterySettingsView: View {
         NavigationStack {
             Form {
                 liveStatusSection
+                rangeEstimateSection
                 smartBMSSection
                 xiaohaSection
                 voltageSimulationSection
@@ -305,28 +306,6 @@ struct BatterySettingsView: View {
                     )
                 )
 
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("满电续航 (km)")
-                        Spacer()
-                        TextField("0", text: $fullRangeDraft)
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.decimalPad)
-                            .frame(width: 76)
-                            .font(.body.monospacedDigit())
-                        Text("km")
-                            .foregroundStyle(.secondary)
-                        Button("应用") {
-                            commitFullRangeDraftIfValid()
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(DS.accentText)
-                        .font(.caption.weight(.bold))
-                    }
-                    Text("九号车机不返回续航（0x25 / 0xAF）时，仪表按 电量% × 满电续航 估算；填 0 关闭。换了中控或电池的改装车请填实际满电续航。")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
 
                 if controller.bmsState.isConnected && controller.bmsTelemetry.hasValidBatteryData {
                     bmsLiveDetailRows
@@ -337,6 +316,47 @@ struct BatterySettingsView: View {
         } footer: {
             Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板及蓝宝 (Lanbao FA50) 计量模块；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板或计量模块参数。")
         }
+    }
+
+    private var rangeEstimateSection: some View {
+        Section {
+            HStack {
+                Text("满电续航 (km)")
+                Spacer()
+                TextField("0", text: $fullRangeDraft)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.decimalPad)
+                    .frame(width: 76)
+                    .font(.body.monospacedDigit())
+                Button("应用") { commitFullRangeDraftIfValid() }
+                    .buttonStyle(.bordered)
+                    .tint(DS.accentText)
+                    .font(.caption.weight(.bold))
+            }
+            HStack {
+                Text("仪表当前续航")
+                Spacer()
+                Text(rangeEstimatePreview)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(rangeEstimateActive ? DS.green : .secondary)
+            }
+        } header: {
+            Text("续航估算")
+        } footer: {
+            Text("车机不返回剩余续航（0x25 / 0xAF，极核同理）时，按 电量% × 满电续航 估算，填 0 关闭。改装车请填电池实际能跑满电里程，仪表续航格才有数。")
+        }
+    }
+
+    private var rangeEstimateActive: Bool {
+        controller.bmsConfig.fullRangeKm > 0
+    }
+
+    private var rangeEstimatePreview: String {
+        let km = controller.bmsConfig.fullRangeKm
+        guard km > 0 else { return "未启用（满电续航为 0）" }
+        guard let pct = controller.resolvedBattery.percent else { return "等电量数据" }
+        let estimated = km * Double(min(max(pct, 0), 100)) / 100.0
+        return String(format: "%.1f km（%d%% × %.0f km）", estimated, pct, km)
     }
 
     @ViewBuilder

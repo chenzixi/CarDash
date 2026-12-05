@@ -106,6 +106,7 @@ private final class RenderPipeline {
     /// 骑行记录 / 校准服务（弱引用，Controller 持有）。
     weak var rideService: RideTelemetryService?
     private var lastRideIngestUptime: TimeInterval = 0
+    private var lastRangeDiagUptime: TimeInterval = 0
 
     init(
         streamer: NinebotStreamer,
@@ -416,11 +417,37 @@ private final class RenderPipeline {
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
 
-        // 续航兜底：改装车换掉中控/电池后九号 BLE 的 0x25（剩余续航）/0xAF（预估续航）常常不返回，
-        // 仪表续航格会一直是 `--`。用户可在「电量设置 → 蓝牙 BMS」里填「满电续航」，
+        // 续航兜底：改装车换掉中控/电池后车机的续航寄存器（0x25 / 0xAF，极核同理）常常不返回，
+        // 仪表续航格会一直是 `--`。用户可在「电量设置 → 续航估算」里填「满电续航」，
         // 这里按 电量% × 满电续航 估算；填 0 时保持不显示，绝不编造。
-        if snap.vehicleRangeKm == nil, curBmsCfg.fullRangeKm > 0.0, let pct = resolvedBat.percent {
+        // 车机返回 0 也按“无数据”处理（真车剩余续航为 0 没有显示意义）。
+        var usedRangeFallback = false
+        if (snap.vehicleRangeKm ?? 0.0) <= 0.1,
+           curBmsCfg.fullRangeKm > 0.0,
+           let pct = resolvedBat.percent {
             snap.vehicleRangeKm = curBmsCfg.fullRangeKm * Double(min(max(pct, 0), 100)) / 100.0
+            usedRangeFallback = true
+        }
+
+        // 每 25 秒把续航到底从哪来写进诊断日志，避免“明明设置了还是不显示”只能靠猜。
+        if now - lastRangeDiagUptime >= 25.0 {
+            lastRangeDiagUptime = now
+            let rng = snap.vehicleRangeKm ?? 0
+            let pctText = resolvedBat.percent.map { "\($0)%" } ?? "--"
+            if rng > 0.1 {
+                if usedRangeFallback {
+                    onDiagnosticLog?(
+                        String(format: "续航：满电 %.0f km × 电量 %@ = %.1f km（估算兜底）", curBmsCfg.fullRangeKm, pctText, rng),
+                        "BAT"
+                    )
+                } else {
+                    onDiagnosticLog?(String(format: "续航：%.1f km（车机原始数据）", rng), "BAT")
+                }
+            } else if curBmsCfg.fullRangeKm <= 0.0 {
+                onDiagnosticLog?("续航未显示：满电续航为 0，请在「电量设置 → 续航估算」填电池实际满电续航", "BAT")
+            } else {
+                onDiagnosticLog?("续航未显示：暂无电量百分比（等待 BMS / 电压数据）", "BAT")
+            }
         }
 
         // Step dual-mode Nitro Boost engine (factory DIS 0x01:0x5E or cross-power algorithmic boost)
@@ -2523,7 +2550,7 @@ final class DashboardController: ObservableObject {
             ("蓝牙 BMS / 计量模块", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
             ("5寸TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
-            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
+            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah | 满电续航=\(String(format: "%.0f", bmsConfig.fullRangeKm))km"),
             ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
         ]
