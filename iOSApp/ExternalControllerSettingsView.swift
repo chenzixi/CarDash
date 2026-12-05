@@ -17,6 +17,7 @@ struct ExternalControllerSettingsView: View {
 
     @State private var deviceNameDraft: String = ""
     @State private var wheelCircText: String = "1.42"
+    @State private var tireSizeText: String = ""
     @State private var polePairsText: String = "20"
     @State private var gearRatioText: String = "1.0"
     @State private var calibrationPercent: Double = 100.0
@@ -312,8 +313,10 @@ struct ExternalControllerSettingsView: View {
                             var next = cfg
                             next.wheelCircumferenceMeters = preset.circumferenceMeters
                             next.manualOverrideWheelCircumference = true
+                            next.tireSizeLabel = nil
                             controller.updateExternalControllerConfig(next)
                             wheelCircText = String(format: "%.2f", preset.circumferenceMeters)
+                            tireSizeText = ""
                             feedbackText = "已设为 \(preset.displayName)（周长 \(String(format: "%.2f", preset.circumferenceMeters)) 米）"
                             feedbackIsError = false
                         }
@@ -322,6 +325,26 @@ struct ExternalControllerSettingsView: View {
                         .tint(selected ? DS.accentText : .secondary)
                     }
                 }
+            }
+
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("轮胎尺寸")
+                    Text("按规格自动算周长，如 \(TireSizeCalculator.exampleHint)")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                TextField("90/90-12", text: $tireSizeText)
+                    .multilineTextAlignment(.trailing)
+                    .keyboardType(.asciiCapable)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.characters)
+                    .frame(width: 110)
+                    .font(.body.monospacedDigit())
+                    .onChange(of: tireSizeText) { value in
+                        applyTireSize(value)
+                    }
             }
 
             HStack {
@@ -443,9 +466,27 @@ struct ExternalControllerSettingsView: View {
     private func syncDraftsFromConfig() {
         deviceNameDraft = cfg.deviceNameHint
         wheelCircText = String(format: "%.2f", cfg.wheelCircumferenceMeters)
+        tireSizeText = cfg.tireSizeLabel ?? ""
         polePairsText = "\(cfg.motorPolePairs)"
         gearRatioText = String(format: "%.2f", cfg.gearRatio)
         calibrationPercent = (cfg.speedCalibrationFactor * 100.0).rounded()
+    }
+
+    /// 输入完整规格时立即换算周长并写回配置；输入不完整不动原值。
+    private func applyTireSize(_ raw: String) {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let circumference = TireSizeCalculator.circumferenceMeters(from: cleaned) else { return }
+        let rounded = (circumference * 100).rounded() / 100
+        guard abs(rounded - cfg.wheelCircumferenceMeters) >= 0.005 || cfg.tireSizeLabel != cleaned.uppercased() else { return }
+        var next = cfg
+        next.wheelCircumferenceMeters = rounded
+        next.tireSizeLabel = cleaned.uppercased()
+        next.manualOverrideWheelCircumference = true
+        controller.updateExternalControllerConfig(next)
+        wheelCircText = String(format: "%.2f", rounded)
+        feedbackText = String(format: "已按 %@ 计算周长 %.2f 米", cleaned.uppercased(), rounded)
+        feedbackIsError = false
     }
 
     private func applyManualSpeedParams() {

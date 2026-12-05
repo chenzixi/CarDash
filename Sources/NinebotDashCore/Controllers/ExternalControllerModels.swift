@@ -225,6 +225,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
     public var manualOverrideWheelCircumference: Bool
     public var manualOverrideGearRatio: Bool
     public var wheelCircumferenceMeters: Double
+    /// 用户填写的轮胎规格（如 `90/90-12`），仅用于回显；周长仍以 `wheelCircumferenceMeters` 为准。
+    public var tireSizeLabel: String?
     public var motorPolePairs: Int
     public var gearRatio: Double
     public var speedCalibrationFactor: Double
@@ -245,6 +247,7 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         manualOverrideWheelCircumference: Bool = false,
         manualOverrideGearRatio: Bool = false,
         wheelCircumferenceMeters: Double = 1.42,
+        tireSizeLabel: String? = nil,
         motorPolePairs: Int = 20,
         gearRatio: Double = 1.0,
         speedCalibrationFactor: Double = 1.0,
@@ -263,6 +266,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         self.manualOverrideWheelCircumference = manualOverrideWheelCircumference
         self.manualOverrideGearRatio = manualOverrideGearRatio
         self.wheelCircumferenceMeters = min(max(wheelCircumferenceMeters, 0.50), 3.00)
+        let cleanedTire = tireSizeLabel?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        self.tireSizeLabel = (cleanedTire?.isEmpty == false) ? cleanedTire : nil
         self.motorPolePairs = min(max(motorPolePairs, 1), 64)
         self.gearRatio = min(max(gearRatio, 0.2), 20.0)
         self.speedCalibrationFactor = min(max(speedCalibrationFactor, 0.70), 1.30)
@@ -274,7 +279,7 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         case enabled, kind, deviceNameHint, preferredDeviceID, useControllerSpeed,
              imuLeadCompensationEnabled, autoConnectOnStream, autoSyncParamsOnConnect,
              manualOverridePolePairs, manualOverrideWheelCircumference, manualOverrideGearRatio,
-             wheelCircumferenceMeters, motorPolePairs, gearRatio, speedCalibrationFactor,
+             wheelCircumferenceMeters, tireSizeLabel, motorPolePairs, gearRatio, speedCalibrationFactor,
              lastAutoSyncedSummary
     }
 
@@ -293,6 +298,7 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
             manualOverrideWheelCircumference: try c.decodeIfPresent(Bool.self, forKey: .manualOverrideWheelCircumference) ?? false,
             manualOverrideGearRatio: try c.decodeIfPresent(Bool.self, forKey: .manualOverrideGearRatio) ?? false,
             wheelCircumferenceMeters: try c.decodeIfPresent(Double.self, forKey: .wheelCircumferenceMeters) ?? 1.42,
+            tireSizeLabel: try c.decodeIfPresent(String.self, forKey: .tireSizeLabel),
             motorPolePairs: try c.decodeIfPresent(Int.self, forKey: .motorPolePairs) ?? 20,
             gearRatio: try c.decodeIfPresent(Double.self, forKey: .gearRatio) ?? 1.0,
             speedCalibrationFactor: try c.decodeIfPresent(Double.self, forKey: .speedCalibrationFactor) ?? 1.0,
@@ -318,6 +324,7 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
             manualOverrideWheelCircumference: manualOverrideWheelCircumference,
             manualOverrideGearRatio: manualOverrideGearRatio,
             wheelCircumferenceMeters: wheelCircumferenceMeters,
+            tireSizeLabel: tireSizeLabel,
             motorPolePairs: motorPolePairs,
             gearRatio: gearRatio,
             speedCalibrationFactor: speedCalibrationFactor,
