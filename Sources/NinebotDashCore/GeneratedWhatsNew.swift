@@ -36,7 +36,9 @@ public enum WhatsNewCatalog {
             WhatsNewFeatureItem(icon: .bolt, title: "氮气加速特效", summary: "设置里可开启，触发氮气或猛加速时亮起紫色穿梭特效。"),
             WhatsNewFeatureItem(icon: .battery, title: "蓝宝计量板", summary: "支持蓝牙连接蓝宝计量模块，随时看电量和功率。"),
             WhatsNewFeatureItem(icon: .sparkles, title: "版本更新提示", summary: "以后每次更新打开就能看到社区新作品和新功能。"),
-            WhatsNewFeatureItem(icon: .bolt, title: "控制器温度上屏", summary: "外接 APT / 远驱控制器连上后，MotoSport 仪表底部多一格「控温」，手机主屏与投屏都能看。")
+            WhatsNewFeatureItem(icon: .bolt, title: "控制器温度上屏", summary: "外接 APT / 远驱控制器连上后，MotoSport 仪表底部多一格「控温」，手机主屏与投屏都能看。"),
+            WhatsNewFeatureItem(icon: .battery, title: "续航不再空白", summary: "改装车车机不回续航时，按「电量 × 满电续航」估算，仪表续航格有数字了；满电续航在电量设置里填。"),
+            WhatsNewFeatureItem(icon: .bluetooth, title: "投屏时自动让出蓝牙", summary: "结束仪表投屏、开始 CarPlay 投屏时，自动断开外接控制器与蓝牙计量板，切换更顺、也不空耗电。")
         ],
         bugfixSummary: "修复了若干 bug（笑），用起来更稳了。"
     )
