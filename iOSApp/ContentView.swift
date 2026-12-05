@@ -94,10 +94,11 @@ private struct PanelWindowAppearance: UIViewRepresentable {
 
 // MARK: - Home
 
-/// 底部 Tab 只分两个大模块：CarDash（自绘仪表）与 CarPlay（CarWithin 的 CarPlay 投屏）。
-/// 两个模块各自的设置、主题、按钮都留在自己的模块里，切换 Tab 不干预任何连接。
+/// 底部 Tab 三个大模块：CarDash（自绘仪表）、行程（单次骑行记录）与 CarPlay（CarWithin 投屏）。
+/// 各模块的设置、主题、按钮都留在自己的模块里，切换 Tab 不干预任何连接。
 private enum AppTab: String, CaseIterable, Identifiable {
     case carDash
+    case ride
     case carWithin
 
     var id: String { rawValue }
@@ -105,6 +106,7 @@ private enum AppTab: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .carDash: return "CarDash"
+        case .ride: return "行程"
         case .carWithin: return "CarPlay"
         }
     }
@@ -112,6 +114,7 @@ private enum AppTab: String, CaseIterable, Identifiable {
     var iconName: String {
         switch self {
         case .carDash: return "speedometer"
+        case .ride: return "bicycle"
         case .carWithin: return "airplayvideo"
         }
     }
@@ -217,7 +220,13 @@ struct ContentView: View {
                 .allowsHitTesting(activeTab == .carDash)
                 .accessibilityHidden(activeTab != .carDash)
 
-                // 模块二：CarWithin 原样（它自己的设置也在它自己的界面里）
+                // 模块二：行程（单次骑行记录列表 / 明细 / 轨迹复盘）
+                RideHistoryView(controller: controller)
+                    .opacity(activeTab == .ride ? 1 : 0)
+                    .allowsHitTesting(activeTab == .ride)
+                    .accessibilityHidden(activeTab != .ride)
+
+                // 模块三：CarWithin 原样（它自己的设置也在它自己的界面里）
                 if hasVisitedCastTab {
                     CarWithinModuleView(onStarted: {
                         // CarPlay 这边手动开始投屏 → 停掉 CarDash 的推流（Fail-safe：只在确实在投时停）

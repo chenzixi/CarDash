@@ -23,6 +23,7 @@ struct ExternalControllerSettingsView: View {
     @State private var feedbackText: String?
     @State private var feedbackIsError: Bool = false
     @State private var showScannerSheet = false
+    @State private var showSpeedCalibration = false
     @State private var showGuide = false
 
     private var cfg: ExternalControllerConfig {
@@ -373,6 +374,21 @@ struct ExternalControllerSettingsView: View {
                         controller.updateExternalControllerConfig(next)
                     }
                 }
+            }
+
+            Button {
+                showSpeedCalibration = true
+            } label: {
+                HStack {
+                    Label("GPS 精准校准（推荐）", systemImage: "location.viewfinder")
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .sheet(isPresented: $showSpeedCalibration) {
+                SpeedCalibrationView(controller: controller)
             }
 
             if let fb = feedbackText {

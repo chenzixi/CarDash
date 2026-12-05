@@ -1,0 +1,199 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
+import Foundation
+
+/// One 1 Hz sample of a ride: speed / power / battery plus an optional GPS fix.
+/// Samples are stored newest-last and carry a cumulative distance so charts and
+/// the track map never need to re-integrate.
+public struct RideSample: Codable, Sendable, Equatable {
+    /// Seconds since the ride started.
+    public var offsetSec: Double
+    public var latitude: Double?
+    public var longitude: Double?
+    public var speedKmh: Double
+    public var powerWatts: Double?
+    public var voltageVolts: Double?
+    public var batteryPercent: Double?
+    /// Cumulative ride distance in km at this sample.
+    public var distanceKm: Double
+    public var gpsAccuracyMeters: Double?
+
+    public init(
+        offsetSec: Double,
+        latitude: Double? = nil,
+        longitude: Double? = nil,
+        speedKmh: Double,
+        powerWatts: Double? = nil,
+        voltageVolts: Double? = nil,
+        batteryPercent: Double? = nil,
+        distanceKm: Double,
+        gpsAccuracyMeters: Double? = nil
+    ) {
+        self.offsetSec = offsetSec
+        self.latitude = latitude
+        self.longitude = longitude
+        self.speedKmh = speedKmh
+        self.powerWatts = powerWatts
+        self.voltageVolts = voltageVolts
+        self.batteryPercent = batteryPercent
+        self.distanceKm = distanceKm
+        self.gpsAccuracyMeters = gpsAccuracyMeters
+    }
+
+    public var hasCoordinate: Bool {
+        guard let lat = latitude, let lon = longitude else { return false }
+        return abs(lat) <= 90.0 && abs(lon) <= 180.0 && !(abs(lat) < 0.0001 && abs(lon) < 0.0001)
+    }
+}
+
+/// A completed single-ride record. All headline numbers are derived from samples,
+/// so the persisted JSON only needs raw samples plus the source label.
+public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
+    public var id: UUID
+    public var startedAt: Date
+    public var endedAt: Date
+    public var sourceLabel: String
+    public var samples: [RideSample]
+    /// Speed calibration factor in effect while recording (for posterity).
+    public var calibrationFactor: Double?
+
+    public init(
+        id: UUID = UUID(),
+        startedAt: Date,
+        endedAt: Date,
+        sourceLabel: String,
+        samples: [RideSample],
+        calibrationFactor: Double? = nil
+    ) {
+        self.id = id
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+        self.sourceLabel = sourceLabel
+        self.samples = samples
+        self.calibrationFactor = calibrationFactor
+    }
+
+    // MARK: - Headline stats
+
+    public var durationSec: Double {
+        max(0, endedAt.timeIntervalSince(startedAt))
+    }
+
+    public var distanceKm: Double {
+        samples.last?.distanceKm ?? 0
+    }
+
+    /// Time actually moving (speed >= 1 km/h), used for the moving-average speed.
+    public var movingDurationSec: Double {
+        guard samples.count > 1 else { return 0 }
+        var total: Double = 0
+        for i in 1..<samples.count {
+            let dt = samples[i].offsetSec - samples[i - 1].offsetSec
+            guard dt > 0, dt <= 5.0 else { continue }
+            if samples[i - 1].speedKmh >= 1.0 { total += dt }
+        }
+        return total
+    }
+
+    public var avgSpeedKmh: Double {
+        let hours = durationSec / 3600.0
+        guard hours > 0.0005 else { return 0 }
+        return distanceKm / hours
+    }
+
+    public var movingAvgSpeedKmh: Double {
+        let hours = movingDurationSec / 3600.0
+        guard hours > 0.0005 else { return 0 }
+        return distanceKm / hours
+    }
+
+    public var maxSpeedKmh: Double {
+        samples.map(\.speedKmh).max() ?? 0
+    }
+
+    public var peakPowerWatts: Double {
+        max(0, samples.compactMap(\.powerWatts).max() ?? 0)
+    }
+
+    /// Regenerated (negative) peak, reported as a positive number.
+    public var peakRegenWatts: Double {
+        let minPower = samples.compactMap(\.powerWatts).min() ?? 0
+        return max(0, -minPower)
+    }
+
+    /// Net energy in Wh (positive = consumed, negative = net charged by regen).
+    public var energyWh: Double {
+        guard samples.count > 1 else { return 0 }
+        var total: Double = 0
+        for i in 1..<samples.count {
+            let dt = samples[i].offsetSec - samples[i - 1].offsetSec
+            guard dt > 0, dt <= 5.0, let p = samples[i].powerWatts else { continue }
+            total += p * dt / 3600.0
+        }
+        return total
+    }
+
+    public var avgWhPerKm: Double {
+        guard distanceKm > 0.01 else { return 0 }
+        return energyWh / distanceKm
+    }
+
+    public var socStartPercent: Double? {
+        samples.first(where: { $0.batteryPercent != nil })?.batteryPercent
+    }
+
+    public var socEndPercent: Double? {
+        samples.last(where: { $0.batteryPercent != nil })?.batteryPercent
+    }
+
+    public var voltageMin: Double? {
+        samples.compactMap(\.voltageVolts).min()
+    }
+
+    public var voltageMax: Double? {
+        samples.compactMap(\.voltageVolts).max()
+    }
+
+    public var hasTrack: Bool {
+        samples.filter(\.hasCoordinate).count >= 2
+    }
+
+    public var trackSamples: [RideSample] {
+        samples.filter(\.hasCoordinate)
+    }
+}
+
+/// Speed buckets shared by the track map and the ride list legend.
+public enum RideSpeedBucket: Int, CaseIterable, Sendable {
+    case slow = 0
+    case cruise = 1
+    case fast = 2
+    case blast = 3
+
+    public var maxKmh: Double {
+        switch self {
+        case .slow: return 20
+        case .cruise: return 35
+        case .fast: return 50
+        case .blast: return .infinity
+        }
+    }
+
+    public var title: String {
+        switch self {
+        case .slow: return "<20"
+        case .cruise: return "20-35"
+        case .fast: return "35-50"
+        case .blast: return "50+ km/h"
+        }
+    }
+
+    public static func bucket(for speedKmh: Double) -> RideSpeedBucket {
+        if speedKmh < 20 { return .slow }
+        if speedKmh < 35 { return .cruise }
+        if speedKmh < 50 { return .fast }
+        return .blast
+    }
+}

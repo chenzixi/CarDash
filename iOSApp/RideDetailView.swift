@@ -1,0 +1,488 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
+#if os(iOS)
+import SwiftUI
+import MapKit
+
+#if canImport(NinebotDashCore)
+import NinebotDashCore
+#endif
+
+/// 单次骑行明细：关键指标 + 速度着色轨迹 + 车速曲线（可拖动联动）。
+struct RideDetailView: View {
+    let record: RideRecord
+    var onDelete: (() -> Void)?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var scrubSec: Double?
+
+    private var track: [RideTrackPoint] { RideTrackPoint.build(from: record) }
+
+    private var highlight: RideTrackPoint? {
+        guard let scrubSec, !track.isEmpty else { return nil }
+        return track.min { abs($0.offsetSec - scrubSec) < abs($1.offsetSec - scrubSec) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    metaCard
+                    statsGrid
+                    if track.count >= 2 {
+                        mapCard
+                    }
+                    chartCard
+                    sourceCard
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 26)
+            }
+            .background(DS.bg.ignoresSafeArea())
+            .navigationTitle("单次骑行明细")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("关闭") { dismiss() }
+                }
+                if let onDelete {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Menu {
+                            Button(role: .destructive, action: onDelete) {
+                                Label("删除这条记录", systemImage: "trash")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: - Cards
+
+    private var metaCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(RideFormat.full(record.startedAt))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(DS.textPrimary)
+                Spacer()
+                Text(record.sourceLabel)
+                    .font(.caption2.weight(.bold))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Capsule().fill(DS.accent.opacity(0.16)))
+                    .foregroundStyle(DS.accentText)
+            }
+            Text("采样 \(record.samples.count) 点 · GPS \(track.count) 点" + calibrationSuffix)
+                .font(.caption2)
+                .foregroundStyle(DS.textTertiary)
+        }
+    }
+
+    private var calibrationSuffix: String {
+        guard let f = record.calibrationFactor else { return "" }
+        return String(format: " · C 系数 %.4f", f)
+    }
+
+    private var statsGrid: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8),
+                            GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                  spacing: 8) {
+            statCell("里程", String(format: "%.2f", record.distanceKm), "km", DS.textPrimary)
+            statCell("用时", DashboardController.formatRideDuration(record.durationSec), "", DS.textPrimary)
+            statCell("均速", String(format: "%.1f", record.avgSpeedKmh), "km/h", DS.textPrimary)
+            statCell("极速", String(format: "%.1f", record.maxSpeedKmh), "km/h", DS.amber)
+            statCell("峰值输出", String(format: "%.0f", record.peakPowerWatts), "W", DS.red)
+            statCell("峰值回收", String(format: "%.0f", record.peakRegenWatts), "W", DS.green)
+            statCell("平均电耗", String(format: "%.1f", abs(record.avgWhPerKm)), "Wh/km", DS.textPrimary)
+            statCell("净耗电", String(format: "%.0f", abs(record.energyWh)), "Wh", DS.textPrimary)
+            statCell("电量变化", socText, "", DS.green)
+            statCell("电压区间", voltageText, "", DS.textPrimary)
+            statCell("行驶时长", DashboardController.formatRideDuration(record.movingDurationSec), "", DS.textSecondary)
+            statCell("采样频率", "1", "Hz", DS.textTertiary)
+        }
+    }
+
+    private var socText: String {
+        guard let s = record.socStartPercent, let e = record.socEndPercent else { return "--" }
+        return String(format: "%.0f%% → %.0f%%", s, e)
+    }
+
+    private var voltageText: String {
+        guard let mn = record.voltageMin, let mx = record.voltageMax else { return "--" }
+        return String(format: "%.1f - %.1fV", mn, mx)
+    }
+
+    private func statCell(_ title: String, _ value: String, _ unit: String, _ tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(DS.textTertiary)
+                .lineLimit(1)
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text(value)
+                    .font(.system(size: 15, weight: .bold, design: .rounded))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                if !unit.isEmpty {
+                    Text(unit)
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(DS.textTertiary)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
+                .fill(DS.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
+                        .stroke(DS.border, lineWidth: 0.7)
+                )
+        )
+    }
+
+    private var mapCard: some View {
+        VStack(spacing: 8) {
+            RideTrackMapView(points: track, highlight: highlight)
+                .frame(height: 220)
+                .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+            HStack(spacing: 10) {
+                ForEach(RideSpeedBucket.allCases, id: \.rawValue) { bucket in
+                    HStack(spacing: 4) {
+                        Circle().fill(bucket.color).frame(width: 6, height: 6)
+                        Text(bucket.title)
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(DS.textTertiary)
+                    }
+                }
+                Spacer()
+                Text("WGS84→GCJ02")
+                    .font(.system(size: 9))
+                    .foregroundStyle(DS.textTertiary)
+            }
+            .padding(.horizontal, 4)
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                .fill(DS.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                        .stroke(DS.border, lineWidth: 0.8)
+                )
+        )
+    }
+
+    private var chartCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("车速曲线")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DS.textPrimary)
+                Spacer()
+                Text(String(format: "极速 %.1f · 均速 %.1f km/h", record.maxSpeedKmh, record.avgSpeedKmh))
+                    .font(.caption2)
+                    .foregroundStyle(DS.textTertiary)
+            }
+            RideSpeedChart(
+                samples: record.samples,
+                durationSec: max(1, record.durationSec),
+                maxSpeedKmh: max(10, record.maxSpeedKmh),
+                scrubSec: $scrubSec
+            )
+            .frame(height: 132)
+            HStack {
+                Text("00:00")
+                Spacer()
+                if let h = highlight {
+                    Text(String(format: "%@ · %.1f km/h", DashboardController.formatRideDuration(h.offsetSec), h.speedKmh))
+                        .foregroundStyle(DS.accentText)
+                } else {
+                    Text("拖动曲线查看该时刻位置")
+                        .foregroundStyle(DS.textTertiary)
+                }
+                Spacer()
+                Text(DashboardController.formatRideDuration(record.durationSec))
+            }
+            .font(.system(size: 10, weight: .medium, design: .monospaced))
+            .foregroundStyle(DS.textSecondary)
+        }
+        .padding(12)
+        .background(
+            RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                .fill(DS.surface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: DS.cardRadius, style: .continuous)
+                        .stroke(DS.border, lineWidth: 0.8)
+                )
+        )
+    }
+
+    private var sourceCard: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("说明")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(DS.textSecondary)
+            Text("记录由 App 以 1 Hz 采样车速、功率、电压与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。删除记录只影响本机，不上传任何数据。")
+                .font(.caption2)
+                .foregroundStyle(DS.textTertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+// MARK: - Track point
+
+struct RideTrackPoint: Identifiable {
+    let id = UUID()
+    let offsetSec: Double
+    let latitude: Double
+    let longitude: Double
+    let speedKmh: Double
+    let distanceKm: Double
+
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    /// Records raw WGS-84 fixes; Apple Maps in China renders GCJ-02, so shift once here.
+    static func build(from record: RideRecord) -> [RideTrackPoint] {
+        record.trackSamples.compactMap { sample in
+            guard let lat = sample.latitude, let lon = sample.longitude else { return nil }
+            let gcj = GeoCoordMath.wgs84ToGcj02(NavigationGeoPoint(latitude: lat, longitude: lon))
+            return RideTrackPoint(
+                offsetSec: sample.offsetSec,
+                latitude: gcj.latitude,
+                longitude: gcj.longitude,
+                speedKmh: sample.speedKmh,
+                distanceKm: sample.distanceKm
+            )
+        }
+    }
+}
+
+extension RideSpeedBucket {
+    var color: Color {
+        switch self {
+        case .slow: return Color(uiColor: .systemGray)
+        case .cruise: return Color(uiColor: .systemBlue)
+        case .fast: return Color(uiColor: .systemOrange)
+        case .blast: return Color(uiColor: .systemRed)
+        }
+    }
+
+    var uiColor: UIColor {
+        switch self {
+        case .slow: return .systemGray
+        case .cruise: return .systemBlue
+        case .fast: return .systemOrange
+        case .blast: return .systemRed
+        }
+    }
+}
+
+// MARK: - Map
+
+/// Speed-coloured MKPolyline track with start / end pins and a scrub marker.
+struct RideTrackMapView: UIViewRepresentable {
+    let points: [RideTrackPoint]
+    var highlight: RideTrackPoint?
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    final class Coordinator: NSObject, MKMapViewDelegate {
+        var colors: [ObjectIdentifier: UIColor] = [:]
+        var signature: String = ""
+        var highlightAnnotation: MKPointAnnotation?
+        var startAnnotation: MKPointAnnotation?
+        var endAnnotation: MKPointAnnotation?
+
+        func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
+            guard let line = overlay as? MKPolyline else {
+                return MKOverlayRenderer(overlay: overlay)
+            }
+            let renderer = MKPolylineRenderer(polyline: line)
+            renderer.strokeColor = colors[ObjectIdentifier(line)] ?? .systemBlue
+            renderer.lineWidth = 4
+            renderer.lineCap = .round
+            renderer.lineJoin = .round
+            return renderer
+        }
+    }
+
+    func makeUIView(context: Context) -> MKMapView {
+        let map = MKMapView(frame: .zero)
+        map.delegate = context.coordinator
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+        map.showsCompass = false
+        map.showsScale = false
+        map.pointOfInterestFilter = .excludingAll
+        return map
+    }
+
+    func updateUIView(_ map: MKMapView, context: Context) {
+        let coord = context.coordinator
+        let signature = "\(points.count)-\(points.first?.offsetSec ?? -1)-\(points.last?.offsetSec ?? -1)"
+        if coord.signature != signature {
+            coord.signature = signature
+            map.removeOverlays(map.overlays)
+            coord.colors.removeAll()
+            map.removeAnnotations(map.annotations)
+
+            guard points.count >= 2 else { return }
+
+            // Split into contiguous runs of the same speed bucket.
+            var runStart = 0
+            for i in 1..<points.count {
+                let bucketChanged = RideSpeedBucket.bucket(for: points[i].speedKmh)
+                    != RideSpeedBucket.bucket(for: points[i - 1].speedKmh)
+                let jumped = abs(points[i].offsetSec - points[i - 1].offsetSec) > 6
+                if bucketChanged || jumped || i == points.count - 1 {
+                    let end = (i == points.count - 1) ? i : i - 1
+                    if end > runStart {
+                        let slice = Array(points[runStart...end])
+                        var coords = slice.map(\.coordinate)
+                        let line = MKPolyline(coordinates: &coords, count: coords.count)
+                        coord.colors[ObjectIdentifier(line)] = RideSpeedBucket.bucket(for: slice[0].speedKmh).uiColor
+                        map.addOverlay(line)
+                    }
+                    runStart = i
+                }
+            }
+
+            let start = MKPointAnnotation()
+            start.coordinate = points[0].coordinate
+            start.title = "起点"
+            let end = MKPointAnnotation()
+            end.coordinate = points[points.count - 1].coordinate
+            end.title = "终点"
+            map.addAnnotations([start, end])
+            coord.startAnnotation = start
+            coord.endAnnotation = end
+
+            // Fit the whole track with a little breathing room.
+            var minLat = points[0].latitude, maxLat = points[0].latitude
+            var minLon = points[0].longitude, maxLon = points[0].longitude
+            for p in points {
+                minLat = min(minLat, p.latitude); maxLat = max(maxLat, p.latitude)
+                minLon = min(minLon, p.longitude); maxLon = max(maxLon, p.longitude)
+            }
+            let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2)
+            let span = MKCoordinateSpan(
+                latitudeDelta: max(0.0016, (maxLat - minLat) * 1.45),
+                longitudeDelta: max(0.0016, (maxLon - minLon) * 1.45)
+            )
+            map.setRegion(MKCoordinateRegion(center: center, span: span), animated: false)
+        }
+
+        // Scrub marker
+        if let highlight {
+            if let existing = coord.highlightAnnotation {
+                map.removeAnnotation(existing)
+            }
+            let pin = MKPointAnnotation()
+            pin.coordinate = highlight.coordinate
+            pin.title = String(format: "%.1f km/h", highlight.speedKmh)
+            map.addAnnotation(pin)
+            coord.highlightAnnotation = pin
+        } else if let existing = coord.highlightAnnotation {
+            map.removeAnnotation(existing)
+            coord.highlightAnnotation = nil
+        }
+    }
+}
+
+// MARK: - Speed chart
+
+/// Filled speed curve with drag-to-scrub.
+struct RideSpeedChart: View {
+    let samples: [RideSample]
+    let durationSec: Double
+    let maxSpeedKmh: Double
+    @Binding var scrubSec: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let topPad: CGFloat = 8
+            let usableH = max(1, h - topPad)
+
+            ZStack(alignment: .topLeading) {
+                // Grid
+                ForEach(0..<4, id: \.self) { row in
+                    let y = topPad + usableH * CGFloat(row) / 3
+                    Path { p in
+                        p.move(to: CGPoint(x: 0, y: y))
+                        p.addLine(to: CGPoint(x: w, y: y))
+                    }
+                    .stroke(DS.separator.opacity(0.7), style: StrokeStyle(lineWidth: 0.6, dash: [3, 4]))
+                }
+
+                // Area + line
+                Canvas { context, size in
+                    guard samples.count >= 2 else { return }
+                    var path = Path()
+                    var area = Path()
+                    let duration = max(1, durationSec)
+                    for (index, sample) in samples.enumerated() {
+                        let x = CGFloat(min(1, max(0, sample.offsetSec / duration))) * size.width
+                        let norm = CGFloat(min(1, max(0, sample.speedKmh / maxSpeedKmh)))
+                        let y = topPad + (1 - norm) * (size.height - topPad)
+                        if index == 0 {
+                            path.move(to: CGPoint(x: x, y: y))
+                            area.move(to: CGPoint(x: x, y: size.height))
+                            area.addLine(to: CGPoint(x: x, y: y))
+                        } else {
+                            path.addLine(to: CGPoint(x: x, y: y))
+                            area.addLine(to: CGPoint(x: x, y: y))
+                        }
+                    }
+                    area.addLine(to: CGPoint(x: size.width, y: size.height))
+                    area.closeSubpath()
+
+                    context.fill(
+                        area,
+                        with: .linearGradient(
+                            Gradient(colors: [DS.accent.opacity(0.34), DS.accent.opacity(0.02)]),
+                            startPoint: CGPoint(x: 0, y: topPad),
+                            endPoint: CGPoint(x: 0, y: size.height)
+                        )
+                    )
+                    context.stroke(path, with: .color(DS.accent), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                }
+
+                // Scrub line
+                if let scrubSec {
+                    let x = CGFloat(min(1, max(0, scrubSec / max(1, durationSec)))) * w
+                    Rectangle()
+                        .fill(DS.textPrimary.opacity(0.55))
+                        .frame(width: 1)
+                        .offset(x: x)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let ratio = min(1, max(0, value.location.x / max(1, w)))
+                        scrubSec = Double(ratio) * durationSec
+                    }
+            )
+        }
+    }
+}
+#endif
