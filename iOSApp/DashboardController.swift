@@ -103,6 +103,9 @@ private final class RenderPipeline {
     var onNavigationArrived: ((String) -> Void)?
     var onRequestReroute: ((NavigationGeoPoint) -> Void)?
     var onDiagnosticLog: ((String, String) -> Void)?
+    /// 骑行记录 / 校准服务（弱引用，Controller 持有）。
+    weak var rideService: RideTelemetryService?
+    private var lastRideIngestUptime: TimeInterval = 0
 
     init(
         streamer: NinebotStreamer,
@@ -618,8 +621,19 @@ private final class RenderPipeline {
         }
 
         // 单次骑行记录 + GPS 速度校准：1 Hz 采样，全部在渲染队列完成，不碰 UI。
-        if !curDemo {
-            updateRideAndCalibrationOffMain(snap: snap, nowUptime: now)
+        if !curDemo, let rideService, now - lastRideIngestUptime >= 0.95 {
+            lastRideIngestUptime = now
+            let coord = sensorProvider.latestCoordinate
+            let lead = sensorProvider.controllerLeadDiagnostics(windowSec: 0.35, nowUptime: now)
+            rideService.ingest(
+                snapshot: snap,
+                gpsKmh: max(0, lead.rawGpsSpeedKmh),
+                gpsAccuracy: coord?.accuracyMeters ?? -1,
+                latitude: coord?.latitude,
+                longitude: coord?.longitude,
+                hasFix: snap.hasGPSFix,
+                nowUptime: now
+            )
         }
 
         let httpJPEGInterval: Double = hasHTTPStream ? 0.065 : 1.0
@@ -1073,13 +1087,8 @@ final class DashboardController: ObservableObject {
     @Published var isRecordingRide: Bool = false
     @Published var liveRide = RideRecorder.Live()
     @Published var speedCalibration = SpeedCalibrationSession()
-    private let rideRecorder = RideRecorder()
-    private let rideStore = RideStore.shared
-    private var lastRideSampleUptime: TimeInterval = 0
-    /// 校准会话的线程安全副本：渲染队列 1 Hz 写入，主线程只读 @Published 快照。
-    private let calibrationLock = NSLock()
-    private var calibrationMirror = SpeedCalibrationSession()
-    private var calibrationLastIngestUptime: TimeInterval = 0
+    /// 采样与落盘都在渲染队列侧完成，主线程只拿 1 Hz 快照。
+    private let rideService = RideTelemetryService()
 
     // Amap / Baidu cycling navigation state (user-provided Web Service key stored securely in Keychain)
     @Published var mapProvider: MapServiceProvider = .amap {
@@ -1318,6 +1327,29 @@ final class DashboardController: ObservableObject {
         loadStoredExternalControllerConfig()
         loadStoredBMSConfig()
         refreshRideRecords()
+
+        pipeline.rideService = rideService
+        rideService.onPublish = { [weak self] live, calibration in
+            guard let self else { return }
+            self.liveRide = live
+            if self.isRecordingRide != live.isRecording {
+                self.isRecordingRide = live.isRecording
+            }
+            self.speedCalibration = calibration
+        }
+        rideService.onRideSaved = { [weak self] record in
+            guard let self else { return }
+            self.refreshRideRecords()
+            self.appendLog(
+                String(
+                    format: "已保存本次骑行：%.2f km · %@ · 极速 %.1f km/h",
+                    record.distanceKm,
+                    DashboardController.formatRideDuration(record.durationSec),
+                    record.maxSpeedKmh
+                ),
+                category: "RIDE"
+            )
+        }
 
         let inBackground = UIApplication.shared.applicationState == .background
         isInBackgroundState = inBackground
@@ -1598,40 +1630,25 @@ final class DashboardController: ObservableObject {
     // MARK: - 单次骑行记录
 
     func startRideRecording(auto: Bool = false) {
-        guard !rideRecorder.isRecording else { return }
-        rideRecorder.start(
+        guard !rideService.isRecording else { return }
+        rideService.startRecording(
             sourceLabel: activeTelemetrySource.shortLabel,
             calibrationFactor: externalControllerConfig.speedCalibrationFactor
         )
         isRecordingRide = true
-        liveRide = rideRecorder.live
+        liveRide = rideService.live
         appendLog(auto ? "已随投屏自动开始记录本次骑行" : "已开始记录本次骑行", category: "RIDE")
     }
 
     func stopRideRecording() {
-        guard rideRecorder.isRecording else { return }
-        let record = rideRecorder.stop()
+        guard rideService.isRecording else { return }
+        rideService.stopRecording()
         isRecordingRide = false
-        liveRide = rideRecorder.live
-        guard let record else {
-            appendLog("本次骑行太短，未保存记录", category: "RIDE")
-            return
-        }
-        rideStore.save(record)
-        refreshRideRecords()
-        appendLog(
-            String(
-                format: "已保存本次骑行：%.2f km · %@ · 极速 %.1f km/h",
-                record.distanceKm,
-                DashboardController.formatRideDuration(record.durationSec),
-                record.maxSpeedKmh
-            ),
-            category: "RIDE"
-        )
+        liveRide = rideService.live
     }
 
     func toggleRideRecording() {
-        if rideRecorder.isRecording {
+        if rideService.isRecording {
             stopRideRecording()
         } else {
             startRideRecording()
@@ -1639,11 +1656,11 @@ final class DashboardController: ObservableObject {
     }
 
     func refreshRideRecords() {
-        rideRecords = rideStore.loadAll()
+        rideRecords = rideService.loadRecords()
     }
 
     func deleteRide(_ id: UUID) {
-        rideStore.delete(id: id)
+        rideService.deleteRecord(id)
         refreshRideRecords()
         appendLog("已删除一条骑行记录", category: "RIDE")
     }
@@ -1661,142 +1678,57 @@ final class DashboardController: ObservableObject {
 
     // MARK: - GPS 速度校准
 
-    func beginSpeedCalibration(mode: SpeedCalibrationSession.Mode) {
-        let factor = externalControllerConfig.speedCalibrationFactor
-        let circ = externalControllerConfig.wheelCircumferenceMeters
-        let gear = externalControllerConfig.gearRatio
-        calibrationLock.lock()
-        calibrationMirror.start(
-            mode: mode,
-            baseFactor: factor,
-            baseCircumferenceMeters: circ,
-            baseGearRatio: gear
-        )
-        let copy = calibrationMirror
-        calibrationLock.unlock()
-        calibrationLastIngestUptime = 0
-        speedCalibration = copy
-        appendLog("已开始 \(mode.title)：目标 \(Int(mode.targetDistanceKm * 1000)) m，保持 \(Int(mode.minSpeedKmh)) km/h 以上匀速", category: "CAL")
-    }
-
     /// 只切换模式并清空上次数据，不开始采集（供分段控件使用）。
     func prepareSpeedCalibration(mode: SpeedCalibrationSession.Mode) {
-        calibrationLock.lock()
-        calibrationMirror.reset()
-        calibrationMirror.mode = mode
-        calibrationMirror.baseFactor = externalControllerConfig.speedCalibrationFactor
-        calibrationMirror.baseCircumferenceMeters = externalControllerConfig.wheelCircumferenceMeters
-        calibrationMirror.baseGearRatio = externalControllerConfig.gearRatio
-        let copy = calibrationMirror
-        calibrationLock.unlock()
-        speedCalibration = copy
+        rideService.prepareCalibration(
+            mode: mode,
+            baseFactor: externalControllerConfig.speedCalibrationFactor,
+            circumferenceMeters: externalControllerConfig.wheelCircumferenceMeters,
+            gearRatio: externalControllerConfig.gearRatio
+        )
+        speedCalibration = rideService.calibrationSnapshot
     }
 
-    func cancelSpeedCalibration() {
-        calibrationLock.lock()
-        calibrationMirror.stop()
-        let copy = calibrationMirror
-        calibrationLock.unlock()
-        speedCalibration = copy
-    }
-
-    /// 把校准得到的比例写回车速校准系数（只动 owner 为“速度校准”的那一个变量）。
-    func applySpeedCalibration() {
-        calibrationLock.lock()
-        let projected = calibrationMirror.projectedFactor
-        let deviation = calibrationMirror.deviationPercent
-        let gpsKm = calibrationMirror.gpsDistanceKm
-        calibrationMirror.stop()
-        let copy = calibrationMirror
-        calibrationLock.unlock()
-        speedCalibration = copy
-
-        guard let projected else {
-            appendLog("校准数据不足，未应用（请骑满目标距离且保持 GPS 精度 ≤12 m）", category: "CAL")
-            return
-        }
-        var next = externalControllerConfig
-        next.speedCalibrationFactor = projected
-        updateExternalControllerConfig(next)
+    func beginSpeedCalibration(mode: SpeedCalibrationSession.Mode) {
+        rideService.beginCalibration(
+            mode: mode,
+            baseFactor: externalControllerConfig.speedCalibrationFactor,
+            circumferenceMeters: externalControllerConfig.wheelCircumferenceMeters,
+            gearRatio: externalControllerConfig.gearRatio
+        )
+        speedCalibration = rideService.calibrationSnapshot
         appendLog(
-            String(
-                format: "GPS 校准已应用：系数 %.4f（样本 %.0f m，偏差 %+.1f%%）",
-                projected,
-                gpsKm * 1000.0,
-                deviation ?? 0
-            ),
+            "已开始 \(mode.title)：目标 \(Int(mode.targetDistanceKm * 1000)) m，保持 \(Int(mode.minSpeedKmh)) km/h 以上匀速",
             category: "CAL"
         )
     }
 
-    /// 1 Hz 采样：骑行记录 + 校准会话，跑在渲染队列，绝不直接写 @Published。
-    private func updateRideAndCalibrationOffMain(snap: TelemetrySnapshot, nowUptime: TimeInterval) {
-        guard nowUptime - lastRideSampleUptime >= 0.95 else { return }
-        let sampleDt = max(0.2, min(2.0, nowUptime - lastRideSampleUptime))
-        lastRideSampleUptime = nowUptime
-
-        let recording = rideRecorder.isRecording
-        calibrationLock.lock()
-        let calibrating = calibrationMirror.isRunning
-        calibrationLock.unlock()
-        guard recording || calibrating else { return }
-
-        let coord = sensorProvider.latestCoordinate
-        let lead = sensorProvider.controllerLeadDiagnostics(windowSec: 0.35, nowUptime: nowUptime)
-        let gpsKmh = max(0, lead.rawGpsSpeedKmh)
-        let accuracy = coord?.accuracyMeters ?? -1
-        let hasFix = snap.hasGPSFix && coord != nil && accuracy > 0 && accuracy <= 30
-        let bleAvailable = snap.telemetrySource.isDirectBLE
-        let now = Date()
-
-        if recording {
-            rideRecorder.ingest(
-                date: now,
-                speedKmh: snap.speedKmh,
-                powerWatts: snap.vehiclePowerWatts,
-                voltageVolts: snap.vehicleBatteryVoltage,
-                batteryPercent: snap.vehicleBatteryPercent.map { Double($0) },
-                latitude: hasFix ? coord?.latitude : nil,
-                longitude: hasFix ? coord?.longitude : nil,
-                gpsAccuracyMeters: hasFix ? accuracy : nil
-            )
-            let live = rideRecorder.live
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                self.liveRide = live
-                if self.isRecordingRide != live.isRecording {
-                    self.isRecordingRide = live.isRecording
-                }
-            }
-        }
-
-        calibrationLock.lock()
-        if calibrationMirror.isRunning {
-            let ingDt = calibrationLastIngestUptime > 0 ? (nowUptime - calibrationLastIngestUptime) : sampleDt
-            calibrationLastIngestUptime = nowUptime
-            calibrationMirror.ingest(
-                bleKmh: snap.speedKmh,
-                gpsKmh: gpsKmh,
-                gpsAccuracy: accuracy,
-                hasFix: hasFix,
-                bleAvailable: bleAvailable,
-                dt: max(0.2, min(2.0, ingDt))
-            )
-        } else {
-            calibrationMirror.lastBleKmh = snap.speedKmh
-            calibrationMirror.lastGpsKmh = gpsKmh
-            calibrationMirror.lastGpsAccuracy = accuracy
-            calibrationMirror.hasGPSFix = hasFix
-            calibrationMirror.hasBLESpeed = bleAvailable
-        }
-        let calibrationCopy = calibrationMirror
-        calibrationLock.unlock()
-
-        Task { @MainActor [weak self] in
-            self?.speedCalibration = calibrationCopy
-        }
+    func cancelSpeedCalibration() {
+        rideService.cancelCalibration()
+        speedCalibration = rideService.calibrationSnapshot
     }
 
+    /// 把校准得到的比例写回车速校准系数（只改速度系数，不动周长与极对数）。
+    func applySpeedCalibration() {
+        guard let result = rideService.finishCalibration() else {
+            speedCalibration = rideService.calibrationSnapshot
+            appendLog("校准数据不足，未应用（请骑满目标距离且保持 GPS 精度 ≤12 m）", category: "CAL")
+            return
+        }
+        speedCalibration = rideService.calibrationSnapshot
+        var next = externalControllerConfig
+        next.speedCalibrationFactor = result.factor
+        updateExternalControllerConfig(next)
+        appendLog(
+            String(
+                format: "GPS 校准已应用：系数 %.4f（样本 %.0f m，偏差 %+.1f%%）",
+                result.factor,
+                result.gpsMeters,
+                result.deviationPercent
+            ),
+            category: "CAL"
+        )
+    }
     func retryExclusivePortRebind() {
         streamer.retryExclusivePortRebind()
     }

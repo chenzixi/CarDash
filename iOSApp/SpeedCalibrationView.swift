@@ -295,6 +295,17 @@ struct SpeedCalibrationView: View {
         .padding(.horizontal, 4)
     }
 
+    private func statLine(_ title: String, _ value: String) -> some View {
+        HStack(spacing: 3) {
+            Text(title)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(DS.textTertiary)
+            Text(value)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(DS.textSecondary)
+        }
+    }
+
     private func bullet(_ text: String) -> some View {
         HStack(alignment: .top, spacing: 6) {
             Text("·")

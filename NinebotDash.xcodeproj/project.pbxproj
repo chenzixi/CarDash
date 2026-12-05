@@ -256,6 +256,7 @@
 		F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */; };
 		59EE6AA035F66AC822D0B359 /* RideDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FA7F51B524120C842BC623A /* RideDetailView.swift */; };
 		266227B1855965ED90A35A4D /* RideHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C0951C5735B3AE34DDF0917 /* RideHistoryView.swift */; };
+		13D9D947DA3948A87250B3DA /* RideTelemetryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 523C83BC24C5AC3BE0D5DF60 /* RideTelemetryService.swift */; };
 		0A59C1395141FDA3B9BF7C4F /* SpeedCalibrationView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6D50E10377AE15A8D41FC84 /* SpeedCalibrationView.swift */; };
 		AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */; };
 		C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */; };
@@ -530,6 +531,7 @@
 		5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotDashApp.swift"; path = "iOSApp/NinebotDashApp.swift"; sourceTree = "<group>"; };
 		4FA7F51B524120C842BC623A /* RideDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RideDetailView.swift"; path = "iOSApp/RideDetailView.swift"; sourceTree = "<group>"; };
 		4C0951C5735B3AE34DDF0917 /* RideHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RideHistoryView.swift"; path = "iOSApp/RideHistoryView.swift"; sourceTree = "<group>"; };
+		523C83BC24C5AC3BE0D5DF60 /* RideTelemetryService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "RideTelemetryService.swift"; path = "iOSApp/RideTelemetryService.swift"; sourceTree = "<group>"; };
 		C6D50E10377AE15A8D41FC84 /* SpeedCalibrationView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SpeedCalibrationView.swift"; path = "iOSApp/SpeedCalibrationView.swift"; sourceTree = "<group>"; };
 		D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeGalleryView.swift"; path = "iOSApp/ThemeGalleryView.swift"; sourceTree = "<group>"; };
 		905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "UpdateNotificationManager.swift"; path = "iOSApp/UpdateNotificationManager.swift"; sourceTree = "<group>"; };
@@ -841,6 +843,7 @@
 				5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */,
 				4FA7F51B524120C842BC623A /* RideDetailView.swift */,
 				4C0951C5735B3AE34DDF0917 /* RideHistoryView.swift */,
+				523C83BC24C5AC3BE0D5DF60 /* RideTelemetryService.swift */,
 				C6D50E10377AE15A8D41FC84 /* SpeedCalibrationView.swift */,
 				D026DF07C95BC7B94A104028 /* ThemeGalleryView.swift */,
 				905EA5CC6F584A46D8AD7419 /* UpdateNotificationManager.swift */,
@@ -1208,6 +1211,7 @@
 				F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */,
 				59EE6AA035F66AC822D0B359 /* RideDetailView.swift in Sources */,
 				266227B1855965ED90A35A4D /* RideHistoryView.swift in Sources */,
+				13D9D947DA3948A87250B3DA /* RideTelemetryService.swift in Sources */,
 				0A59C1395141FDA3B9BF7C4F /* SpeedCalibrationView.swift in Sources */,
 				AB6211C718258E2F342F823C /* ThemeGalleryView.swift in Sources */,
 				C7441443747F15F1DDA48A5D /* UpdateNotificationManager.swift in Sources */,
