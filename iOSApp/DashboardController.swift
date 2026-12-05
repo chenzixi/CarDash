@@ -107,6 +107,8 @@ private final class RenderPipeline {
     weak var rideService: RideTelemetryService?
     private var lastRideIngestUptime: TimeInterval = 0
     private var lastRangeDiagUptime: TimeInterval = 0
+    /// 续航换算用的参考电耗（Wh/km）；由 Controller 用最近骑行的实测值刷新，默认 30。
+    var referenceWhPerKm: Double = 30.0
 
     init(
         streamer: NinebotStreamer,
@@ -417,34 +419,53 @@ private final class RenderPipeline {
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
 
-        // 续航兜底：改装车换掉中控/电池后车机的续航寄存器（0x25 / 0xAF，极核同理）常常不返回，
-        // 仪表续航格会一直是 `--`。用户可在「电量设置 → 续航估算」里填「满电续航」，
-        // 这里按 电量% × 满电续航 估算；填 0 时保持不显示，绝不编造。
+        // 续航兜底：极核等改装车换掉中控/电池后，车机的续航寄存器（0x25 / 0xAF）根本不返回，
+        // 仪表续航格会一直是 `--`。这里直接用 BMS 数据换算，不需要用户填任何东西：
+        //   满电续航 ≈ 标称电压 × 电池容量(Ah) ÷ 参考电耗(Wh/km)
+        // 标称电压取电量解析器识别结果（48/60/72V），参考电耗优先用最近骑行的实测均值，否则 30 Wh/km。
+        // 用户若在「电量设置 → 续航估算」手动填了满电续航，则优先用该值。
         // 车机返回 0 也按“无数据”处理（真车剩余续航为 0 没有显示意义）。
+        let manualFullRange = curBmsCfg.fullRangeKm
+        let whPerKm = max(8.0, min(80.0, referenceWhPerKm))
+        let nominalForRange: Int? = resolvedBat.nominalVoltage
+            ?? curBatCfg.voltagePlatform.fixedNominalVoltage
+            ?? resolvedBat.voltageVolts.map {
+                VoltageBatteryEstimator.detectNominalVoltage(voltage: $0, chemistry: curBatCfg.batteryChemistry)
+            }
+        let autoFullRange: Double = {
+            guard let nominal = nominalForRange, nominal > 0, curBatCfg.batteryCapacityAh > 0 else { return 0 }
+            return Double(nominal) * curBatCfg.batteryCapacityAh / whPerKm
+        }()
+        let fullRangeKm = manualFullRange > 0 ? manualFullRange : autoFullRange
+
         var usedRangeFallback = false
         if (snap.vehicleRangeKm ?? 0.0) <= 0.1,
-           curBmsCfg.fullRangeKm > 0.0,
+           fullRangeKm > 0,
            let pct = resolvedBat.percent {
-            snap.vehicleRangeKm = curBmsCfg.fullRangeKm * Double(min(max(pct, 0), 100)) / 100.0
+            snap.vehicleRangeKm = fullRangeKm * Double(min(max(pct, 0), 100)) / 100.0
             usedRangeFallback = true
         }
 
-        // 每 25 秒把续航到底从哪来写进诊断日志，避免“明明设置了还是不显示”只能靠猜。
+        // 每 25 秒把续航到底从哪来写进诊断日志，避免“明明有数据还是不显示”只能靠猜。
         if now - lastRangeDiagUptime >= 25.0 {
             lastRangeDiagUptime = now
             let rng = snap.vehicleRangeKm ?? 0
             let pctText = resolvedBat.percent.map { "\($0)%" } ?? "--"
             if rng > 0.1 {
                 if usedRangeFallback {
+                    let origin = manualFullRange > 0
+                        ? String(format: "手动满电 %.0f km", manualFullRange)
+                        : String(format: "容量 %dAh×%dV÷%.0fWh/km", Int(curBatCfg.batteryCapacityAh.rounded()),
+                                 nominalForRange ?? 0, whPerKm)
                     onDiagnosticLog?(
-                        String(format: "续航：满电 %.0f km × 电量 %@ = %.1f km（估算兜底）", curBmsCfg.fullRangeKm, pctText, rng),
+                        String(format: "续航：满电 %.0f km（%@）× 电量 %@ = %.1f km", fullRangeKm, origin, pctText, rng),
                         "BAT"
                     )
                 } else {
                     onDiagnosticLog?(String(format: "续航：%.1f km（车机原始数据）", rng), "BAT")
                 }
-            } else if curBmsCfg.fullRangeKm <= 0.0 {
-                onDiagnosticLog?("续航未显示：满电续航为 0，请在「电量设置 → 续航估算」填电池实际满电续航", "BAT")
+            } else if fullRangeKm <= 0 {
+                onDiagnosticLog?("续航未显示：缺少电池容量或标称电压，请在「电量设置」填容量（Ah）", "BAT")
             } else {
                 onDiagnosticLog?("续航未显示：暂无电量百分比（等待 BMS / 电压数据）", "BAT")
             }
@@ -1116,6 +1137,31 @@ final class DashboardController: ObservableObject {
     @Published var speedCalibration = SpeedCalibrationSession()
     /// 采样与落盘都在渲染队列侧完成，主线程只拿 1 Hz 快照。
     private let rideService = RideTelemetryService()
+    /// 续航换算参考电耗（Wh/km）：最近骑行实测均值，缺数据时 30。
+    @Published private(set) var rangeReferenceWhPerKm: Double = 30.0
+
+    /// 满电续航：手动填写优先，否则按 标称电压 × 容量 ÷ 参考电耗 自动换算。
+    var estimatedFullRangeKm: Double {
+        if bmsConfig.fullRangeKm > 0 { return bmsConfig.fullRangeKm }
+        let nominal = resolvedBattery.nominalVoltage
+            ?? batterySettings.voltagePlatform.fixedNominalVoltage
+            ?? resolvedBattery.voltageVolts.map {
+                VoltageBatteryEstimator.detectNominalVoltage(voltage: $0, chemistry: batterySettings.batteryChemistry)
+            }
+        guard let nominal, nominal > 0, batterySettings.batteryCapacityAh > 0 else { return 0 }
+        let whPerKm = max(8.0, min(80.0, rangeReferenceWhPerKm))
+        return Double(nominal) * batterySettings.batteryCapacityAh / whPerKm
+    }
+
+    var rangeFullRangeIsAuto: Bool { bmsConfig.fullRangeKm <= 0 }
+
+    /// 用最近骑行的实测电耗刷新参考值，并同步给渲染队列。
+    func refreshRangeReference() {
+        let measured = RideStore.shared.recentWhPerKm()
+        let value = (measured.map { $0 > 5 && $0 < 120 ? $0 : 30 }) ?? 30
+        rangeReferenceWhPerKm = value
+        pipeline.referenceWhPerKm = value
+    }
 
     // Amap / Baidu cycling navigation state (user-provided Web Service key stored securely in Keychain)
     @Published var mapProvider: MapServiceProvider = .amap {
@@ -1356,6 +1402,7 @@ final class DashboardController: ObservableObject {
         refreshRideRecords()
 
         pipeline.rideService = rideService
+        refreshRangeReference()
         rideService.onPublish = { [weak self] live, calibration in
             guard let self else { return }
             self.liveRide = live
@@ -1367,6 +1414,7 @@ final class DashboardController: ObservableObject {
         rideService.onRideSaved = { [weak self] record in
             guard let self else { return }
             self.refreshRideRecords()
+            self.refreshRangeReference()
             self.appendLog(
                 String(
                     format: "已保存本次骑行：%.2f km · %@ · 极速 %.1f km/h",

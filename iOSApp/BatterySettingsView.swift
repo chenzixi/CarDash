@@ -60,7 +60,7 @@ struct BatterySettingsView: View {
             .onAppear {
                 capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
                 lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
-                fullRangeDraft = formatRange(controller.bmsConfig.fullRangeKm)
+                fullRangeDraft = controller.bmsConfig.fullRangeKm > 0 ? formatRange(controller.bmsConfig.fullRangeKm) : ""
             }
             .sheet(isPresented: $showBMSScanner) {
                 BMSScannerSheet(controller: controller) { device in
@@ -323,7 +323,7 @@ struct BatterySettingsView: View {
             HStack {
                 Text("满电续航 (km)")
                 Spacer()
-                TextField("0", text: $fullRangeDraft)
+                TextField(controller.rangeFullRangeIsAuto ? "自动" : "0", text: $fullRangeDraft)
                     .multilineTextAlignment(.trailing)
                     .keyboardType(.decimalPad)
                     .frame(width: 76)
@@ -332,6 +332,14 @@ struct BatterySettingsView: View {
                     .buttonStyle(.bordered)
                     .tint(DS.accentText)
                     .font(.caption.weight(.bold))
+            }
+            HStack {
+                Text("参考电耗")
+                Spacer()
+                Text(String(format: "%.1f Wh/km（%@）", controller.rangeReferenceWhPerKm,
+                            controller.rangeReferenceWhPerKm == 30 ? "默认值" : "最近骑行实测"))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
             HStack {
                 Text("仪表当前续航")
@@ -343,20 +351,21 @@ struct BatterySettingsView: View {
         } header: {
             Text("续航估算")
         } footer: {
-            Text("车机不返回剩余续航（0x25 / 0xAF，极核同理）时，按 电量% × 满电续航 估算，填 0 关闭。改装车请填电池实际能跑满电里程，仪表续航格才有数。")
+            Text("极核等改装车车机不返回剩余续航（0x25 / 0xAF），App 直接用 BMS 数据换算：满电续航 ≈ 标称电压 × 电池容量 ÷ 参考电耗，再乘当前电量%。参考电耗优先用最近骑行实测均值（骑几趟后自动变准），没有骑行数据时按 30 Wh/km。想固定数值就在上面填满电续航，留空即自动。")
         }
     }
 
     private var rangeEstimateActive: Bool {
-        controller.bmsConfig.fullRangeKm > 0
+        controller.estimatedFullRangeKm > 0 && controller.resolvedBattery.percent != nil
     }
 
     private var rangeEstimatePreview: String {
-        let km = controller.bmsConfig.fullRangeKm
-        guard km > 0 else { return "未启用（满电续航为 0）" }
-        guard let pct = controller.resolvedBattery.percent else { return "等电量数据" }
+        let km = controller.estimatedFullRangeKm
+        guard km > 0 else { return "等电池容量 / 标称电压数据" }
+        guard let pct = controller.resolvedBattery.percent else { return String(format: "满电 %.0f km · 等电量数据", km) }
         let estimated = km * Double(min(max(pct, 0), 100)) / 100.0
-        return String(format: "%.1f km（%d%% × %.0f km）", estimated, pct, km)
+        let tag = controller.rangeFullRangeIsAuto ? "自动" : "手动"
+        return String(format: "%.1f km（%d%% × %.0f km %@）", estimated, pct, km, tag)
     }
 
     @ViewBuilder
@@ -640,6 +649,13 @@ struct BatterySettingsView: View {
 
     private func commitFullRangeDraftIfValid() {
         let cleaned = fullRangeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if cleaned.isEmpty {
+            var next = controller.bmsConfig
+            next.fullRangeKm = 0
+            controller.updateBMSConfig(next)
+            fullRangeDraft = ""
+            return
+        }
         if let val = Double(cleaned), val >= 0.0, val <= 600.0 {
             var next = controller.bmsConfig
             next.fullRangeKm = val

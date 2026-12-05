@@ -89,6 +89,22 @@ public final class RideStore: @unchecked Sendable {
 
     // MARK: - Private
 
+    /// 最近若干条有效骑行的加权平均电耗（Wh/km，正数）。无足够数据时返回 nil。
+    public func recentWhPerKm(minDistanceKm: Double = 2.0, limit: Int = 10) -> Double? {
+        let records = loadAll().prefix(limit).filter { $0.distanceKm >= minDistanceKm }
+        guard !records.isEmpty else { return nil }
+        var energy: Double = 0
+        var distance: Double = 0
+        for record in records {
+            let e = abs(record.energyWh)
+            guard e > 1 else { continue }
+            energy += e
+            distance += record.distanceKm
+        }
+        guard distance > 0.5, energy > 0 else { return nil }
+        return energy / distance
+    }
+
     private func readFromDisk() -> [RideRecord] {
         let fm = FileManager.default
         guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil) else {
