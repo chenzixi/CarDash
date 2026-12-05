@@ -38,7 +38,9 @@ object WhatsNewCatalog {
             WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.SPARKLES, title = "版本更新提示", summary = "以后每次更新打开就能看到社区新作品和新功能。"),
             WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "控制器温度上屏", summary = "外接 APT / 远驱控制器连上后，MotoSport 仪表底部多一格「控温」，手机主屏与投屏都能看。"),
             WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BATTERY, title = "续航不再空白", summary = "改装车车机不回续航时，按「电量 × 满电续航」估算，仪表续航格有数字了；满电续航在电量设置里填。"),
-            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BLUETOOTH, title = "投屏时自动让出蓝牙", summary = "结束仪表投屏、开始 CarPlay 投屏时，自动断开外接控制器与蓝牙计量板，切换更顺、也不空耗电。")
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BLUETOOTH, title = "投屏时自动让出蓝牙", summary = "结束仪表投屏、开始 CarPlay 投屏时，自动断开外接控制器与蓝牙计量板，切换更顺、也不空耗电。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.NAVIGATION, title = "GPS 车速校准", summary = "骑 500 米直路（或 100 米快速标定），用手机 GPS 反推车速系数，表显和真车速度对齐。"),
+            WhatsNewFeatureItem(icon = WhatsNewFeatureIcon.BOLT, title = "行程记录", summary = "新增「行程」页：投屏开始自动记录，里程、均速、极速、功率、电量一目了然，还有速度着色轨迹和车速曲线。")
         ),
         bugfixSummary = "修复了若干 bug（笑），用起来更稳了。"
     )
