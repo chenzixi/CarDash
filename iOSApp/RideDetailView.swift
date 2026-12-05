@@ -34,7 +34,11 @@ struct RideDetailView: View {
                     if track.count >= 2 {
                         mapCard
                     }
-                    chartCard
+                    speedCard
+                    powerCard
+                    voltageCard
+                    socCard
+                    consumptionCard
                     sourceCard
                 }
                 .padding(.horizontal, 16)
@@ -104,6 +108,10 @@ struct RideDetailView: View {
             statCell("净耗电", String(format: "%.0f", abs(record.energyWh)), "Wh", DS.textPrimary)
             statCell("电量变化", socText, "", DS.green)
             statCell("电压区间", voltageText, "", DS.textPrimary)
+            statCell("最大压降", maxDropText, "V", DS.amber)
+            statCell("电量消耗", socDropText, "", DS.green)
+            statCell("平均电压", avgVoltageText, "V", DS.purple)
+            statCell("峰值电耗", String(format: "%.0f", record.peakInstantWhPerKm), "Wh/km", DS.amber)
             statCell("行驶时长", DashboardController.formatRideDuration(record.movingDurationSec), "", DS.textSecondary)
             statCell("采样频率", "1", "Hz", DS.textTertiary)
         }
@@ -184,33 +192,168 @@ struct RideDetailView: View {
         )
     }
 
-    private var chartCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("车速曲线")
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(DS.textPrimary)
-                Spacer()
-                Text(String(format: "极速 %.1f · 均速 %.1f km/h", record.maxSpeedKmh, record.avgSpeedKmh))
-                    .font(.caption2)
-                    .foregroundStyle(DS.textTertiary)
-            }
+    private var maxDropText: String {
+        guard let d = record.maxVoltageDrop else { return "--" }
+        return String(format: "%.1f", d)
+    }
+
+    private var socDropText: String {
+        guard let d = record.socDropPercent else { return "--" }
+        return String(format: "%.0f%%", d)
+    }
+
+    private var avgVoltageText: String {
+        guard let v = record.avgVoltage else { return "--" }
+        return String(format: "%.1f", v)
+    }
+
+    // MARK: - Charts
+
+    private var speedCard: some View {
+        metricCard(title: "车速曲线",
+                   summary: String(format: "极速 %.1f · 均速 %.1f km/h", record.maxSpeedKmh, record.avgSpeedKmh),
+                   footnote: scrubSpeedText) {
             RideSpeedChart(
                 samples: record.samples,
                 durationSec: max(1, record.durationSec),
                 maxSpeedKmh: max(10, record.maxSpeedKmh),
                 scrubSec: $scrubSec
             )
-            .frame(height: 132)
+            .frame(height: 120)
+        }
+    }
+
+    private var powerCard: some View {
+        metricCard(title: "功率与功量回收",
+                   summary: String(format: "峰值 %.0f W · 回收 %.0f W", record.peakPowerWatts, record.peakRegenWatts),
+                   footnote: scrubPowerText) {
+            RidePowerChart(
+                samples: record.samples,
+                durationSec: max(1, record.durationSec),
+                values: powerValues,
+                maxAbs: max(100, max(record.peakPowerWatts, record.peakRegenWatts)),
+                scrubSec: $scrubSec
+            )
+            .frame(height: 112)
+        }
+    }
+
+    private var voltageCard: some View {
+        metricCard(title: "母线电压变化",
+                   summary: voltageSummary,
+                   footnote: scrubValueText(voltageValues, "%.1f V")) {
+            RideMetricChart(
+                samples: record.samples,
+                durationSec: max(1, record.durationSec),
+                values: voltageValues,
+                fixedRange: voltageRange,
+                lineColor: DS.purple,
+                scrubSec: $scrubSec
+            )
+            .frame(height: 108)
+        }
+    }
+
+    private var socCard: some View {
+        metricCard(title: "电量变化曲线",
+                   summary: socSummary,
+                   footnote: scrubValueText(percentValues, "%.0f%%")) {
+            RideMetricChart(
+                samples: record.samples,
+                durationSec: max(1, record.durationSec),
+                values: percentValues,
+                fixedRange: 0...100,
+                lineColor: DS.green,
+                scrubSec: $scrubSec
+            )
+            .frame(height: 108)
+        }
+    }
+
+    private var consumptionCard: some View {
+        metricCard(title: "瞬时电耗",
+                   summary: String(format: "平均 %.1f Wh/km · 峰值 %.0f Wh/km", abs(record.avgWhPerKm), record.peakInstantWhPerKm),
+                   footnote: scrubValueText(consumptionValues, "%.0f Wh/km")) {
+            RideMetricChart(
+                samples: record.samples,
+                durationSec: max(1, record.durationSec),
+                values: consumptionValues,
+                fixedRange: nil,
+                lineColor: DS.amber,
+                scrubSec: $scrubSec
+            )
+            .frame(height: 108)
+        }
+    }
+
+    private var powerValues: [Double?] { record.samples.map(\.powerWatts) }
+    private var voltageValues: [Double?] { record.samples.map(\.voltageVolts) }
+    private var percentValues: [Double?] { record.samples.map(\.batteryPercent) }
+
+    private var consumptionValues: [Double?] {
+        record.samples.map { sample in
+            guard let p = sample.powerWatts, sample.speedKmh > 1, p > 0 else { return nil }
+            return min(300, p / sample.speedKmh)
+        }
+    }
+
+    private var voltageRange: ClosedRange<Double>? {
+        guard let mn = record.voltageMin, let mx = record.voltageMax else { return nil }
+        let pad = max(0.4, (mx - mn) * 0.25)
+        return (mn - pad)...(mx + pad)
+    }
+
+    private var voltageSummary: String {
+        guard let mn = record.voltageMin, let mx = record.voltageMax, let drop = record.maxVoltageDrop else { return "无电压数据" }
+        return String(format: "%.1f – %.1f V（最大压降 %.1f V）", mn, mx, drop)
+    }
+
+    private var socSummary: String {
+        guard let s = record.socStartPercent, let e = record.socEndPercent, let drop = record.socDropPercent else { return "无电量数据" }
+        return String(format: "%.0f%% → %.0f%%（消耗 %.0f%%）", s, e, max(0, drop))
+    }
+
+    private var scrubSpeedText: String? {
+        guard let h = highlight else { return nil }
+        return String(format: "%@ · %.1f km/h", DashboardController.formatRideDuration(h.offsetSec), h.speedKmh)
+    }
+
+    private var scrubPowerText: String? {
+        scrubValueText(powerValues, "%.0f W")
+    }
+
+    private func scrubValueText(_ values: [Double?], _ format: String) -> String? {
+        guard let sec = scrubSec, !values.isEmpty else { return nil }
+        let ratio = min(1, max(0, sec / max(1, record.durationSec)))
+        let index = min(values.count - 1, max(0, Int((ratio * Double(values.count - 1)).rounded())))
+        guard let v = values[index] else { return nil }
+        return DashboardController.formatRideDuration(sec) + " · " + String(format: format, v)
+    }
+
+    @ViewBuilder
+    private func metricCard<Content: View>(title: String,
+                                           summary: String,
+                                           footnote: String? = nil,
+                                           @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(title)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(DS.textPrimary)
+                Spacer()
+                Text(summary)
+                    .font(.caption2)
+                    .foregroundStyle(DS.textTertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            content()
             HStack {
                 Text("00:00")
                 Spacer()
-                if let h = highlight {
-                    Text(String(format: "%@ · %.1f km/h", DashboardController.formatRideDuration(h.offsetSec), h.speedKmh))
+                if let footnote {
+                    Text(footnote)
                         .foregroundStyle(DS.accentText)
-                } else {
-                    Text("拖动曲线查看该时刻位置")
-                        .foregroundStyle(DS.textTertiary)
                 }
                 Spacer()
                 Text(DashboardController.formatRideDuration(record.durationSec))
@@ -480,6 +623,211 @@ struct RideSpeedChart: View {
                     .onChanged { value in
                         let ratio = min(1, max(0, value.location.x / max(1, w)))
                         scrubSec = Double(ratio) * durationSec
+                    }
+            )
+        }
+    }
+}
+
+// MARK: - Generic metric chart（电压 / 电量 / 电耗）
+
+/// Filled line chart with a shared scrub cursor.
+struct RideMetricChart: View {
+    let samples: [RideSample]
+    let durationSec: Double
+    let values: [Double?]
+    let fixedRange: ClosedRange<Double>?
+    let lineColor: Color
+    @Binding var scrubSec: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
+            let topPad: CGFloat = 6
+            let plotH = h - topPad
+            let range = resolvedRange
+            let span = max(0.0001, range.upperBound - range.lowerBound)
+
+            ZStack(alignment: .topLeading) {
+                ForEach(0..<3, id: \.self) { row in
+                    Path { p in
+                        let y = topPad + plotH * CGFloat(row) / 2
+                        p.move(to: CGPoint(x: 0, y: y))
+                        p.addLine(to: CGPoint(x: w, y: y))
+                    }
+                    .stroke(DS.separator.opacity(0.65), style: StrokeStyle(lineWidth: 0.6, dash: [3, 4]))
+                }
+
+                Canvas { context, size in
+                    guard samples.count >= 2 else { return }
+                    var line = Path()
+                    var area = Path()
+                    var started = false
+                    var lastX: CGFloat = 0
+                    for (index, sample) in samples.enumerated() {
+                        guard index < values.count, let v = values[index] else { continue }
+                        let x = CGFloat(min(1, max(0, sample.offsetSec / max(1, durationSec)))) * size.width
+                        let norm = CGFloat(min(1, max(0, (v - range.lowerBound) / span)))
+                        let y = topPad + (1 - norm) * (size.height - topPad)
+                        if !started {
+                            line.move(to: CGPoint(x: x, y: y))
+                            area.move(to: CGPoint(x: x, y: size.height))
+                            area.addLine(to: CGPoint(x: x, y: y))
+                            started = true
+                        } else {
+                            line.addLine(to: CGPoint(x: x, y: y))
+                            area.addLine(to: CGPoint(x: x, y: y))
+                        }
+                        lastX = x
+                    }
+                    guard started else { return }
+                    area.addLine(to: CGPoint(x: lastX, y: size.height))
+                    area.closeSubpath()
+                    context.fill(
+                        area,
+                        with: .linearGradient(
+                            Gradient(colors: [lineColor.opacity(0.26), lineColor.opacity(0.02)]),
+                            startPoint: CGPoint(x: 0, y: topPad),
+                            endPoint: CGPoint(x: 0, y: size.height)
+                        )
+                    )
+                    context.stroke(line, with: .color(lineColor), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                }
+
+                if let scrubSec {
+                    Rectangle()
+                        .fill(DS.textPrimary.opacity(0.5))
+                        .frame(width: 1)
+                        .offset(x: CGFloat(min(1, max(0, scrubSec / max(1, durationSec)))) * w)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        scrubSec = Double(min(1, max(0, value.location.x / w))) * durationSec
+                    }
+            )
+        }
+    }
+
+    private var resolvedRange: ClosedRange<Double> {
+        if let fixedRange { return fixedRange }
+        let nums = values.compactMap { $0 }.filter { $0.isFinite }
+        guard let lo = nums.min(), let hi = nums.max() else { return 0...1 }
+        guard hi - lo > 0.0001 else { return (lo - 1)...(hi + 1) }
+        let pad = max(0.5, (hi - lo) * 0.15)
+        return (lo - pad)...(hi + pad)
+    }
+}
+
+// MARK: - Power chart（输出向上 / 回收向下）
+
+struct RidePowerChart: View {
+    let samples: [RideSample]
+    let durationSec: Double
+    let values: [Double?]
+    let maxAbs: Double
+    @Binding var scrubSec: Double?
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = max(1, geo.size.width)
+            let h = max(1, geo.size.height)
+            let peak = max(100, maxAbs)
+
+            ZStack(alignment: .topLeading) {
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: h / 2))
+                    p.addLine(to: CGPoint(x: w, y: h / 2))
+                }
+                .stroke(DS.separator.opacity(0.75), style: StrokeStyle(lineWidth: 0.7, dash: [3, 4]))
+
+                Canvas { context, size in
+                    guard samples.count >= 2 else { return }
+                    let baseline = size.height / 2
+                    let headroom = max(2, baseline - 4)
+
+                    var positiveArea = Path()
+                    var negativeArea = Path()
+                    var positiveOpen = false
+                    var negativeOpen = false
+                    var lastPositiveX: CGFloat = 0
+                    var lastNegativeX: CGFloat = 0
+                    var previousPoint: CGPoint?
+                    var segments: [(CGPoint, CGPoint, Bool)] = []
+
+                    for (index, sample) in samples.enumerated() {
+                        guard index < values.count, let v = values[index] else { continue }
+                        let x = CGFloat(min(1, max(0, sample.offsetSec / max(1, durationSec)))) * size.width
+                        let clamped = min(peak, max(-peak, v))
+                        let y = baseline - CGFloat(clamped / peak) * headroom
+                        let point = CGPoint(x: x, y: y)
+                        if let previousPoint {
+                            segments.append((previousPoint, point, v >= 0))
+                        }
+                        if v >= 0 {
+                            if !positiveOpen {
+                                positiveArea.move(to: CGPoint(x: x, y: baseline))
+                                positiveArea.addLine(to: point)
+                                positiveOpen = true
+                            } else {
+                                positiveArea.addLine(to: point)
+                            }
+                            lastPositiveX = x
+                        } else {
+                            if !negativeOpen {
+                                negativeArea.move(to: CGPoint(x: x, y: baseline))
+                                negativeArea.addLine(to: point)
+                                negativeOpen = true
+                            } else {
+                                negativeArea.addLine(to: point)
+                            }
+                            lastNegativeX = x
+                        }
+                        previousPoint = point
+                    }
+
+                    if positiveOpen {
+                        positiveArea.addLine(to: CGPoint(x: lastPositiveX, y: baseline))
+                        positiveArea.closeSubpath()
+                        context.fill(
+                            positiveArea,
+                            with: .linearGradient(
+                                Gradient(colors: [DS.amber.opacity(0.42), DS.amber.opacity(0.04)]),
+                                startPoint: CGPoint(x: 0, y: 0),
+                                endPoint: CGPoint(x: 0, y: baseline)
+                            )
+                        )
+                    }
+                    if negativeOpen {
+                        negativeArea.addLine(to: CGPoint(x: lastNegativeX, y: baseline))
+                        negativeArea.closeSubpath()
+                        context.fill(negativeArea, with: .color(DS.green.opacity(0.28)))
+                    }
+                    for segment in segments {
+                        var path = Path()
+                        path.move(to: segment.0)
+                        path.addLine(to: segment.1)
+                        context.stroke(path,
+                                       with: .color(segment.2 ? DS.amber : DS.green),
+                                       style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
+                    }
+                }
+
+                if let scrubSec {
+                    Rectangle()
+                        .fill(DS.textPrimary.opacity(0.5))
+                        .frame(width: 1)
+                        .offset(x: CGFloat(min(1, max(0, scrubSec / max(1, durationSec)))) * w)
+                }
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        scrubSec = Double(min(1, max(0, value.location.x / w))) * durationSec
                     }
             )
         }

@@ -156,6 +156,34 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
         samples.compactMap(\.voltageVolts).max()
     }
 
+    public var avgVoltage: Double? {
+        let volts = samples.compactMap(\.voltageVolts)
+        guard !volts.isEmpty else { return nil }
+        return volts.reduce(0, +) / Double(volts.count)
+    }
+
+    /// Sag under load: max voltage minus min voltage.
+    public var maxVoltageDrop: Double? {
+        guard let mn = voltageMin, let mx = voltageMax else { return nil }
+        return max(0, mx - mn)
+    }
+
+    /// Percentage points consumed (positive = drained, negative = net charged).
+    public var socDropPercent: Double? {
+        guard let s = socStartPercent, let e = socEndPercent else { return nil }
+        return s - e
+    }
+
+    /// Peak instantaneous draw in Wh/km (power / speed, samples above 1 km/h only).
+    public var peakInstantWhPerKm: Double {
+        var peak: Double = 0
+        for sample in samples {
+            guard let p = sample.powerWatts, sample.speedKmh > 1, p > 0 else { continue }
+            peak = max(peak, p / sample.speedKmh)
+        }
+        return peak
+    }
+
     public var hasTrack: Bool {
         samples.filter(\.hasCoordinate).count >= 2
     }
