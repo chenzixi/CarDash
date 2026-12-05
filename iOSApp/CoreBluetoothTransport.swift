@@ -983,12 +983,22 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         let hasBMSMfg = manufacturerIDs.contains { AutoDetectBMSDriver.bleProfileStatic.manufacturerIDs.contains($0) }
 
-        guard !trimmed.isEmpty || hasNUS || hasControllerService || hasBMSService || hasBMSMfg else { return }
+        let isUnidentified = trimmed.isEmpty && !hasNUS && !hasControllerService && !hasBMSService && !hasBMSMfg
+        // 手动扫描 BMS 时，把“没有广播名 / 未知服务 UUID”的设备也放进来：
+        // 蚂蚁等保护板改名、或只在连接后才暴露 GATT 服务，否则用户必须打开「显示全部设备」才看得到。
+        // RSSI 太弱的直接丢弃，避免一屏几百个设备把列表拖慢。
+        if isUnidentified {
+            guard bmsUserScanning, RSSI.intValue != 0, RSSI.intValue >= -92 else { return }
+        }
         discoveredPeripherals[peripheral.identifier] = peripheral
 
         let device = BLEDiscoveredDevice(
             id: peripheral.identifier.uuidString,
-            name: trimmed.isEmpty ? (hasNUS ? "Ninebot BLE" : (hasBMSService || hasBMSMfg ? "BMS / 计量模块" : "外接控制器")) : trimmed,
+            name: trimmed.isEmpty
+                ? (hasNUS ? "Ninebot BLE"
+                   : (hasBMSService || hasBMSMfg ? "BMS / 计量模块"
+                      : (hasControllerService ? "外接控制器" : "未知设备")))
+                : trimmed,
             rssi: RSSI.intValue,
             advertisesNUS: hasNUS,
             advertisedServiceUUIDs: serviceUUIDStrings,

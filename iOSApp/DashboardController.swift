@@ -21,6 +21,38 @@ final class DashboardPreviewStore: ObservableObject {
     @Published var image: CGImage?
 }
 
+/// 蓝牙扫描结果的合并器：扫描期间 AllowDuplicates 每秒会推几十上百次同一设备，
+/// 这里在后台线程按 id 去重，最多每 0.3 秒往主线程刷一批，避免主线程被任务/排序淹没。
+final class BLEDiscoveryCoalescer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pending: [String: BLEDiscoveredDevice] = [:]
+    private var flushScheduled = false
+    /// 主线程回调，批量交付合并后的设备。
+    var onFlush: (([BLEDiscoveredDevice]) -> Void)?
+
+    func push(_ device: BLEDiscoveredDevice) {
+        lock.lock()
+        pending[device.id] = device
+        let shouldSchedule = !flushScheduled
+        if shouldSchedule { flushScheduled = true }
+        lock.unlock()
+        guard shouldSchedule else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            self?.flush()
+        }
+    }
+
+    private func flush() {
+        lock.lock()
+        let batch = Array(pending.values)
+        pending.removeAll(keepingCapacity: true)
+        flushScheduled = false
+        lock.unlock()
+        guard !batch.isEmpty else { return }
+        onFlush?(batch)
+    }
+}
+
 /// Dedicated non-MainActor offscreen rendering & streaming loop so lock-screen/background
 /// frames keep running smoothly with clean actor isolation.
 private final class RenderPipeline {
@@ -1129,6 +1161,8 @@ final class DashboardController: ObservableObject {
     @Published var bmsState: BMSConnectionState = .disconnected
     @Published var bmsTelemetry = BMSTelemetry()
     @Published var discoveredBMSDevices: [BLEDiscoveredDevice] = []
+    /// 扫描结果合并器（后台去重 + 0.3 s 限频）。
+    private let bmsDiscoveryCoalescer = BLEDiscoveryCoalescer()
 
     // Single-ride recording + GPS speed calibration
     @Published var rideRecords: [RideRecord] = []
@@ -2212,6 +2246,37 @@ final class DashboardController: ObservableObject {
         appendLog("已选择蓝牙 BMS / 计量模块：\(device.name)（协议：\(next.kind.displayName)）", category: "BMS")
     }
 
+    /// 合并一批扫描结果：只做增量更新，成员变化时才重排（RSSI 抖动不会让列表来回跳）。
+    private func mergeDiscoveredBMSDevices(_ batch: [BLEDiscoveredDevice]) {
+        guard !batch.isEmpty else { return }
+        var list = discoveredBMSDevices
+        var index: [String: Int] = [:]
+        for (i, device) in list.enumerated() { index[device.id] = i }
+        var membershipChanged = false
+        for device in batch {
+            if let i = index[device.id] {
+                list[i] = device
+            } else {
+                index[device.id] = list.count
+                list.append(device)
+                membershipChanged = true
+            }
+        }
+        if membershipChanged {
+            list.sort { lhs, rhs in
+                let ls = BMSDriverRegistry.inferKind(for: lhs)?.score ?? 0
+                let rs = BMSDriverRegistry.inferKind(for: rhs)?.score ?? 0
+                if ls != rs { return ls > rs }
+                let nameOrder = lhs.name.localizedStandardCompare(rhs.name)
+                if nameOrder != .orderedSame { return nameOrder == .orderedAscending }
+                return lhs.rssi > rhs.rssi
+            }
+            // 上限保护：信号最弱 / 无法识别的设备只留前 120 个，避免极端环境下列表过长。
+            if list.count > 120 { list.removeLast(list.count - 120) }
+        }
+        discoveredBMSDevices = list
+    }
+
     func startBMSScan() {
         discoveredBMSDevices.removeAll()
         bleTransport.bmsChannel.startScan()
@@ -2938,20 +3003,14 @@ final class DashboardController: ObservableObject {
                 self?.appendLog(msg, category: "BMS")
             }
         }
-        bleTransport.bmsChannel.onDiscoveredDevice = { [weak self] device in
+        let bmsCoalescer = bmsDiscoveryCoalescer
+        bleTransport.bmsChannel.onDiscoveredDevice = { device in
+            // 扫描回调来自 CoreBluetooth 队列，每秒可能上百次：先按 id 合并、限频再上主线程。
+            bmsCoalescer.push(device)
+        }
+        bmsDiscoveryCoalescer.onFlush = { [weak self] batch in
             Task { @MainActor [weak self] in
-                guard let self else { return }
-                if let idx = self.discoveredBMSDevices.firstIndex(where: { $0.id == device.id }) {
-                    self.discoveredBMSDevices[idx] = device
-                } else {
-                    self.discoveredBMSDevices.append(device)
-                }
-                self.discoveredBMSDevices.sort { lhs, rhs in
-                    let lScore = BMSDriverRegistry.inferKind(for: lhs)?.score ?? 0
-                    let rScore = BMSDriverRegistry.inferKind(for: rhs)?.score ?? 0
-                    if lScore != rScore { return lScore > rScore }
-                    return lhs.rssi > rhs.rssi
-                }
+                self?.mergeDiscoveredBMSDevices(batch)
             }
         }
         bleTransport.onXiaohaReading = { [weak self] reading in

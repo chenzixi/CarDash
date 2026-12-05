@@ -678,21 +678,34 @@ private struct BMSScannerSheet: View {
     @ObservedObject var controller: DashboardController
     let onSelect: (BLEDiscoveredDevice) -> Void
     @Environment(\.dismiss) private var dismiss
-    @State private var showAllDevices = false
+    /// 默认展示全部扫描结果：蚂蚁等保护板改名 / 无广播服务，只按协议过滤会“搜不到”。
+    @State private var onlyMatched = false
+
+    private static let displayLimit = 60
+
+    private var matchedDevices: [BLEDiscoveredDevice] {
+        controller.discoveredBMSDevices.filter { BMSDriverRegistry.inferKind(for: $0) != nil }
+    }
 
     private var visibleDevices: [BLEDiscoveredDevice] {
-        let all = controller.discoveredBMSDevices
-        if showAllDevices { return all }
-        let matched = all.filter { BMSDriverRegistry.inferKind(for: $0) != nil }
-        return matched.isEmpty ? all : matched
+        let all = onlyMatched ? matchedDevices : controller.discoveredBMSDevices
+        return Array(all.prefix(Self.displayLimit))
+    }
+
+    private var hiddenCount: Int {
+        let total = onlyMatched ? matchedDevices.count : controller.discoveredBMSDevices.count
+        return max(0, total - Self.displayLimit)
     }
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
-                    Toggle("显示附近全部蓝牙设备（已改名设备请开启）", isOn: $showAllDevices)
+                    Toggle("只看已识别的保护板", isOn: $onlyMatched)
                         .font(.caption)
+                } footer: {
+                    Text("默认列出附近全部蓝牙设备，已识别的保护板排在最前。蚂蚁 / 极空等改过名或没有广播服务名的，直接点选即可，App 会自动探测协议。")
+                        .font(.caption2)
                 }
 
                 Section {
@@ -716,6 +729,7 @@ private struct BMSScannerSheet: View {
                                             Text(device.name)
                                                 .font(.subheadline.weight(.bold).monospaced())
                                                 .foregroundStyle(.primary)
+                                                .lineLimit(1)
                                             if let inf = inferred {
                                                 Text(inf.kind.shortBadge)
                                                     .font(.caption2.weight(.bold))
@@ -727,7 +741,7 @@ private struct BMSScannerSheet: View {
                                             }
                                         }
                                         let uuidSummary = device.advertisedServiceUUIDs.prefix(2).joined(separator: ", ")
-                                        Text(uuidSummary.isEmpty ? device.id : "服务：\(uuidSummary)")
+                                        Text(uuidSummary.isEmpty ? "无广播服务 · 点选后自动尝试连接" : "服务：\(uuidSummary)")
                                             .font(.caption2.monospaced())
                                             .foregroundStyle(.secondary)
                                             .lineLimit(1)
@@ -739,9 +753,14 @@ private struct BMSScannerSheet: View {
                                 }
                             }
                         }
+                        if hiddenCount > 0 {
+                            Text("还有 \(hiddenCount) 个信号更弱的设备未显示")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } header: {
-                    Text("发现的设备")
+                    Text("发现的设备（\(controller.discoveredBMSDevices.count)）")
                 }
             }
             .navigationTitle("选择蓝牙 BMS / 计量模块")

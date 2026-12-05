@@ -84,6 +84,9 @@ public final class ANTBMSDriver: BMSDriver {
         let hasFFE0 = device.advertisedServiceUUIDs.contains { BMSChecksum.uuidMatches($0, expected: "FFE0") }
         if upper.hasPrefix("ANT-BLE") || upper.hasPrefix("ANT_BLE") || upper.hasPrefix("ANTBMS") {
             score += 90
+        } else if upper.hasPrefix("ANT") {
+            // 老款 / 自改名的蚂蚁板常广播 `ANT`、`ANT-xxxx` 这类短名，放宽到前缀匹配。
+            score += 70
         }
         if hasFFE0 && score > 0 { score += 15 }
         return score
