@@ -413,6 +413,13 @@ private final class RenderPipeline {
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
 
+        // 续航兜底：改装车换掉中控/电池后九号 BLE 的 0x25（剩余续航）/0xAF（预估续航）常常不返回，
+        // 仪表续航格会一直是 `--`。用户可在「电量设置 → 蓝牙 BMS」里填「满电续航」，
+        // 这里按 电量% × 满电续航 估算；填 0 时保持不显示，绝不编造。
+        if snap.vehicleRangeKm == nil, curBmsCfg.fullRangeKm > 0.0, let pct = resolvedBat.percent {
+            snap.vehicleRangeKm = curBmsCfg.fullRangeKm * Double(min(max(pct, 0), 100)) / 100.0
+        }
+
         // Step dual-mode Nitro Boost engine (factory DIS 0x01:0x5E or cross-power algorithmic boost)
         let nbConnForNitro = !curDemo && bleClient.state.isConnected
         let freshNbForNitro = nbConnForNitro ? bleClient.telemetry.freshReadings(at: now) : VehicleBLETelemetry()
@@ -1547,7 +1554,23 @@ final class DashboardController: ObservableObject {
         if sendBLEStop && dashboardModel.brand == .ninebot && hasEverConnectedBLE && bleProjectionTriggerEnabled && bleState.isConnected && tftProjectionState.isActiveOrStarting {
             bleClient.requestTFTProjectionStop()
         }
-        appendLog("已停止\(dashboardModel.shortActionTitle)推流（蓝牙遥测保持当前连接状态）", category: "NINEBOT")
+        appendLog("已停止\(dashboardModel.shortActionTitle)推流（九号蓝牙遥测保持当前连接状态）", category: "NINEBOT")
+        // 用户要求：结束投屏时释放外接控制器与蓝牙 BMS 两条通道，不再占着蓝牙空转。
+        releaseExternalLinksForProjectionSwitch(reason: "结束仪表投屏")
+    }
+
+    /// 投屏切换（CarDash 仪表 ↔ CarPlay）时主动断开外接控制器与蓝牙 BMS。
+    /// 两条链路都是独立 BLE 通道，切换显示源后继续连接只会白耗电并和 CarPlay 抢蓝牙；
+    /// 下次开始仪表投屏时 autoLinkBLEForStreaming 会按配置自动重连。
+    func releaseExternalLinksForProjectionSwitch(reason: String) {
+        if controllerState.isConnected || isControllerActive {
+            disconnectExternalController()
+            appendLog("\(reason)：已断开外接控制器", category: "CTRL")
+        }
+        if isBMSActive || bmsState.isConnected {
+            disconnectBMS()
+            appendLog("\(reason)：已断开蓝牙 BMS / 计量模块", category: "BMS")
+        }
     }
 
     func retryExclusivePortRebind() {

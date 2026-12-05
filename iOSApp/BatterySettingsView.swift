@@ -20,6 +20,7 @@ struct BatterySettingsView: View {
 
     @State private var capacityDraft: String = ""
     @State private var lanbaoMatchCodeDraft: String = ""
+    @State private var fullRangeDraft: String = ""
     @State private var showBMSScanner = false
     @State private var showXiaohaScanner = false
 
@@ -50,6 +51,7 @@ struct BatterySettingsView: View {
                     Button("完成") {
                         commitCapacityDraftIfValid()
                         commitLanbaoMatchCodeIfChanged()
+                        commitFullRangeDraftIfValid()
                         dismiss()
                     }
                 }
@@ -57,6 +59,7 @@ struct BatterySettingsView: View {
             .onAppear {
                 capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
                 lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
+                fullRangeDraft = formatRange(controller.bmsConfig.fullRangeKm)
             }
             .sheet(isPresented: $showBMSScanner) {
                 BMSScannerSheet(controller: controller) { device in
@@ -301,6 +304,29 @@ struct BatterySettingsView: View {
                         }
                     )
                 )
+
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("满电续航 (km)")
+                        Spacer()
+                        TextField("0", text: $fullRangeDraft)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.decimalPad)
+                            .frame(width: 76)
+                            .font(.body.monospacedDigit())
+                        Text("km")
+                            .foregroundStyle(.secondary)
+                        Button("应用") {
+                            commitFullRangeDraftIfValid()
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(DS.accentText)
+                        .font(.caption.weight(.bold))
+                    }
+                    Text("九号车机不返回续航（0x25 / 0xAF）时，仪表按 电量% × 满电续航 估算；填 0 关闭。换了中控或电池的改装车请填实际满电续航。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
 
                 if controller.bmsState.isConnected && controller.bmsTelemetry.hasValidBatteryData {
                     bmsLiveDetailRows
@@ -590,6 +616,25 @@ struct BatterySettingsView: View {
             return "\(Int(ah.rounded()))"
         }
         return String(format: "%.1f", ah)
+    }
+
+    private func commitFullRangeDraftIfValid() {
+        let cleaned = fullRangeDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let val = Double(cleaned), val >= 0.0, val <= 600.0 {
+            var next = controller.bmsConfig
+            next.fullRangeKm = val
+            controller.updateBMSConfig(next)
+            fullRangeDraft = formatRange(val)
+        } else {
+            fullRangeDraft = formatRange(controller.bmsConfig.fullRangeKm)
+        }
+    }
+
+    private func formatRange(_ km: Double) -> String {
+        if abs(km.rounded() - km) < 0.05 {
+            return "\(Int(km.rounded()))"
+        }
+        return String(format: "%.1f", km)
     }
 }
 

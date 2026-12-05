@@ -224,6 +224,8 @@ struct ContentView: View {
                         if controller.isStreamingToNinebot {
                             controller.stopNinebotStreaming()
                         }
+                        // 用户要求：切到 CarPlay 投屏时，外接控制器与蓝牙 BMS 一并断开，别占着蓝牙空转。
+                        controller.releaseExternalLinksForProjectionSwitch(reason: "开始 CarPlay 投屏")
                     })
                     .opacity(activeTab == .carWithin ? 1 : 0)
                     .allowsHitTesting(activeTab == .carWithin)

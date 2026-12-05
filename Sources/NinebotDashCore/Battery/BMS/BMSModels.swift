@@ -74,6 +74,9 @@ public struct BMSConfig: Codable, Sendable, Equatable {
     public var usePowerFallbackWhenNoVehicleOrController: Bool
     public var invertCurrentDirection: Bool
     public var lanbaoMatchCode: String
+    /// 满电续航（km）。九号车机不返回 0x25/0xAF（改装车常见）时，按 电量% × 满电续航 估算仪表续航。
+    /// 0 表示关闭兜底。
+    public var fullRangeKm: Double
 
     public static let `default` = BMSConfig()
 
@@ -86,7 +89,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
         autoConnectOnStream: Bool = true,
         usePowerFallbackWhenNoVehicleOrController: Bool = true,
         invertCurrentDirection: Bool = false,
-        lanbaoMatchCode: String = ""
+        lanbaoMatchCode: String = "",
+        fullRangeKm: Double = 0.0
     ) {
         self.enabled = enabled
         self.kind = kind
@@ -98,12 +102,13 @@ public struct BMSConfig: Codable, Sendable, Equatable {
         self.usePowerFallbackWhenNoVehicleOrController = usePowerFallbackWhenNoVehicleOrController
         self.invertCurrentDirection = invertCurrentDirection
         self.lanbaoMatchCode = lanbaoMatchCode.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.fullRangeKm = min(max(fullRangeKm, 0.0), 600.0)
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, kind, deviceNameHint, preferredDeviceID,
              pollIntervalSec, autoConnectOnStream, usePowerFallbackWhenNoVehicleOrController,
-             invertCurrentDirection, lanbaoMatchCode
+             invertCurrentDirection, lanbaoMatchCode, fullRangeKm
     }
 
     public init(from decoder: Decoder) throws {
@@ -117,7 +122,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
             autoConnectOnStream: try c.decodeIfPresent(Bool.self, forKey: .autoConnectOnStream) ?? true,
             usePowerFallbackWhenNoVehicleOrController: try c.decodeIfPresent(Bool.self, forKey: .usePowerFallbackWhenNoVehicleOrController) ?? true,
             invertCurrentDirection: try c.decodeIfPresent(Bool.self, forKey: .invertCurrentDirection) ?? false,
-            lanbaoMatchCode: try c.decodeIfPresent(String.self, forKey: .lanbaoMatchCode) ?? ""
+            lanbaoMatchCode: try c.decodeIfPresent(String.self, forKey: .lanbaoMatchCode) ?? "",
+            fullRangeKm: try c.decodeIfPresent(Double.self, forKey: .fullRangeKm) ?? 0.0
         )
     }
 
@@ -135,7 +141,8 @@ public struct BMSConfig: Codable, Sendable, Equatable {
             autoConnectOnStream: autoConnectOnStream,
             usePowerFallbackWhenNoVehicleOrController: usePowerFallbackWhenNoVehicleOrController,
             invertCurrentDirection: invertCurrentDirection,
-            lanbaoMatchCode: lanbaoMatchCode
+            lanbaoMatchCode: lanbaoMatchCode,
+            fullRangeKm: fullRangeKm
         )
     }
 }
