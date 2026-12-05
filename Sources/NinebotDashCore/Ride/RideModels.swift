@@ -16,6 +16,8 @@ public struct RideSample: Codable, Sendable, Equatable {
     public var powerWatts: Double?
     public var voltageVolts: Double?
     public var batteryPercent: Double?
+    /// Controller (MOS) temperature in Celsius; nil when the controller reports none.
+    public var controllerTempC: Double?
     /// Cumulative ride distance in km at this sample.
     public var distanceKm: Double
     public var gpsAccuracyMeters: Double?
@@ -28,6 +30,7 @@ public struct RideSample: Codable, Sendable, Equatable {
         powerWatts: Double? = nil,
         voltageVolts: Double? = nil,
         batteryPercent: Double? = nil,
+        controllerTempC: Double? = nil,
         distanceKm: Double,
         gpsAccuracyMeters: Double? = nil
     ) {
@@ -38,6 +41,7 @@ public struct RideSample: Codable, Sendable, Equatable {
         self.powerWatts = powerWatts
         self.voltageVolts = voltageVolts
         self.batteryPercent = batteryPercent
+        self.controllerTempC = controllerTempC
         self.distanceKm = distanceKm
         self.gpsAccuracyMeters = gpsAccuracyMeters
     }
@@ -182,6 +186,20 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
             peak = max(peak, p / sample.speedKmh)
         }
         return peak
+    }
+
+    public var controllerTempMin: Double? {
+        samples.compactMap(\.controllerTempC).min()
+    }
+
+    public var controllerTempMax: Double? {
+        samples.compactMap(\.controllerTempC).max()
+    }
+
+    public var avgControllerTempC: Double? {
+        let temps = samples.compactMap(\.controllerTempC)
+        guard !temps.isEmpty else { return nil }
+        return temps.reduce(0, +) / Double(temps.count)
     }
 
     public var hasTrack: Bool {

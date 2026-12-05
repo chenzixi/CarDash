@@ -107,6 +107,7 @@ public final class RideRecorder: @unchecked Sendable {
         powerWatts: Double?,
         voltageVolts: Double?,
         batteryPercent: Double?,
+        controllerTempC: Double? = nil,
         latitude: Double?,
         longitude: Double?,
         gpsAccuracyMeters: Double?
@@ -133,6 +134,7 @@ public final class RideRecorder: @unchecked Sendable {
             powerWatts: powerWatts,
             voltageVolts: voltageVolts,
             batteryPercent: batteryPercent,
+            controllerTempC: controllerTempC,
             distanceKm: distanceKm,
             gpsAccuracyMeters: gpsAccuracyMeters
         )

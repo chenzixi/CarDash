@@ -108,7 +108,7 @@ struct RideDetailView: View {
             statCell("净耗电", String(format: "%.0f", abs(record.energyWh)), "Wh", DS.textPrimary)
             statCell("电量变化", socText, "", DS.green)
             statCell("电压区间", voltageText, "", DS.textPrimary)
-            statCell("最大压降", maxDropText, "V", DS.amber)
+            statCell("控制器温度", controllerTempText, controllerTempText == "--" ? "" : "℃", DS.red)
             statCell("电量消耗", socDropText, "", DS.green)
             statCell("平均电压", avgVoltageText, "V", DS.purple)
             statCell("峰值电耗", String(format: "%.0f", record.peakInstantWhPerKm), "Wh/km", DS.amber)
@@ -192,9 +192,10 @@ struct RideDetailView: View {
         )
     }
 
-    private var maxDropText: String {
-        guard let d = record.maxVoltageDrop else { return "--" }
-        return String(format: "%.1f", d)
+    /// 控制器（MOS）温度区间，如 `38–52`；无数据时 `--`。
+    private var controllerTempText: String {
+        guard let mn = record.controllerTempMin, let mx = record.controllerTempMax else { return "--" }
+        return String(format: "%.0f–%.0f", mn, mx)
     }
 
     private var socDropText: String {
@@ -377,7 +378,7 @@ struct RideDetailView: View {
             Text("说明")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DS.textSecondary)
-            Text("记录由 App 以 1 Hz 采样车速、功率、电压与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。删除记录只影响本机，不上传任何数据。")
+            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。删除记录只影响本机，不上传任何数据。")
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

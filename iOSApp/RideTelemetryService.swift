@@ -163,6 +163,7 @@ final class RideTelemetryService: @unchecked Sendable {
                 powerWatts: snapshot.vehiclePowerWatts,
                 voltageVolts: snapshot.vehicleBatteryVoltage,
                 batteryPercent: snapshot.vehicleBatteryPercent.map { Double($0) },
+                controllerTempC: snapshot.controllerTempC.map { Double($0) },
                 latitude: fixOK ? latitude : nil,
                 longitude: fixOK ? longitude : nil,
                 gpsAccuracyMeters: fixOK ? accuracy : nil
