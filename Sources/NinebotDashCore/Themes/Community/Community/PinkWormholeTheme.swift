@@ -112,7 +112,7 @@ private func buildHexagonGatePath(cx: Double, cy: Double, radius: Double) -> Das
         let px = cx + radius * dCos(ang)
         let py = cy + radius * dSin(ang)
         if i == 0 {
-            path.moveTo(x: px, y: py)
+            path.moveTo(px, py)
         } else {
             path.lineTo(x: px, y: py)
         }
