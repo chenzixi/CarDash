@@ -26,9 +26,6 @@ let package = Package(
         .target(
             name: "NinebotDashCore",
             path: "Sources/NinebotDashCore",
-            exclude: [
-                    "Themes/Community/社区投稿：粉红虫洞 | 六边形虫洞动态社区主题"
-                ],
             resources: [
                 .copy("Resources")
             ],
