@@ -1921,22 +1921,24 @@ private struct SettingsSheet: View {
                 }
 
                 Section("功能") {
-                    SettingsNavRow(
-                        title: "\(controller.mapProvider.shortName)骑行导航",
-                        subtitle: controller.amapKeyConfigured
-                            ? "已配置 \(controller.mapProvider.shortName) Key，\(controller.navTravelMode.displayName)"
-                            : "尚未配置\(controller.mapProvider.shortName) Key",
-                        icon: "location.north.line.fill",
-                        tint: DS.accent,
-                        action: onOpenNavigationSettings
-                    )
-                    SettingsNavRow(
-                        title: "电量与电压",
-                        subtitle: controller.resolvedBattery.summaryText,
-                        icon: "battery.75percent",
-                        tint: DS.green,
-                        action: onOpenBatterySettings
-                    )
+                    NavigationLink(value: Subpage.navigation) {
+                        SettingsLabel(
+                            title: "\(controller.mapProvider.shortName)骑行导航",
+                            subtitle: controller.amapKeyConfigured
+                                ? "已配置 \(controller.mapProvider.shortName) Key，\(controller.navTravelMode.displayName)"
+                                : "尚未配置\(controller.mapProvider.shortName) Key",
+                            icon: "location.north.line.fill",
+                            tint: DS.accent
+                        )
+                    }
+                    NavigationLink(value: Subpage.battery) {
+                        SettingsLabel(
+                            title: "电量与电压",
+                            subtitle: controller.resolvedBattery.summaryText,
+                            icon: "battery.75percent",
+                            tint: DS.green
+                        )
+                    }
                     if controller.dashboardModel.brand != .zeeho {
                         NavigationLink(value: Subpage.ble) {
                             SettingsLabel(

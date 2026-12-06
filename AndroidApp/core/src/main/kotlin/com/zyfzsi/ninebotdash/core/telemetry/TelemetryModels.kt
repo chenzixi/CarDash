@@ -357,7 +357,7 @@ data class TelemetrySnapshot(
     val weather: WeatherReading = WeatherReading(),
     val nitro: NitroReading = NitroReading(),
     /** 外接控制器（APT A8 / 远驱）MOS 温度 ℃，无读数时为 null。 */
-    val controllerTempC: Int? = null
+    val controllerTempC: Int? = null,
 
     /** 当前档位（九号原厂或外接控制器）。 */
     val vehicleGear: VehicleGearReading = VehicleGearReading()
