@@ -493,7 +493,7 @@ public func drawPinkWormholeTheme(
     let arcR = dMax(50.0, dMin(hero.width*0.34, hero.height*0.58))
     let arcMargin = arcR + mWx(ctx.metrics,16.0)
     let desiredCoreX = dLerp(stage.workRect.midX, hero.midX, stage.navMixEase)
-    let coreCx = hero.width>arcMargin*2.0 ? dClamp(desiredCoreX, hero.minX+arcMargin, hero.maxX‑arcMargin) : hero.midX
+    let coreCx = hero.width > arcMargin * 2.0 ? dClamp(desiredCoreX, hero.minX + arcMargin, hero.maxX - arcMargin) : hero.midX
     let coreCy = hero.minY + hero.height*0.56
     drawPinkWormholeScene(canvas:canvas,coreCx:coreCx,coreCy:coreCy,stage:stage,ctx:ctx,wp:wp,fx:fx,idleBreath:idleBreath)
     canvas.save()
