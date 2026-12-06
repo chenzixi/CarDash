@@ -422,6 +422,9 @@ final class PreviewRunner {
                 rearTireBar: snap.tirePressure.rearPressureBar,
                 frontTireTempC: snap.tirePressure.frontTemperatureC,
                 rearTireTempC: snap.tirePressure.rearTemperatureC,
+                vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.label : nil,
+                vehicleGearRaw: snap.vehicleGear.rawValue,
+                vehicleGearSource: snap.vehicleGear.source.rawValue,
                 bleConnected: snap.bleConnected,
                 telemetrySource: snap.telemetrySource.rawValue,
                 ninebotRunning: stats.isRunning,
@@ -495,7 +498,60 @@ private func runExternalControllerSelfTest(_ check: (Bool, String) -> Void) {
         lastHistoryUptime: &lastH
     )
     check(dual.snapshot.telemetrySource == .externalController && dual.snapshot.vehicleMainPowerOn == true && dual.snapshot.vehicleRangeKm == 52.0, "Dual-BLE arbiter coexistence")
-    print("[PASS] 19/19 External controller FarDriver driver, auto-params writeback & dual-BLE arbiter")
+
+    let ausiDriver = AUSIControllerDriver()
+    let ausiCfg = ExternalControllerConfig(enabled: true, kind: .ausi, wheelCircumferenceMeters: 1.50)
+    check(AUSIChecksum.isValidFrame(Array(AUSIBLEConstants.handshakePacket)), "AUSI handshake CRC16/MODBUS")
+    check(AUSIChecksum.makeHeartbeatPacket(seq: 0, ack: 0) == AUSIBLEConstants.zeroSeqHeartbeatPacket, "AUSI heartbeat CRC16/MODBUS")
+    let ausiFrags = MockAUSIFrameBuilder.buildFragmentedRealtimeFrames(
+        faultState: 0b1001,
+        voltageVolts: 72.0,
+        busCurrentAmps: 25.0,
+        rpm: 1200,
+        phaseCurrentAmps: 80.0,
+        mosTempC: 38.0,
+        motorTempC: 46.0,
+        gear: 3,
+        brake: true
+    )
+    check(ausiFrags.count == 3, "AUSI 44B payload splits into 3 fragments (0x33/0x33/0x31)")
+    var ausiTel = ExternalControllerTelemetry()
+    var ausiRes = ControllerDecodeResult()
+    for frag in ausiFrags {
+        ausiRes = ausiDriver.ingestNotification(frag, into: &ausiTel, config: ausiCfg, now: Date(), uptime: 12.0)
+    }
+    check(ausiRes.speedUpdated && abs((ausiTel.speedKmh ?? 0) - 108.0) < 0.05 && abs((ausiTel.powerWatts ?? 0) - 1800.0) < 0.5, "AUSI 3-fragment reassembly & realtime decode")
+
+    let suniuDriver = SuniuControllerDriver()
+    let suniuCfg = ExternalControllerConfig(enabled: true, kind: .suniu, wheelCircumferenceMeters: 1.50)
+    check(SuniuBLEConstants.cmdConnect == Data([0x28, 0x01, 0xD0, 0xD1, 0x29]) && SuniuBLEConstants.cmdRunRealtime == Data([0x28, 0x02, 0xD3, 0xF3, 0x22, 0x29]), "Suniu XOR command framing")
+    var suniuTel = ExternalControllerTelemetry()
+    _ = suniuDriver.ingestNotification(MockSuniuFrameBuilder.buildFuncGearReply(gearIndex: 2), into: &suniuTel, config: suniuCfg, now: Date(), uptime: 14.0)
+    let suniuRes = suniuDriver.ingestNotification(
+        MockSuniuFrameBuilder.buildRunRealtimeReply(voltageVolts: 72.0, busCurrentAmps: 20.0, phaseCurrentAmps: 55.0, mosTempC: 36.0, motorTempC: 48.0, rpm: 800),
+        into: &suniuTel, config: suniuCfg, now: Date(), uptime: 14.1
+    )
+    check(suniuRes.speedUpdated && abs((suniuTel.speedKmh ?? 0) - 72.0) < 0.05 && abs((suniuTel.powerWatts ?? 0) - 1440.0) < 0.5 && suniuTel.gear == 3, "Suniu 0x93 F1/F3 big-endian decode")
+
+    let aptA8Driver = APTControllerDriver(kind: .aptA8)
+    let aptA8Cfg = ExternalControllerConfig(enabled: true, kind: .aptA8, wheelCircumferenceMeters: 1.50)
+    check(APTBLEConstants.a8InitPacket == Data([0xA8, 0x02, 0x01, 0x22, 0x0A, 0x2A, 0x95, 0x8A]) && APTBLEConstants.a8RealtimePacket == Data([0xA8, 0x02, 0x01, 0x24, 0x01, 0x1B, 0x8C, 0x95]), "APT A8 binary S-Box checksums (SUM_R / SUM_T)")
+    var aptA8Tel = ExternalControllerTelemetry()
+    let aptBin = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(prefixBytes: [0x24, 0x01, 0x1B], voltageVolts: 72.0, busCurrentAmps: 15.0, rpm: 600, mosTempC: 35, motorTempC: 45, phasePeakAmps: 50.0)
+    let aptA8Res = aptA8Driver.ingestNotification(aptBin, into: &aptA8Tel, config: aptA8Cfg, now: Date(), uptime: 15.0)
+    check(aptA8Res.speedUpdated && abs((aptA8Tel.speedKmh ?? 0) - 54.0) < 0.05, "APT A8 binary 24-01-1B realtime decode")
+
+    let spdDriver = SPDControllerDriver()
+    let spdCfg = ExternalControllerConfig(enabled: true, kind: .spd, wheelCircumferenceMeters: 1.50)
+    check(SPDBLEConstants.cmdRealtimeCore == Data([0x0A, 0x55, 0x01, 0x01, 0x02, 0x01, 0x06, 0x38, 0x6E]), "SPD 0A55 CRC16/MODBUS framing")
+    var spdTel = ExternalControllerTelemetry()
+    _ = spdDriver.ingestNotification(MockSPDFrameBuilder.buildStatusGearReply(statusBits: 0x0011, gear: 3), into: &spdTel, config: spdCfg, now: Date(), uptime: 16.0)
+    let spdRes = spdDriver.ingestNotification(
+        MockSPDFrameBuilder.buildCoreRealtimeReply(rpm: 2800, speedKmh: 62, voltageVolts: 75.0, busCurrentAmps: 24.0, phaseCurrentAmps: 70.0, mosTempC: 39),
+        into: &spdTel, config: spdCfg, now: Date(), uptime: 16.1
+    )
+    check(spdRes.speedUpdated && abs((spdTel.speedKmh ?? 0) - 62.0) < 0.05 && abs((spdTel.powerWatts ?? 0) - 1800.0) < 0.5 && spdTel.gear == 3 && spdTel.brakeActive == true, "SPD F1F0 0x01/0x0C LE decode")
+    print("[PASS] 25/25 External controller FarDriver + LingBo + Suniu + SPD + AUSI + APT drivers, auto-params writeback & dual-BLE arbiter")
 }
 
 if CommandLine.arguments.contains("--self-test") {
@@ -1136,6 +1192,14 @@ if CommandLine.arguments.contains("--self-test") {
                 var rejectedUnauthNavi = false
                 do { _ = try unauthNaviCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite) } catch { rejectedUnauthNavi = true }
                 check(rejectedUnauthNavi, "0x06/0xF7 must reject unauthenticated serial=0 cipher")
+                check(
+                    NinebotDashboardModel.fiveInch.supportsTFTNaviTheme &&
+                    NinebotDashboardModel.sevenInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.fourThreeInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.zeehoSixTwoInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.zeehoAE3FiveInch.supportsTFTNaviTheme,
+                    "0x06/0xF7 supportsTFTNaviTheme enabled for 5-inch and 7-inch only"
+                )
 
                 let d49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.120", configuredTargetIP: "192.168.1.1")
                 let d1 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.50", configuredTargetIP: "192.168.1.1")
@@ -1323,10 +1387,92 @@ if CommandLine.arguments.contains("--self-test") {
                     }
                 }
                 check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
-                print("[PASS] 20/20 Nitro Boost (2s explosive strobe -> warp -> steady pure Nitro + urban algorithm)")
+                // Realtime sensitivity & 0.0s immediate entry verification
+                let rtEngine = NitroBoostEngine()
+                var rtOut = NitroReading()
+                for i in 0..<8 {
+                    rtOut = rtEngine.step(
+                        config: NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .realtime, algorithmCooldownEnabled: false, strobeDelaySec: 0.0),
+                        dt: 0.05, speedKmh: 6.0 + Double(i) * 0.4, vehiclePowerWatts: 340.0 + Double(i) * 20.0, longitudinalG: 0.07,
+                        batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                        factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+                    )
+                }
+                check(rtOut.isActive && rtOut.strobeDelaySec == 0.0, "Realtime sensitivity ignites on gentle acceleration and preserves 0.0s strobe delay")
+                let immFX = NitroOverlayFXState()
+                var immSnap = snap
+                immSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0)
+                immSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+                stepNitroOverlayFX(fx: immFX, s: immSnap, themeKey: "cyber")
+                immSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + 1.0 / 15.0)
+                immSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 95.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 0.0)
+                stepNitroOverlayFX(fx: immFX, s: immSnap, themeKey: "cyber")
+                check(immFX.strobeMix == 0.0 && immFX.takeoverMix == 1.0, "0.0s strobe delay skips flashing and enters Pure Nitro on frame 1")
+                print("[PASS] 20/21 Nitro Boost (0..3s strobe delay, immediate entry, realtime sensitivity & urban algorithm)")
             }
 
-            print("ALL 20 SELF-TESTS PASSED!")
+            // 21. Vehicle gear data source (`DIS 0x01:0x09` + External Controller priority + parked frame gate)
+            do {
+                check(NinebotVehicleProfile.defaultTwoWheeler.gearReg == NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2), "Default gearReg is DIS 0x01:0x09")
+                var gTel = VehicleBLETelemetry()
+                check(gTel.applyDecodedPayload(Data([0x05, 0x00]), for: .gear, uptime: 10.0), "Decode 2B LE 0x01:0x09 [05, 00]")
+                check(gTel.gearRaw == 5 && gTel.gearReading.label == "X1" && gTel.gearReading.source == .ninebotBLE, "raw=5 maps to X1")
+                check(gTel.applyDecodedPayload(Data([0x00]), for: .gear, uptime: 11.0), "Decode 1B 0x01:0x09 [00]")
+                check(gTel.gearRaw == 0 && gTel.gearReading.label == "A", "raw=0 maps to A")
+                check(!gTel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .gear, uptime: 12.0), "Reject 0xFFFF gear sentinel")
+                check(!gTel.applyDecodedPayload(Data([0x02, 0x01]), for: .gear, uptime: 12.0), "Reject non-zero high byte gear payload")
+                check(gTel.freshReadings(at: 26.5).gearRaw == nil, "Stale gear expires after 15s")
+
+                var nbForArb = VehicleBLETelemetry()
+                _ = nbForArb.applyDecodedPayload(Data([0x03, 0x00]), for: .gear, uptime: 30.0)
+                var hist: [Double] = []
+                var lastHist = 0.0
+                let nbOnly = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: true,
+                    ninebotTelemetry: nbForArb,
+                    ninebotSpeedHz: 6.0,
+                    controllerEnabled: false,
+                    useControllerSpeed: false,
+                    controllerConnected: false,
+                    controllerTelemetry: ExternalControllerTelemetry(),
+                    controllerSpeedHz: 0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(nbOnly.snapshot.vehicleGear.label == "S" && nbOnly.snapshot.vehicleGear.source == .ninebotBLE, "Arbiter surfaces Ninebot DIS:0x09 gear S")
+
+                var extTel = ExternalControllerTelemetry()
+                extTel.gear = 3
+                let extWins = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: true,
+                    ninebotTelemetry: nbForArb,
+                    ninebotSpeedHz: 6.0,
+                    controllerEnabled: true,
+                    useControllerSpeed: true,
+                    controllerConnected: true,
+                    controllerTelemetry: extTel,
+                    controllerSpeedHz: 10.0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(extWins.snapshot.vehicleGear.label == "3" && extWins.snapshot.vehicleGear.source == .externalController, "Arbiter prefers external controller gear when connected")
+
+                let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+                var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+                check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0), "Initial parked frame sends")
+                check(!gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1), "Unchanged parked frame throttles")
+                parked.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+                check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15), "Parked gear change wakes frame gate immediately")
+                print("[PASS] 21/21 Vehicle Gear Data Source (DIS 0x01:0x09 + arbiter + parked frame gate)")
+            }
+
+            print("ALL 21 SELF-TESTS PASSED!")
             exit(0)
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -1746,13 +1892,19 @@ if let statesDir = parseArg("--dump-states") {
                 let sampleGcj = route.steps.dropFirst().first?.polyline.first ?? route.origin
                 let nextGcj = route.steps.dropFirst().first?.polyline.dropFirst().first ?? route.destination
                 let bearing = GeoCoordMath.initialBearingDeg(from: sampleGcj, to: nextGcj)
-                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: DarkMapTileProcessor.gridStepPx)
-                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: DarkMapTileProcessor.tileSizePx)
-                guard let darkImg = DarkMapTileProcessor.decodeAndDarkStyle(pngData: png) else {
+                let isFullMap = theme.capabilities.usesFullScreenMap
+                let reqGrid = isFullMap ? DarkMapTileProcessor.fullScreenGridStepPx : DarkMapTileProcessor.gridStepPx
+                let reqSize = isFullMap ? DarkMapTileProcessor.fullScreenTileSizePx : DarkMapTileProcessor.tileSizePx
+                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: reqGrid)
+                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: reqSize)
+                let styledImg = (isFullMap && theme.isLightAppearance)
+                    ? DarkMapTileProcessor.decodeOriginalDaylight(pngData: png)
+                    : DarkMapTileProcessor.decodeAndDarkStyle(pngData: png)
+                guard let darkImg = styledImg else {
                     box.set(hud: nil, img: nil, failureReason: "staticmap_decode_failed")
                     return
                 }
-                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1)
+                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1, tileSizePx: reqSize)
                 let probeShift = GeoCoordMath.wgs84ToGcj02(sampleGcj)
                 let approxWgs = NavigationGeoPoint(
                     latitude: sampleGcj.latitude - (probeShift.latitude - sampleGcj.latitude),

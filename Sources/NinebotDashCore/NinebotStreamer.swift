@@ -808,6 +808,7 @@ public final class NinebotStreamer {
             self.lastKeyframeTime = -.infinity
             self.framesSinceLastKeyframe = 0
             self.heartbeatSentAt.removeAll(keepingCapacity: true)
+            self.heartbeatPacer.clearInFlightHistory()
             if wasAwaitingLink || force {
                 self.fiveInchGraceUntil = max(self.fiveInchGraceUntil, now + 4.0)
             }
@@ -827,7 +828,7 @@ public final class NinebotStreamer {
                     ? NinebotJPEGPacketizer.makeHeartbeat(counter: heartbeatCounter)
                     : NinebotPacketizer.makeHeartbeat(counter: heartbeatCounter)
                 if (try? opened.cSock.send(immediateHB)) != nil {
-                    heartbeatPacer.recordSent(at: now)
+                    heartbeatPacer.recordSent(at: now, counter: heartbeatCounter)
                 }
                 rescheduleHeartbeatTimerOnQueue(initialDelaySec: 1.0)
             } else {
@@ -952,7 +953,7 @@ public final class NinebotStreamer {
                     ? NinebotJPEGPacketizer.makeHeartbeat(counter: heartbeatCounter)
                     : NinebotPacketizer.makeHeartbeat(counter: heartbeatCounter)
                 try controlSocket.send(hbPacket)
-                heartbeatPacer.recordSent(at: now)
+                heartbeatPacer.recordSent(at: now, counter: heartbeatCounter)
                 consecutiveLinkErrors = 0
                 let isFirst = (activeModel.codec == .jpegUDP && heartbeatCounter == 0) || (activeModel.codec != .jpegUDP && heartbeatCounter == 1)
                 if isFirst {
@@ -1138,7 +1139,10 @@ public final class NinebotStreamer {
                 currentStats.suggestedDashboardModel = nil
             }
         }
-        let wasConnected = (lastHeartbeatReply != nil && now - lastHeartbeatReply! < Self.jpegReplyTimeoutSec)
+        let replyValidWindowSec = (!isFourThreeJpeg && heartbeatPacer.isDraining)
+            ? Self.fiveInchVideoSilencePauseSec
+            : Self.jpegReplyTimeoutSec
+        let wasConnected = (lastHeartbeatReply != nil && now - lastHeartbeatReply! < replyValidWindowSec)
         if isFourThreeJpeg, let sentAt = matchedSentAt {
             lastAcceptedJpegHeartbeatSentAt = sentAt
             lastHeartbeatReply = sentAt
@@ -1148,25 +1152,30 @@ public final class NinebotStreamer {
         var measuredRttMs: Double?
         var replyDecision: NinebotHeartbeatPacer.ReplyDecision?
         if let sentAt = matchedSentAt {
-            let rttMs = max(0, (now - sentAt) * 1000.0)
-            measuredRttMs = rttMs
+            let rawRttMs = max(0, (now - sentAt) * 1000.0)
             let decision = heartbeatPacer.recordReply(
                 echoed: echoed,
                 currentCounter: heartbeatCounter,
-                rttMs: rttMs,
+                rttMs: rawRttMs,
                 at: now
             )
+            let effectiveRttMs = decision.effectiveRttMs
+            measuredRttMs = effectiveRttMs
             replyDecision = decision
-            if decision.snapSmoothedRtt {
-                smoothedRttMs = rttMs
-                windowPeakRttMs = rttMs
-                emitLog(String(format: "✅ 仪表 5013 心跳队列已排空，RTT 恢复至 %.1fms", rttMs))
+            if decision.newlyPinnedPipelineLag {
+                smoothedRttMs = effectiveRttMs
+                windowPeakRttMs = effectiveRttMs
+                emitLog(String(format: "ℹ️ 检测到仪表 5013 固定队列偏移（常驻 %d 包，实测无线 RTT %.1fms），已切换稳态保活", decision.pinnedPipelineLag, effectiveRttMs))
+            } else if decision.snapSmoothedRtt {
+                smoothedRttMs = effectiveRttMs
+                windowPeakRttMs = effectiveRttMs
+                emitLog(String(format: "✅ 仪表 5013 心跳队列已排空，RTT 恢复至 %.1fms", effectiveRttMs))
             } else {
-                smoothedRttMs = smoothedRttMs == 0 ? rttMs : (smoothedRttMs * 0.65 + rttMs * 0.35)
-                windowPeakRttMs = max(windowPeakRttMs, rttMs)
+                smoothedRttMs = smoothedRttMs == 0 ? effectiveRttMs : (smoothedRttMs * 0.65 + effectiveRttMs * 0.35)
+                windowPeakRttMs = max(windowPeakRttMs, effectiveRttMs)
             }
             if decision.startedDrainSkipTicks > 0 {
-                emitLog("⚠️ 检测到仪表 5013 心跳队列积压（落后 \(decision.lagPackets) 包，RTT \(Int(rttMs))ms），暂停发心跳 \(decision.startedDrainSkipTicks) 秒以排空车机缓冲")
+                emitLog("⚠️ 检测到仪表 5013 心跳队列积压（落后 \(decision.lagPackets) 包，RTT \(Int(rawRttMs))ms），暂停发心跳 \(decision.startedDrainSkipTicks) 秒以排空车机缓冲")
             }
             lock.withLock { currentStats.currentRttMs = smoothedRttMs }
         }
@@ -1226,7 +1235,8 @@ public final class NinebotStreamer {
                 let modeField: UInt32 = bytes.count >= 20
                     ? (UInt32(bytes[16]) | (UInt32(bytes[17]) << 8) | (UInt32(bytes[18]) << 16) | (UInt32(bytes[19]) << 24))
                     : 0
-                let wasConnected = (lastHeartbeatReply != nil && now - lastHeartbeatReply! < 4.0)
+                let sevenReplyWindowSec = heartbeatPacer.isDraining ? Self.fiveInchVideoSilencePauseSec : 4.0
+                let wasConnected = (lastHeartbeatReply != nil && now - lastHeartbeatReply! < sevenReplyWindowSec)
                 let hexNote = !wasConnected
                     ? ", mode=\(modeField), hex=\(bytes.prefix(24).map { String(format: "%02x", $0) }.joined(separator: " "))"
                     : ""
@@ -1356,7 +1366,10 @@ public final class NinebotStreamer {
     }
 
     private func refreshConnectionStateOnQueue(now: Double) {
-        let connected = !unsupportedDashboardDetected && (lastHeartbeatReply != nil && now - lastHeartbeatReply! < 4.0)
+        let replyValidWindowSec = (activeModel.codec != .jpegUDP && heartbeatPacer.isDraining)
+            ? Self.fiveInchVideoSilencePauseSec
+            : 4.0
+        let connected = !unsupportedDashboardDetected && (lastHeartbeatReply != nil && now - lastHeartbeatReply! < replyValidWindowSec)
         var shouldPublish = false
         var heartbeatJustLost = false
         lock.withLock {

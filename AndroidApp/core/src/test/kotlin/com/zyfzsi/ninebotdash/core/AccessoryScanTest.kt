@@ -11,13 +11,25 @@ import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
 import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.controller.APTBLEConstants
 import com.zyfzsi.ninebotdash.core.controller.APTControllerDriver
+import com.zyfzsi.ninebotdash.core.controller.AUSIBLEConstants
+import com.zyfzsi.ninebotdash.core.controller.AUSIChecksum
+import com.zyfzsi.ninebotdash.core.controller.AUSIControllerDriver
+import com.zyfzsi.ninebotdash.core.controller.ControllerDecodeResult
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerBLEClient
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConfig
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerKind
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerTelemetry
 import com.zyfzsi.ninebotdash.core.controller.MockAPTFrameBuilder
+import com.zyfzsi.ninebotdash.core.controller.MockAUSIFrameBuilder
 import com.zyfzsi.ninebotdash.core.controller.MockControllerBLETransport
+import com.zyfzsi.ninebotdash.core.controller.MockSPDFrameBuilder
+import com.zyfzsi.ninebotdash.core.controller.MockSuniuFrameBuilder
+import com.zyfzsi.ninebotdash.core.controller.SPDBLEConstants
+import com.zyfzsi.ninebotdash.core.controller.SPDChecksum
+import com.zyfzsi.ninebotdash.core.controller.SPDControllerDriver
+import com.zyfzsi.ninebotdash.core.controller.SuniuBLEConstants
+import com.zyfzsi.ninebotdash.core.controller.SuniuControllerDriver
 import com.zyfzsi.ninebotdash.core.controller.TelemetrySourceArbiter
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
@@ -96,9 +108,31 @@ class AccessoryScanTest {
     @Test
     fun controllerNamesWithExplicitProtocolAndGenericRetailNames() {
         assertEquals(ExternalControllerKind.APT_A8, ExternalControllerRegistry.matchedKind(device("a", "APTA8-F400")))
+        assertEquals(ExternalControllerKind.APT_A8, ExternalControllerRegistry.matchedKind(device("a2", "APTNeoPolo")))
+        assertEquals(ExternalControllerKind.APT_LEGACY, ExternalControllerRegistry.matchedKind(device("a3", "AP-T400")))
         assertEquals(ExternalControllerKind.APT_AUSI, ExternalControllerRegistry.matchedKind(device("b", "aptAUSI_01")))
+        assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b2", "AUSI-P400")))
+        assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b3", "AI-720")))
+        assertEquals(ExternalControllerKind.AUSI, ExternalControllerRegistry.matchedKind(device("b4", "AI7260")))
+        assertEquals(ExternalControllerKind.SUNIU, ExternalControllerRegistry.matchedKind(device("sn1", "SUNIU-72100")))
+        assertEquals(ExternalControllerKind.SUNIU, ExternalControllerRegistry.matchedKind(device("sn2", "速牛_F120")))
+        assertEquals(ExternalControllerKind.SPD, ExternalControllerRegistry.matchedKind(device("sp1", "HW_72150A")))
+        assertEquals(ExternalControllerKind.SPD, ExternalControllerRegistry.matchedKind(device("sp2", "SPD-72100")))
+        assertEquals(
+            ExternalControllerKind.SPD,
+            ExternalControllerRegistry.matchedKind(
+                device("sp3", "未命名", source = BLEDiscoveredDevice.NameSource.PLACEHOLDER, services = listOf("F1F0"))
+            )
+        )
+        assertNull(ExternalControllerRegistry.matchedKind(device("sp4", "HIGH_SPEED_BLE")))
+        assertNull(ExternalControllerRegistry.matchedKind(device("sp5", "HUAWEI-Watch")))
+        assertNull(ExternalControllerRegistry.matchedKind(device("b5", "AIMA-EBike")))
+        assertNull(ExternalControllerRegistry.matchedKind(device("b6", "AirPods Pro")))
         assertNull(APTControllerDriver.explicitVariant("APT-F400"))
         assertEquals("APT 控制器", ExternalControllerRegistry.scannerBadgeText(device("c", "APT-F400")))
+        assertEquals("AUSI 控制器", ExternalControllerRegistry.scannerBadgeText(device("c2", "AUSI-W500")))
+        assertEquals("速牛控制器", ExternalControllerRegistry.scannerBadgeText(device("c3", "SUNIU-72100")))
+        assertEquals("SPD 控制器", ExternalControllerRegistry.scannerBadgeText(device("c4", "HW_SPD72")))
         assertNull(ExternalControllerRegistry.matchedKind(device("d", "USB Adapter A8")))
 
         val retail = device("e", "APT-F750")
@@ -113,6 +147,14 @@ class AccessoryScanTest {
         assertEquals(
             ExternalControllerKind.APT_A8,
             ExternalControllerRegistry.selectionKind(device("f", "APTA8-F300"), ExternalControllerKind.APT_AUTO)
+        )
+        assertEquals(
+            ExternalControllerKind.SUNIU,
+            ExternalControllerRegistry.selectionKind(device("h", "SUNIU-84"), ExternalControllerKind.FARDRIVER)
+        )
+        assertEquals(
+            ExternalControllerKind.SPD,
+            ExternalControllerRegistry.selectionKind(device("i", "HW_84200"), ExternalControllerKind.FARDRIVER)
         )
     }
 
@@ -133,14 +175,18 @@ class AccessoryScanTest {
                 config = cfg
             ).frames.firstOrNull()?.data
 
-        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, driver.initialReadOnlyFrames(cfg).first().data)
+        val initial = driver.initialReadOnlyFrames(cfg)
+        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, initial.first().data)
+        assertArrayEquals(APTBLEConstants.A8_REALTIME_PACKET, initial.last().data)
         val echo = driver.ingestNotification(APTBLEConstants.A8_INIT_PACKET, telemetry, cfg, nowMs, 11.0)
         telemetry = echo.telemetry
         assertFalse(echo.speedUpdated)
         assertNull(telemetry.speedKmh)
-        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, next(12.1))
+        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, next(11.5))
+        assertArrayEquals(APTBLEConstants.A8_REALTIME_PACKET, next(12.0))
 
-        val frame = MockAPTFrameBuilder.buildA8RealtimeFrame(
+        val frame = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes = byteArrayOf(0x24, 0x01, 0x1B),
             voltageVolts = 72.0,
             busCurrentAmps = 3.0,
             rpm = 400,
@@ -148,15 +194,15 @@ class AccessoryScanTest {
             motorTempC = 40,
             phasePeakAmps = 8.0
         )
-        telemetry = driver.ingestNotification(frame.copyOfRange(0, 9), telemetry, cfg, nowMs, 12.9).telemetry
-        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V5, next(13.1))
+        telemetry = driver.ingestNotification(frame.copyOfRange(0, 12), telemetry, cfg, nowMs, 12.3).telemetry
+        assertArrayEquals(APTBLEConstants.CMD_REALTIME_V5, next(12.5))
 
-        val received = driver.ingestNotification(frame.copyOfRange(9, frame.size), telemetry, cfg, nowMs, 13.2)
+        val received = driver.ingestNotification(frame.copyOfRange(12, frame.size), telemetry, cfg, nowMs, 12.6)
         telemetry = received.telemetry
         assertTrue(received.speedUpdated)
         assertEquals(36.0, telemetry.speedKmh ?: -1.0, 0.01)
         assertTrue(telemetry.detectedProtocolLabel?.contains("A8") == true)
-        assertNull(next(20.0))
+        assertArrayEquals(APTBLEConstants.A8_REALTIME_PACKET, next(20.0))
     }
 
     @Test
@@ -189,10 +235,10 @@ class AccessoryScanTest {
                 ).frames.firstOrNull()?.data
 
             for (index in 0..target) {
-                assertArrayEquals(queries[index], next(13.1 + index * 1.9))
+                assertArrayEquals(queries[index], next(12.5 + index * 1.9))
             }
             val nowMs = 200_000L
-            val receivedAt = 13.2 + target * 1.9
+            val receivedAt = 12.6 + target * 1.9
             repeat(3) {
                 val warmup = driver.ingestNotification(sample, telemetry, cfg, nowMs, receivedAt)
                 telemetry = warmup.telemetry
@@ -210,9 +256,9 @@ class AccessoryScanTest {
 
             driver.onWriteModeFlipped(24.0)
             assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, driver.initialReadOnlyFrames(cfg).first().data)
-            assertNull(next(25.0))
-            assertArrayEquals(queries.first(), next(27.1))
-            assertTrue(driver.minimumWriteModeProbeSec > 3.0 + 3.0 * 1.8)
+            assertArrayEquals(APTBLEConstants.A8_REALTIME_PACKET, next(25.0))
+            assertArrayEquals(queries.first(), next(26.5))
+            assertTrue(driver.minimumWriteModeProbeSec > 2.4 + 3.0 * 1.8)
         }
     }
 
@@ -305,7 +351,7 @@ class AccessoryScanTest {
         client.syncBarrier()
 
         assertEquals("", reportedName)
-        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, transport.writtenFrames.last())
+        assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, transport.writtenFrames.first())
 
         client.setBackgroundStandbyMode(true)
         client.syncBarrier()
@@ -315,5 +361,235 @@ class AccessoryScanTest {
         client.syncBarrier()
         assertArrayEquals(APTBLEConstants.A8_INIT_PACKET, transport.writtenFrames.first())
         client.shutdown()
+    }
+
+    @Test
+    fun ausiHandshakeHeartbeatFramingAndFragmentReassembly() {
+        assertTrue(AUSIChecksum.isValidFrame(AUSIBLEConstants.HANDSHAKE_PACKET))
+        assertEquals(
+            0x3883,
+            AUSIChecksum.crc16Modbus(
+                byteArrayOf(0x0C, 0x00, 0x31, 0x01, 0x1F, 0x01, 0x41, 0x55, 0x02, 0x00, 0x07)
+            )
+        )
+        assertArrayEquals(AUSIBLEConstants.ZERO_SEQ_HEARTBEAT_PACKET, AUSIChecksum.makeHeartbeatPacket(seq = 0, ack = 0))
+
+        val cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.AUSI,
+            wheelCircumferenceMeters = 1.50
+        )
+        val driver = AUSIControllerDriver()
+        var tel = ExternalControllerTelemetry()
+        assertArrayEquals(AUSIBLEConstants.HANDSHAKE_PACKET, driver.initialReadOnlyFrames(cfg).first().data)
+        assertTrue(driver.nextReadOnlyFrames(10.15, 10.0, null, 10.0, tel, cfg).frames.isEmpty())
+
+        val hb1 = driver.nextReadOnlyFrames(10.21, 10.0, null, 10.0, tel, cfg).frames.first().data
+        assertArrayEquals(AUSIChecksum.makeHeartbeatPacket(seq = 1, ack = 0), hb1)
+        val hb2 = driver.nextReadOnlyFrames(10.34, 10.0, null, 10.21, tel, cfg).frames.first().data
+        assertArrayEquals(AUSIChecksum.makeHeartbeatPacket(seq = 2, ack = 1), hb2)
+
+        val retry = driver.nextReadOnlyFrames(12.05, 10.0, null, 11.90, tel, cfg).frames.first().data
+        assertArrayEquals(AUSIBLEConstants.HANDSHAKE_PACKET, retry)
+        assertTrue(driver.nextReadOnlyFrames(12.18, 10.0, null, 12.05, tel, cfg).frames.isEmpty())
+
+        val frags = MockAUSIFrameBuilder.buildFragmentedRealtimeFrames(
+            faultState = (1L shl 3) or (1L shl 17),
+            voltageVolts = 72.0,
+            busCurrentAmps = -12.5,
+            rpm = -800,
+            phaseCurrentAmps = 65.0,
+            mosTempC = 41.2,
+            motorTempC = 53.8,
+            gear = 3,
+            brake = true
+        )
+        assertEquals(3, frags.size)
+        assertEquals(0x33, frags[0][3].toInt() and 0xFF)
+        assertEquals(0x33, frags[1][3].toInt() and 0xFF)
+        assertEquals(0x31, frags[2][3].toInt() and 0xFF)
+
+        val nowMs = 100_000L
+        val orphanRes = driver.ingestNotification(frags[1], tel, cfg, nowMs, 12.30)
+        assertFalse(orphanRes.speedUpdated)
+        assertNull(orphanRes.telemetry.speedKmh)
+
+        val ack = MockAUSIFrameBuilder.buildHandshakeAckFrame()
+        val garbage = byteArrayOf(0xAA.toByte(), 0x02, 0xFF.toByte())
+        val stream = garbage + ack + frags[0] + frags[1] + frags[2]
+        var idx = 0
+        var lastRes: ControllerDecodeResult? = null
+        while (idx < stream.size) {
+            val end = minOf(stream.size, idx + 7)
+            val res = driver.ingestNotification(stream.copyOfRange(idx, end), tel, cfg, nowMs, 12.40)
+            tel = res.telemetry
+            if (res.speedUpdated) lastRes = res
+            idx = end
+        }
+
+        assertNotNull(lastRes)
+        assertEquals(72.0, tel.packVoltageVolts ?: 0.0, 0.01)
+        assertEquals(-12.5, tel.lineCurrentAmps ?: 0.0, 0.01)
+        assertEquals(-900.0, tel.powerWatts ?: 0.0, 0.1)
+        assertEquals(-900.0, tel.peakRegenWatts, 0.1)
+        assertEquals(72.0, tel.speedKmh ?: 0.0, 0.01)
+        assertEquals(41, tel.controllerTempC)
+        assertEquals(54, tel.motorTempC)
+        assertEquals(65.0, tel.phaseACurrentAmps ?: 0.0, 0.1)
+        assertEquals(3, tel.gear)
+        assertEquals(true, tel.brakeActive)
+        assertTrue((tel.faultFlags ?: 0) != 0)
+    }
+
+    @Test
+    fun suniuStartupMultiRatePollingAndBigEndianTelemetryDecode() {
+        assertArrayEquals(byteArrayOf(0x28, 0x01, 0xD0.toByte(), 0xD1.toByte(), 0x29), SuniuBLEConstants.CMD_CONNECT)
+        assertArrayEquals(byteArrayOf(0x28, 0x02, 0xD3.toByte(), 0xF0.toByte(), 0x21, 0x29), SuniuBLEConstants.CMD_FAULTS)
+        assertArrayEquals(byteArrayOf(0x28, 0x02, 0xD3.toByte(), 0xF1.toByte(), 0x20, 0x29), SuniuBLEConstants.CMD_FUNC_GEAR)
+        assertArrayEquals(byteArrayOf(0x28, 0x02, 0xD3.toByte(), 0xF3.toByte(), 0x22, 0x29), SuniuBLEConstants.CMD_RUN_REALTIME)
+
+        val cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.SUNIU,
+            wheelCircumferenceMeters = 1.50
+        )
+        val driver = SuniuControllerDriver()
+        var tel = ExternalControllerTelemetry()
+
+        val initFrames = driver.initialReadOnlyFrames(cfg)
+        assertEquals(3, initFrames.size)
+        assertArrayEquals(SuniuBLEConstants.CMD_CONNECT, initFrames[0].data)
+        assertArrayEquals(SuniuBLEConstants.CMD_RUN_REALTIME, initFrames[1].data)
+        assertArrayEquals(SuniuBLEConstants.CMD_FAULTS, initFrames[2].data)
+
+        val p1 = driver.nextReadOnlyFrames(10.10, 10.0, null, 10.0, tel, cfg)
+        assertArrayEquals(SuniuBLEConstants.CMD_RUN_REALTIME, p1.frames.first().data)
+        val p2 = driver.nextReadOnlyFrames(10.13, 10.0, null, 10.10, tel, cfg)
+        assertArrayEquals(SuniuBLEConstants.CMD_FUNC_GEAR, p2.frames.first().data)
+        val p3 = driver.nextReadOnlyFrames(10.31, 10.0, null, 10.25, tel, cfg)
+        assertArrayEquals(SuniuBLEConstants.CMD_CONNECT, p3.frames.first().data)
+
+        val f0 = MockSuniuFrameBuilder.buildFaultReply(b1 = 0x02, b2 = 0x40, b3 = 0x00, b4 = 0x00)
+        val f1 = MockSuniuFrameBuilder.buildFuncGearReply(gearIndex = 2)
+        val f3 = MockSuniuFrameBuilder.buildRunRealtimeReply(
+            voltageVolts = 76.5,
+            busCurrentAmps = -4.0,
+            phaseCurrentAmps = 4.0, // +40 = 0x0028 (embedded head byte)
+            mosTempC = 4.1,         // +41 = 0x0029 (embedded tail byte)
+            motorTempC = 52.3,
+            rpm = -600
+        )
+        val wire = byteArrayOf(0x28, 0xFF.toByte(), 0x00) + f0 + f1 + f3
+        val nowMs = 100_000L
+        var idx = 0
+        var gotSpeed = false
+        while (idx < wire.size) {
+            val end = minOf(wire.size, idx + 9)
+            val res = driver.ingestNotification(wire.copyOfRange(idx, end), tel, cfg, nowMs, 10.5)
+            tel = res.telemetry
+            gotSpeed = gotSpeed || res.speedUpdated
+            idx = end
+        }
+        assertTrue(gotSpeed)
+        assertEquals(76.5, tel.packVoltageVolts ?: 0.0, 0.05)
+        assertEquals(-4.0, tel.lineCurrentAmps ?: 0.0, 0.05)
+        assertEquals(-306.0, tel.powerWatts ?: 0.0, 0.5)
+        assertEquals(4.0, tel.phaseACurrentAmps ?: 0.0, 0.05)
+        assertEquals(4, tel.controllerTempC)
+        assertEquals(52, tel.motorTempC)
+        assertEquals(54.0, tel.speedKmh ?: 0.0, 0.02)
+        assertEquals(3, tel.gear)
+        assertEquals(true, tel.brakeActive)
+        assertTrue((tel.faultFlags ?: 0) != 0)
+    }
+
+    @Test
+    fun spdProtocolCrc16InterleavedPollingAndChunkedDecode() {
+        assertTrue(
+            SPDChecksum.isValidReplyFrame(
+                byteArrayOf(0x0A, 0x55, 0x10, 0x05, 0x01, 0x01, 0xD4.toByte(), 0xB5.toByte())
+            )
+        )
+        assertTrue(
+            SPDChecksum.isValidReplyFrame(
+                byteArrayOf(0x0A, 0x55, 0x10, 0x0C, 0x01, 0x00, 0xC5.toByte(), 0x77)
+            )
+        )
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x01, 0x02, 0x01, 0x06, 0x38, 0x6E), SPDBLEConstants.CMD_REALTIME_CORE)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x01, 0x02, 0x07, 0x03, 0xFB.toByte(), 0xCD.toByte()), SPDBLEConstants.CMD_REALTIME_FAULT_TEMP)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x01, 0x02, 0x0C, 0x03, 0xFC.toByte(), 0xFD.toByte()), SPDBLEConstants.CMD_REALTIME_STATUS_GEAR)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x06, 0x0C, 0x01, 0x25, 0x19), SPDBLEConstants.CMD_INFO_MODEL)
+        assertArrayEquals(byteArrayOf(0x0A, 0x55, 0x01, 0x06, 0x08, 0x04, 0xE7.toByte(), 0xDA.toByte()), SPDBLEConstants.CMD_INFO_SOFT_VERSION)
+
+        val cfg = ExternalControllerConfig(
+            enabled = true,
+            kind = ExternalControllerKind.SPD,
+            wheelCircumferenceMeters = 1.50,
+            speedCalibrationFactor = 1.0
+        )
+        val driver = SPDControllerDriver()
+        var tel = ExternalControllerTelemetry()
+
+        val initFrames = driver.initialReadOnlyFrames(cfg)
+        assertEquals(3, initFrames.size)
+        assertArrayEquals(SPDBLEConstants.CMD_INFO_MODEL, initFrames[0].data)
+        assertArrayEquals(SPDBLEConstants.CMD_INFO_SOFT_VERSION, initFrames[1].data)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_CORE, initFrames[2].data)
+
+        assertTrue(driver.nextReadOnlyFrames(10.15, 10.0, null, 10.0, tel, cfg).frames.isEmpty())
+        val r0 = driver.nextReadOnlyFrames(10.30, 10.0, null, 10.10, tel, cfg).frames.first().data
+        val r1 = driver.nextReadOnlyFrames(10.42, 10.0, null, 10.30, tel, cfg).frames.first().data
+        val r2 = driver.nextReadOnlyFrames(10.54, 10.0, null, 10.42, tel, cfg).frames.first().data
+        val r3 = driver.nextReadOnlyFrames(10.66, 10.0, null, 10.54, tel, cfg).frames.first().data
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_CORE, r0)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_STATUS_GEAR, r1)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_CORE, r2)
+        assertArrayEquals(SPDBLEConstants.CMD_REALTIME_FAULT_TEMP, r3)
+
+        val errAck = byteArrayOf(0x0A, 0x55, 0x10, 0x05, 0x01, 0x01, 0xD4.toByte(), 0xB5.toByte())
+        val modelReply = MockSPDFrameBuilder.buildInfoReply(featureId = 0x01, asciiText = "SPD7215000A1")
+        val fwReply = MockSPDFrameBuilder.buildInfoReply(featureId = 0x04, asciiText = "V1.08 ")
+        val faultTempReply = MockSPDFrameBuilder.buildFaultTempReply(motorTempC = 63, faultBits32 = 1L shl 25)
+        val statusGearReply = MockSPDFrameBuilder.buildStatusGearReply(statusBits = (1 shl 4) or 0x01, gear = 3, throttlePercent = 45)
+        val coreReply = MockSPDFrameBuilder.buildCoreRealtimeReply(
+            rpm = 0x550A, // LE bytes 0A 55 inside payload!
+            speedKmh = 58,
+            voltageVolts = 76.4,
+            busCurrentAmps = -15.2,
+            phaseCurrentAmps = 88.5,
+            mosTempC = 44
+        )
+        val wire = byteArrayOf(0x0A, 0x55, 0x99.toByte()) + errAck + modelReply + fwReply + faultTempReply + statusGearReply + coreReply
+        val nowMs = 100_000L
+        var idx = 0
+        var sawAuto = false
+        var sawSpeed = false
+        while (idx < wire.size) {
+            val end = minOf(wire.size, idx + 7)
+            val res = driver.ingestNotification(wire.copyOfRange(idx, end), tel, cfg, nowMs, 11.0)
+            tel = res.telemetry
+            sawAuto = sawAuto || res.autoParamsUpdated
+            sawSpeed = sawSpeed || res.speedUpdated
+            idx = end
+        }
+
+        assertTrue(sawAuto)
+        assertTrue(sawSpeed)
+        assertEquals("SPD-7215000-A1", tel.autoParams.controllerModel)
+        assertEquals("V1.08", tel.autoParams.firmwareVersion)
+        assertEquals(58.0, tel.speedKmh ?: 0.0, 0.01)
+        assertEquals(76.4, tel.packVoltageVolts ?: 0.0, 0.05)
+        assertEquals(-15.2, tel.lineCurrentAmps ?: 0.0, 0.05)
+        assertEquals(76.4 * -15.2, tel.powerWatts ?: 0.0, 1.0)
+        assertEquals(88.5, tel.phaseACurrentAmps ?: 0.0, 0.05)
+        assertEquals(44, tel.controllerTempC)
+        assertEquals(63, tel.motorTempC)
+        assertEquals(3, tel.gear)
+        assertEquals(true, tel.brakeActive)
+        assertTrue((tel.faultFlags ?: 0) != 0)
+
+        val manualCfg = cfg.copy(manualOverrideGearRatio = true, gearRatio = 21.77)
+        tel = driver.recomputeDerivedMetrics(tel, manualCfg)
+        assertEquals(90.0, tel.speedKmh ?: 0.0, 0.05)
     }
 }

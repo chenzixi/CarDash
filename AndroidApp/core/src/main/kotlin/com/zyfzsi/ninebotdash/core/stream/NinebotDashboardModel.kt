@@ -111,6 +111,16 @@ enum class NinebotDashboardModel(
             FIVE_INCH, FOUR_THREE_INCH, SEVEN_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand.NINEBOT
         }
 
+    /**
+     * Whether this dashboard hardware supports the whitelisted BLE `0x23:0x06 idx=0xF7` (`setDashNaviTheme`)
+     * native projection overlay font color switch (verified on Ninebot 5-inch and 7-inch TFT dashboards).
+     */
+    val supportsTFTNaviTheme: Boolean
+        get() = when (this) {
+            FIVE_INCH, SEVEN_INCH -> true
+            FOUR_THREE_INCH, ZEEHO_SIX_TWO_INCH, ZEEHO_AE3_FIVE_INCH -> false
+        }
+
     val screenSize: com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
         get() = when (this) {
             FIVE_INCH -> com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize.FIVE_INCH

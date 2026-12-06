@@ -448,10 +448,14 @@ private final class RenderPipeline {
                 levelPercent: 82.0,
                 intensity: 1.0,
                 isFactorySource: false,
-                colorId: curNitroCfg.colorPreset.rawValue
+                colorId: curNitroCfg.colorPreset.rawValue,
+                strobeDelaySec: curNitroCfg.strobeDelaySec
             )
         } else if curDemo && curDemoNitroState == "off" {
-            snap.nitro = NitroReading(colorId: curNitroCfg.colorPreset.rawValue)
+            snap.nitro = NitroReading(
+                colorId: curNitroCfg.colorPreset.rawValue,
+                strobeDelaySec: curNitroCfg.strobeDelaySec
+            )
         } else {
             snap.nitro = nitroReading
         }
@@ -505,19 +509,29 @@ private final class RenderPipeline {
             let navSessionActive = navStatusNow == .planning
                 || navStatusNow == .navigating
                 || navStatusNow == .rerouting
-            if curTheme.capabilities.usesMapBackdrop, navSessionActive, !curSimpleNav, curDarkMap, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
+            let fullScreenMap = curTheme.capabilities.usesFullScreenMap
+            let effectiveSimpleNav = curSimpleNav && !fullScreenMap
+            let wantsMapTiles = curTheme.capabilities.usesMapBackdrop
+                && (fullScreenMap || (navSessionActive && !effectiveSimpleNav && curDarkMap))
+            if wantsMapTiles, let tileGcj = tileQueryGcj, !curAmapKey.isEmpty {
+                let tileStyle: MapTileStyleMode = (fullScreenMap && curTheme.isLightAppearance)
+                    ? .originalDaylight
+                    : .darkCockpit
                 let tile = tileProcessor.resolveTile(
                     for: tileGcj,
                     apiKey: curAmapKey,
-                    enabled: curDarkMap,
-                    uptime: now
+                    enabled: true,
+                    uptime: now,
+                    styleMode: tileStyle,
+                    fullScreenCoverage: fullScreenMap
                 )
                 renderer.setDynamicMapBackdrop(tile?.image)
                 if let tile {
                     tileAlign = NavigationTileAlignment(
                         zoom: tile.cell.zoom,
                         centerWorldPx: tile.cell.centerWorldPx,
-                        token: tile.token
+                        token: tile.token,
+                        tileSizePx: tile.tileSizePx
                     )
                 }
             } else {
@@ -531,16 +545,27 @@ private final class RenderPipeline {
                 uptime: now,
                 tileAlignment: tileAlign,
                 fixUptime: liveCoord?.fixUptime,
-                simpleMode: curSimpleNav
+                simpleMode: effectiveSimpleNav
             )
             if navOut.hudState.status == .arrived {
                 let arrivedDestination = navOut.hudState.destinationName
                 let travelMode = navOut.hudState.travelMode
                 navEngine.stopNavigation()
-                tileProcessor.clearCache()
-                renderer.setDynamicMapBackdrop(nil)
-                let idleHud = NavigationHUDState(travelMode: travelMode)
-                snap.navigation = idleHud
+                if !fullScreenMap {
+                    tileProcessor.clearCache()
+                    renderer.setDynamicMapBackdrop(nil)
+                }
+                let idleHud = navEngine.update(
+                    wgs84Point: wgsPt,
+                    gpsAccuracyMeters: liveCoord?.accuracyMeters ?? snap.gpsAccuracyMeters,
+                    headingDegrees: liveCoord?.courseDegrees ?? snap.headingDegrees,
+                    speedKmh: snap.speedKmh,
+                    uptime: now,
+                    tileAlignment: fullScreenMap ? tileAlign : nil,
+                    fixUptime: liveCoord?.fixUptime,
+                    simpleMode: effectiveSimpleNav
+                ).hudState
+                snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
                 lastReportedNavStatus = .idle
                 lastReportedNavUptime = now
                 frameGate.reset()
@@ -603,17 +628,21 @@ private final class RenderPipeline {
             let hz = activeDirectSpeedHz
             let ageMs = (bleSpeedAgeSec ?? 0) * 1000.0
             let pwrStr = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact: true)
+            let gearSuffix: String = {
+                guard snap.vehicleGear.hasData, let raw = snap.vehicleGear.rawValue else { return "" }
+                return " | 档位=\(snap.vehicleGear.label)(\(raw))"
+            }()
             if isExtCtrlDiag {
                 let comp = compensatedSpeedForDiag ?? rawBLE
                 let msg = String(
-                    format: "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%@",
-                    rawBLE, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr
+                    format: "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%@%@",
+                    rawBLE, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr, gearSuffix
                 )
                 onDiagnosticLog?(msg, "CTRL")
             } else {
                 let msg = String(
-                    format: "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%@",
-                    rawBLE, snap.speedKmh, hz, ageMs, pwrStr
+                    format: "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%@%@",
+                    rawBLE, snap.speedKmh, hz, ageMs, pwrStr, gearSuffix
                 )
                 onDiagnosticLog?(msg, "BLE")
             }
@@ -917,6 +946,9 @@ private final class RenderPipeline {
             rearTireBar: snap.tirePressure.rearPressureBar,
             frontTireTempC: snap.tirePressure.frontTemperatureC,
             rearTireTempC: snap.tirePressure.rearTemperatureC,
+            vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.label : nil,
+            vehicleGearRaw: snap.vehicleGear.rawValue,
+            vehicleGearSource: snap.vehicleGear.source.rawValue,
             bleConnected: snap.bleConnected,
             telemetrySource: snap.telemetrySource.rawValue,
             ninebotRunning: stats.isRunning,
@@ -1132,7 +1164,7 @@ final class DashboardController: ObservableObject {
             guard oldValue != nitroAlgorithmCooldownEnabled else { return }
             UserDefaults.standard.set(nitroAlgorithmCooldownEnabled, forKey: "nd_nitro_cooldown")
             syncNitroConfigToPipeline()
-            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（爆闪2s+10s纯氮气/静置3s回充）" : "关闭（无限爆发模式）")", category: "NOS")
+            appendLog("算法氮气蓄力冷却已\(nitroAlgorithmCooldownEnabled ? "开启（蓄力满格爆发/静置3s回充）" : "关闭（无限爆发模式）")", category: "NOS")
         }
     }
 
@@ -1145,6 +1177,29 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    @Published var nitroStrobeDelaySec: Double = NitroBoostConfig.defaultStrobeDelaySec {
+        didSet {
+            let snapped = min(
+                max((nitroStrobeDelaySec * 10.0).rounded() / 10.0, NitroBoostConfig.minStrobeDelaySec),
+                NitroBoostConfig.maxStrobeDelaySec
+            )
+            if abs(snapped - nitroStrobeDelaySec) > 1e-6 {
+                nitroStrobeDelaySec = snapped
+                return
+            }
+            guard abs(oldValue - nitroStrobeDelaySec) > 1e-6 else { return }
+            UserDefaults.standard.set(nitroStrobeDelaySec, forKey: "nd_nitro_strobe_delay_sec")
+            syncNitroConfigToPipeline()
+        }
+    }
+
+    func logNitroStrobeDelayChange() {
+        let label = nitroStrobeDelaySec <= 0.01
+            ? "立即进入（0.0秒）"
+            : String(format: "%.1f 秒", nitroStrobeDelaySec)
+        appendLog("氮气爆闪延迟调整为：\(label)", category: "NOS")
+    }
+
     private var demoNitroPreviewState: String = "auto"
 
     private func currentNitroConfig() -> NitroBoostConfig {
@@ -1153,7 +1208,8 @@ final class DashboardController: ObservableObject {
             mode: nitroMode,
             sensitivity: nitroSensitivity,
             algorithmCooldownEnabled: nitroAlgorithmCooldownEnabled,
-            colorPreset: nitroColorPreset
+            colorPreset: nitroColorPreset,
+            strobeDelaySec: nitroStrobeDelaySec
         )
     }
 
@@ -1259,7 +1315,7 @@ final class DashboardController: ObservableObject {
             UserDefaults.standard.set(bleProjectionTriggerEnabled, forKey: "nd_ble_tft_trigger")
             let effective = hasEverConnectedBLE && bleProjectionTriggerEnabled
             bleClient.configureTFTProjection(enabled: effective, mode: bleProjectionMode)
-            let offStatus = effectiveTFTNaviThemeAppearance != nil ? "已关闭（仍保留 5 寸字体颜色同步）" : "已关闭（恢复 100% 严格只读）"
+            let offStatus = effectiveTFTNaviThemeAppearance != nil ? "已关闭（仍保留仪表字体颜色同步）" : "已关闭（恢复 100% 严格只读）"
             appendLog("BLE 直启 TFT 投屏（0x23:0x71 白名单）：\(effective ? "已开启（\(bleProjectionMode.shortName)）" : offStatus)", category: "BLE")
             if effective && isStreamingToNinebot && bleState.isConnected {
                 bleClient.requestTFTProjectionStart(mode: bleProjectionMode, resetDashboardExit: true)
@@ -1276,21 +1332,21 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    /// Opt-in whitelisted 5-inch TFT projection overlay font color (`0x23:0x06 idx=0xF7`, default `.off` -> strictly read-only).
+    /// Opt-in whitelisted 5-inch / 7-inch TFT projection overlay font color (`0x23:0x06 idx=0xF7`, default `.off` -> strictly read-only).
     @Published var bleTFTNaviThemeMode: NinebotTFTNaviThemeMode = .off {
         didSet {
             guard oldValue != bleTFTNaviThemeMode else { return }
             UserDefaults.standard.set(bleTFTNaviThemeMode.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
             syncTFTNaviThemeToBLEClient(forceSend: true)
             let resolvedText = effectiveTFTNaviThemeAppearance?.displayName ?? "不控制"
-            appendLog("5 寸 TFT 投屏字体颜色模式切换为：\(bleTFTNaviThemeMode.displayName)（当前目标：\(resolvedText)）", category: "BLE")
+            appendLog("TFT 投屏字体颜色模式切换为：\(bleTFTNaviThemeMode.displayName)（当前目标：\(resolvedText)）", category: "BLE")
         }
     }
 
-    /// Effective 5-inch TFT overlay font appearance resolved from user mode, vehicle model, strict 0x23 TFT board, and current theme light/dark metadata.
+    /// Effective Ninebot 5-inch / 7-inch TFT overlay font appearance resolved from user mode, vehicle model, strict 0x23 TFT board, and current theme light/dark metadata.
     var effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance? {
         guard hasEverConnectedBLE,
-              dashboardModel == .fiveInch,
+              dashboardModel.supportsTFTNaviTheme,
               vehicleProfile.tftBoard == 0x23 else { return nil }
         return bleTFTNaviThemeMode.resolvedAppearance(forLightTheme: selectedTheme.isLightAppearance)
     }
@@ -1553,6 +1609,13 @@ final class DashboardController: ObservableObject {
         }
         if let savedNitroColor = d.string(forKey: "nd_nitro_color") {
             nitroColorPreset = NitroColorPreset.fromRaw(savedNitroColor)
+        }
+        if d.object(forKey: "nd_nitro_strobe_delay_sec") != nil {
+            let rawDelay = d.double(forKey: "nd_nitro_strobe_delay_sec")
+            nitroStrobeDelaySec = min(
+                max((rawDelay * 10.0).rounded() / 10.0, NitroBoostConfig.minStrobeDelaySec),
+                NitroBoostConfig.maxStrobeDelaySec
+            )
         }
         if d.object(forKey: "nd_gps_lag_comp") != nil {
             gpsLagCompensationSec = min(max(d.double(forKey: "nd_gps_lag_comp"), 0.4), 2.4)
@@ -2059,8 +2122,12 @@ final class DashboardController: ObservableObject {
     }
 
     func triggerTFTNaviThemeSyncNow() {
-        guard dashboardModel == .fiveInch else {
-            appendLog("当前仪表尺寸为 \(dashboardModel.displayName)，仪表字体颜色同步仅支持九号 5 寸屏", category: "BLE")
+        guard dashboardModel.supportsTFTNaviTheme else {
+            appendLog("当前仪表尺寸为 \(dashboardModel.displayName)，仪表字体颜色同步仅支持九号 5 寸 / 7 寸屏", category: "BLE")
+            return
+        }
+        guard vehicleProfile.tftBoard == 0x23 else {
+            appendLog("当前已自定义屏幕模块地址，为确保安全已自动停用字体颜色同步", category: "BLE")
             return
         }
         guard let appearance = effectiveTFTNaviThemeAppearance else {
@@ -2093,7 +2160,7 @@ final class DashboardController: ObservableObject {
                 bleTFTNaviThemeMode = .off
                 UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
                 bleClient.configureTFTNaviTheme(nil)
-                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
+                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
             } else if switchedVehicle {
                 appendLog("检测到更换车辆凭证，已断开旧车辆蓝牙连接", category: "BLE")
             }
@@ -2113,7 +2180,7 @@ final class DashboardController: ObservableObject {
             bleTFTNaviThemeMode = .off
             UserDefaults.standard.set(NinebotTFTNaviThemeMode.off.rawValue, forKey: "nd_ble_tft_navi_theme_mode")
             bleClient.configureTFTNaviTheme(nil)
-            appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
+            appendLog("检测到一键配对更换车辆，已自动关闭仪表字体颜色同步，连上新车后请按需重新开启", category: "BLE")
         }
         if case .keyInvalid = bleState {
             bleState = .disconnected
@@ -2474,7 +2541,8 @@ final class DashboardController: ObservableObject {
             voltagePlatform: updated.voltagePlatform,
             batteryChemistry: updated.batteryChemistry,
             batteryCapacityAh: updated.batteryCapacityAh,
-            forceVoltageSimulation: updated.forceVoltageSimulation
+            forceVoltageSimulation: updated.forceVoltageSimulation,
+            preferIntegratedSOC: updated.preferIntegratedSOC
         )
         let xiaohaTurnedOff = batterySettings.xiaohaEnabled && !clamped.xiaohaEnabled
         let bindingChanged = batterySettings.xiaohaBoundPrefix != clamped.xiaohaBoundPrefix
@@ -2496,12 +2564,13 @@ final class DashboardController: ObservableObject {
         applyXiaohaScannerConfig()
         appendLog(
             String(
-                format: "电量配置已更新：小哈=%@ | 平台=%@ | 体系=%@ | 容量=%.0fAh | 强制电压估算=%@",
+                format: "电量配置已更新：小哈=%@ | 平台=%@ | 体系=%@ | 容量=%.0fAh | 强制电压估算=%@ | BMS能量积分=%@",
                 clamped.xiaohaEnabled ? "开(\(Int(clamped.xiaohaScanIntervalSec))s)" : "关",
                 clamped.voltagePlatform.displayName,
                 clamped.batteryChemistry.displayName,
                 clamped.batteryCapacityAh,
-                clamped.forceVoltageSimulation ? "开" : "关"
+                clamped.forceVoltageSimulation ? "开" : "关",
+                clamped.preferIntegratedSOC ? "开" : "关"
             ),
             category: "BAT"
         )
@@ -2549,7 +2618,16 @@ final class DashboardController: ObservableObject {
 
     private func loadStoredBLEConfig() {
         do {
-            bleCredentials = try credentialStore.loadCredentials()
+            var loadedManual = try credentialStore.loadCredentials()
+            if !hasEverConnectedBLE,
+               var manual = loadedManual,
+               manual.protocolKind == .v2Auth,
+               NinebotBLECredentials.preferredManualOfflineProtocol(sn: manual.sn, bleKeyHex: manual.bleKeyHex) == .shortFrameAuth {
+                manual.protocolKind = .shortFrameAuth
+                loadedManual = manual
+                try? credentialStore.saveCredentials(manual)
+            }
+            bleCredentials = loadedManual
             pairedBLECredentials = try credentialStore.loadPairedCredentials()
             if let savedProfile = try credentialStore.loadProfile() {
                 vehicleProfile = savedProfile
@@ -2880,8 +2958,8 @@ final class DashboardController: ObservableObject {
             ("外接控制器", ctrlMeta),
             ("蓝牙 BMS / 计量模块", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
-            ("5寸TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
-            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah"),
+            ("TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
+            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah | BMS能量积分=\(batterySettings.preferIntegratedSOC ? "开" : "关")"),
             ("主题与模式", "\(selectedTheme.displayName) (\(selectedTheme.rawValue)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
         ]
@@ -2970,6 +3048,15 @@ final class DashboardController: ObservableObject {
         bleClient.onActiveCredentialSourceChanged = { [weak self] source in
             Task { @MainActor [weak self] in
                 self?.activeBLECredentialSource = source
+            }
+        }
+        bleClient.onCredentialProtocolResolved = { [weak self] source, resolvedKind in
+            Task { @MainActor [weak self] in
+                guard let self, source == .manualOffline else { return }
+                guard var creds = self.bleCredentials, creds.protocolKind != resolvedKind else { return }
+                creds.protocolKind = resolvedKind
+                self.bleCredentials = creds
+                try? self.credentialStore.saveCredentials(creds)
             }
         }
         bleClient.onStateChanged = { [weak self] newState in

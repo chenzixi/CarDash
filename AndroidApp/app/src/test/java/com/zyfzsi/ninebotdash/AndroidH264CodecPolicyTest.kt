@@ -281,4 +281,151 @@ class AndroidH264CodecPolicyTest {
             H264CodecSelectionPolicy.recommendedAvcLevel(2048, 968, 60)
         )
     }
+
+    @Test
+    fun mediaTekVbrEffectiveBitrateStepsDownBoundedWhileCbrAndQualcommStayUnscaled() {
+        // Step 0 starts with 0.78x VBR headroom (~702 kbps at 900k L0, ~575 kbps at 738k L1)
+        assertEquals(
+            702_000,
+            H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = 900_000,
+                isMediaTekHardware = true,
+                isCbrMode = false,
+                mtkVbrScaleStep = 0
+            )
+        )
+        // Step 1 scales down to 0.58x (~428 kbps at 738k L1) so MediaTek VBR raises QP cleanly
+        assertEquals(
+            428_040,
+            H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = 738_000,
+                isMediaTekHardware = true,
+                isCbrMode = false,
+                mtkVbrScaleStep = 1
+            )
+        )
+        // Step 2 scales down to 0.44x (~324 kbps at 738k), and out-of-range steps clamp cleanly (>=320 kbps floor)
+        assertEquals(
+            324_720,
+            H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = 738_000,
+                isMediaTekHardware = true,
+                isCbrMode = false,
+                mtkVbrScaleStep = 2
+            )
+        )
+        assertEquals(
+            320_000,
+            H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = 450_000,
+                isMediaTekHardware = true,
+                isCbrMode = false,
+                mtkVbrScaleStep = 99
+            )
+        )
+        // CBR MediaTek and non-MediaTek encoders never apply VBR compensation scaling
+        assertEquals(
+            738_000,
+            H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = 738_000,
+                isMediaTekHardware = true,
+                isCbrMode = true,
+                mtkVbrScaleStep = 2
+            )
+        )
+        assertEquals(
+            738_000,
+            H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = 738_000,
+                isMediaTekHardware = false,
+                isCbrMode = false,
+                mtkVbrScaleStep = 2
+            )
+        )
+    }
+
+    @Test
+    fun selectOutputFrameDrainsBacklogsWithoutBreakingPFrameReferenceChain() {
+        data class StubFrame(val id: String, val key: Boolean)
+
+        // 1. Normal fast path (0 pre-drained, 1 post-drained P-frame)
+        val fast = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = emptyList(),
+            postDrained = listOf(StubFrame("P1", false)),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals("P1", fast.selectedFrame?.id)
+        assertFalse(fast.awaitingRecoveryIdr)
+
+        // 2. Steady 1-frame async pipeline (1 pre-drained P-frame, 0 post-drained)
+        val asyncPipe = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = listOf(StubFrame("P2", false)),
+            postDrained = emptyList(),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals("P2", asyncPipe.selectedFrame?.id)
+        assertFalse(asyncPipe.awaitingRecoveryIdr)
+
+        // 3. Multi-P backlog ([P3, P4] with no IDR yet): emits contiguous P3 now and demands recovery IDR next
+        val multiP = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = listOf(StubFrame("P3", false), StubFrame("P4", false)),
+            postDrained = emptyList(),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals("P3", multiP.selectedFrame?.id)
+        assertTrue(multiP.awaitingRecoveryIdr)
+
+        // 4. While awaiting recovery IDR, stale P-frames are suppressed so decoder never sees broken references
+        val staleP = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = listOf(StubFrame("P5", false)),
+            postDrained = emptyList(),
+            wasAwaitingRecoveryIdr = true,
+            isKeyframe = { it.key }
+        )
+        assertEquals(null, staleP.selectedFrame)
+        assertTrue(staleP.awaitingRecoveryIdr)
+
+        // 5. Recovery IDR arrives in postDrained after pre-draining stale P-frames: snaps straight to live IDR
+        val snappedIdr = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = listOf(StubFrame("P6", false)),
+            postDrained = listOf(StubFrame("IDR7", true)),
+            wasAwaitingRecoveryIdr = true,
+            isKeyframe = { it.key }
+        )
+        assertEquals("IDR7", snappedIdr.selectedFrame?.id)
+        assertFalse(snappedIdr.awaitingRecoveryIdr)
+
+        // 6. If a trailing P-frame after an IDR had to be discarded ([IDR8, P9]), single-frame selector marks awaiting IDR
+        val trailingPDiscarded = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = listOf(StubFrame("IDR8", true), StubFrame("P9", false)),
+            postDrained = emptyList(),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals("IDR8", trailingPDiscarded.selectedFrame?.id)
+        assertTrue(trailingPDiscarded.awaitingRecoveryIdr)
+
+        // 7. Push-mode selectOutputFrames emits 1-frame catch-up ([P10] + [P11]) contiguously without dropping P11!
+        val catchUpPair = H264CodecSelectionPolicy.selectOutputFrames(
+            preDrained = listOf(StubFrame("P10", false)),
+            postDrained = listOf(StubFrame("P11", false)),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals(listOf("P10", "P11"), catchUpPair.selectedFrames.map { it.id })
+        assertFalse(catchUpPair.awaitingRecoveryIdr)
+
+        // 8. Push-mode >=3-frame stall ([P12, P13, P14]) emits P12 and arms recovery IDR
+        val deepStall = H264CodecSelectionPolicy.selectOutputFrames(
+            preDrained = listOf(StubFrame("P12", false), StubFrame("P13", false)),
+            postDrained = listOf(StubFrame("P14", false)),
+            wasAwaitingRecoveryIdr = false,
+            isKeyframe = { it.key }
+        )
+        assertEquals(listOf("P12"), deepStall.selectedFrames.map { it.id })
+        assertTrue(deepStall.awaitingRecoveryIdr)
+    }
 }

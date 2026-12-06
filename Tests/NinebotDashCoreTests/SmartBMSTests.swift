@@ -2179,5 +2179,309 @@ final class SmartBMSTests: XCTestCase {
         bgClient.disconnect()
         bgClient.syncBarrier()
     }
+
+    func testBatteryResolverPreferIntegratedSOCWithSmartBMSAndFallbackChain() throws {
+        // 1. Legacy BatterySettingsConfig JSON without `preferIntegratedSOC` decodes cleanly with default false
+        let legacyJSON = """
+        {"xiaohaEnabled":true,"xiaohaScanIntervalSec":30,"voltagePlatform":"72v","batteryChemistry":"lfp","batteryCapacityAh":78,"forceVoltageSimulation":false}
+        """.data(using: .utf8)!
+        let decodedCfg = try JSONDecoder().decode(BatterySettingsConfig.self, from: legacyJSON)
+        XCTAssertTrue(decodedCfg.xiaohaEnabled)
+        XCTAssertEqual(decodedCfg.voltagePlatform, .v72)
+        XCTAssertEqual(decodedCfg.batteryChemistry, .lfp)
+        XCTAssertEqual(decodedCfg.batteryCapacityAh, 78.0, accuracy: 0.01)
+        XCTAssertFalse(decodedCfg.forceVoltageSimulation)
+        XCTAssertFalse(decodedCfg.preferIntegratedSOC)
+
+        // 2. Default preferIntegratedSOC == false: even with forceVoltageSimulation == true, BMS returns native SOC
+        let resolver = BatteryTelemetryResolver(bmsStaleTimeoutSec: 15.0)
+        var bms = BMSTelemetry()
+        bms.socPercent = 55
+        bms.packVoltageVolts = 79.44 // 24S LFP 70% OCV (3.31V * 24)
+        bms.currentAmps = 0.0
+        bms.deltaCellMillivolts = 12
+        bms.detectedKind = .daly
+        bms.detectedProtocolLabel = "达锂 / 百衡"
+        bms.lastUpdatedUptime = 100.0
+        bms.refreshDerivedMetrics()
+
+        let forceOnlyCfg = BatterySettingsConfig(
+            voltagePlatform: .v72,
+            batteryChemistry: .lfp,
+            batteryCapacityAh: 78.0,
+            forceVoltageSimulation: true,
+            preferIntegratedSOC: false
+        )
+        let nativeBmsRes = resolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: false,
+            bleBatteryPercent: nil,
+            bleVoltageVolts: nil,
+            blePowerWatts: nil,
+            xiaohaReading: nil,
+            config: forceOnlyCfg,
+            uptime: 101.0,
+            bmsEnabled: true,
+            bmsConnected: true,
+            bmsTelemetry: bms,
+            bmsDeviceName: "LFP-78Ah"
+        )
+        XCTAssertEqual(nativeBmsRes.sourceKind, .smartBMS)
+        XCTAssertEqual(nativeBmsRes.percent, 55)
+        XCTAssertFalse(nativeBmsRes.isEstimated)
+        XCTAssertEqual(nativeBmsRes.summaryText, "BMS 55% | 电压 79.4V")
+
+        // 3. Orthogonal semantics: preferIntegratedSOC == true must NOT override vehicle BLE native SOC when BMS is offline
+        let integratedCfg = BatterySettingsConfig(
+            voltagePlatform: .v72,
+            batteryChemistry: .lfp,
+            batteryCapacityAh: 78.0,
+            forceVoltageSimulation: false,
+            preferIntegratedSOC: true
+        )
+        let bleNativeRes = resolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: true,
+            bleBatteryPercent: 80,
+            bleVoltageVolts: 78.5,
+            blePowerWatts: 500.0,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 102.0,
+            bmsEnabled: false,
+            bmsConnected: false,
+            bmsTelemetry: nil,
+            bmsDeviceName: nil
+        )
+        XCTAssertEqual(bleNativeRes.sourceKind, .vehicleBLE)
+        XCTAssertEqual(bleNativeRes.percent, 80)
+        XCTAssertFalse(bleNativeRes.isEstimated)
+
+        // 4. BMS-only 72V 24S LFP 78Ah with preferIntegratedSOC == true:
+        //    uses BMS pack voltage + discharge power (-(V * I)) for smooth integration while keeping all BMS fields
+        let bmsResolver = BatteryTelemetryResolver(bmsStaleTimeoutSec: 15.0)
+        var freshInitialBms = bms
+        freshInitialBms.lastUpdatedUptime = 200.0
+        let initialRes = bmsResolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: false,
+            bleBatteryPercent: nil,
+            bleVoltageVolts: nil,
+            blePowerWatts: nil,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 200.0,
+            bmsEnabled: true,
+            bmsConnected: true,
+            bmsTelemetry: freshInitialBms,
+            bmsDeviceName: "LFP-78Ah"
+        )
+        XCTAssertEqual(initialRes.sourceKind, .smartBMS)
+        XCTAssertTrue(initialRes.isEstimated)
+        XCTAssertEqual(initialRes.percent, 70)
+        XCTAssertEqual(initialRes.nominalVoltage, 72)
+        XCTAssertEqual(initialRes.voltageVolts ?? 0, 79.44, accuracy: 0.01)
+        XCTAssertEqual(initialRes.bmsDeviceName, "LFP-78Ah")
+        XCTAssertEqual(initialRes.bmsProtocolLabel, "达锂 / 百衡")
+        XCTAssertEqual(initialRes.bmsCurrentAmps ?? 99, 0.0, accuracy: 0.01)
+        XCTAssertEqual(initialRes.bmsDeltaCellMv, 12)
+        XCTAssertEqual(initialRes.summaryText, "BMS 估算 ~70% | 电压 79.4V")
+
+        // Verify theme presentation clearly tags estimated BMS SOC as "估算" (not native "BMS")
+        let estSnap = TelemetrySnapshot(
+            vehicleBatteryPercent: initialRes.percent,
+            vehicleBatteryVoltage: initialRes.voltageVolts,
+            batterySourceKind: initialRes.sourceKind,
+            batteryIsEstimated: initialRes.isEstimated
+        )
+        let estPres = resolveBatteryPresentation(s: estSnap)
+        XCTAssertTrue(estPres.isEstimated)
+        XCTAssertEqual(estPres.tag, "估算")
+        XCTAssertEqual(estPres.percentText, "~70%")
+        XCTAssertEqual(estPres.compactLabel, "估 70%")
+
+        // Under heavy discharge (currentAmps = -45A -> +3465W), voltage-lookup BMS SOC plummets to 22%,
+        // while App energy integration stays smooth and trends gently downward (correct discharge sign!)
+        var loadBms = bms
+        loadBms.socPercent = 22
+        loadBms.packVoltageVolts = 77.0
+        loadBms.currentAmps = -45.0
+        loadBms.dischargePowerWatts = nil // deliberately leave nil to verify -(V * I) fallback derivation
+        var lastLoadRes = initialRes
+        for sec in 1...30 {
+            loadBms.lastUpdatedUptime = 200.0 + Double(sec)
+            lastLoadRes = bmsResolver.resolve(
+                isDemoMode: false,
+                demoPercent: nil,
+                demoVoltage: nil,
+                bleConnected: false,
+                bleBatteryPercent: nil,
+                bleVoltageVolts: nil,
+                blePowerWatts: nil,
+                xiaohaReading: nil,
+                config: integratedCfg,
+                uptime: 200.0 + Double(sec),
+                bmsEnabled: true,
+                bmsConnected: true,
+                bmsTelemetry: loadBms,
+                bmsDeviceName: "LFP-78Ah"
+            )
+        }
+        XCTAssertTrue(lastLoadRes.isEstimated)
+        XCTAssertEqual(lastLoadRes.sourceKind, .smartBMS)
+        XCTAssertEqual(lastLoadRes.bmsDeltaCellMv, 12)
+        XCTAssertEqual(lastLoadRes.bmsCurrentAmps ?? 0, -45.0, accuracy: 0.01)
+        XCTAssertTrue((60...69).contains(lastLoadRes.percent ?? -1), "Heavy discharge should stay smooth and drop gently below 70%, got \(String(describing: lastLoadRes.percent))")
+
+        // Under regen / charging (currentAmps = +25A -> -2000W), integrated SOC must not drop further
+        var regenBms = bms
+        regenBms.socPercent = 95
+        regenBms.packVoltageVolts = 80.0
+        regenBms.currentAmps = 25.0
+        regenBms.refreshDerivedMetrics()
+        var lastRegenRes = lastLoadRes
+        for sec in 31...60 {
+            regenBms.lastUpdatedUptime = 200.0 + Double(sec)
+            lastRegenRes = bmsResolver.resolve(
+                isDemoMode: false,
+                demoPercent: nil,
+                demoVoltage: nil,
+                bleConnected: false,
+                bleBatteryPercent: nil,
+                bleVoltageVolts: nil,
+                blePowerWatts: nil,
+                xiaohaReading: nil,
+                config: integratedCfg,
+                uptime: 200.0 + Double(sec),
+                bmsEnabled: true,
+                bmsConnected: true,
+                bmsTelemetry: regenBms,
+                bmsDeviceName: "LFP-78Ah"
+            )
+        }
+        XCTAssertGreaterThanOrEqual(lastRegenRes.percent ?? 0, lastLoadRes.percent ?? 100)
+
+        // 5. Full BMS disconnect resets estimator so a reconnected freshly-charged pack snaps cleanly to 100%
+        _ = bmsResolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: false,
+            bleBatteryPercent: nil,
+            bleVoltageVolts: nil,
+            blePowerWatts: nil,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 270.0,
+            bmsEnabled: true,
+            bmsConnected: false,
+            bmsTelemetry: nil,
+            bmsDeviceName: nil
+        )
+        var chargedBms = bms
+        chargedBms.socPercent = 98
+        chargedBms.packVoltageVolts = 84.0
+        chargedBms.currentAmps = 0.0
+        chargedBms.lastUpdatedUptime = 300.0
+        chargedBms.refreshDerivedMetrics()
+        let reconnectedRes = bmsResolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: false,
+            bleBatteryPercent: nil,
+            bleVoltageVolts: nil,
+            blePowerWatts: nil,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 301.0,
+            bmsEnabled: true,
+            bmsConnected: true,
+            bmsTelemetry: chargedBms,
+            bmsDeviceName: "LFP-78Ah"
+        )
+        XCTAssertTrue(reconnectedRes.isEstimated)
+        XCTAssertEqual(reconnectedRes.percent, 100)
+
+        // 6. BLE -> BMS input fallback chain: BLE takes priority when connected, and dropping BLE keeps BMS estimate warm
+        let comboResolver = BatteryTelemetryResolver(bmsStaleTimeoutSec: 15.0)
+        var comboBms = bms
+        comboBms.socPercent = 40
+        comboBms.packVoltageVolts = 78.48 // 50% OCV
+        comboBms.currentAmps = -15.0
+        comboBms.lastUpdatedUptime = 400.0
+        comboBms.refreshDerivedMetrics()
+        let bleFirstRes = comboResolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: true,
+            bleBatteryPercent: 50,
+            bleVoltageVolts: 80.64, // 24S LFP 90% OCV -> estimator starts from BLE
+            blePowerWatts: 0.0,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 400.0,
+            bmsEnabled: true,
+            bmsConnected: true,
+            bmsTelemetry: comboBms,
+            bmsDeviceName: "LFP-78Ah"
+        )
+        XCTAssertTrue(bleFirstRes.isEstimated)
+        XCTAssertEqual(bleFirstRes.percent, 90)
+        XCTAssertEqual(bleFirstRes.voltageVolts ?? 0, 78.48, accuracy: 0.01)
+
+        // BLE drops while BMS stays online -> estimator must NOT reset mid-ride (stays near 90%, does not snap to 50%)
+        comboBms.lastUpdatedUptime = 401.0
+        let bleDroppedRes = comboResolver.resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: false,
+            bleBatteryPercent: nil,
+            bleVoltageVolts: nil,
+            blePowerWatts: nil,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 401.0,
+            bmsEnabled: true,
+            bmsConnected: true,
+            bmsTelemetry: comboBms,
+            bmsDeviceName: "LFP-78Ah"
+        )
+        XCTAssertTrue(bleDroppedRes.isEstimated)
+        XCTAssertGreaterThanOrEqual(bleDroppedRes.percent ?? 0, 85)
+
+        // 7. Out-of-traction-range BMS voltage (e.g. 12V aux pack) gracefully falls back to BMS native SOC
+        var lowVoltBms = BMSTelemetry()
+        lowVoltBms.socPercent = 88
+        lowVoltBms.packVoltageVolts = 13.2
+        lowVoltBms.lastUpdatedUptime = 500.0
+        let fallbackNativeRes = BatteryTelemetryResolver().resolve(
+            isDemoMode: false,
+            demoPercent: nil,
+            demoVoltage: nil,
+            bleConnected: false,
+            bleBatteryPercent: nil,
+            bleVoltageVolts: nil,
+            blePowerWatts: nil,
+            xiaohaReading: nil,
+            config: integratedCfg,
+            uptime: 501.0,
+            bmsEnabled: true,
+            bmsConnected: true,
+            bmsTelemetry: lowVoltBms,
+            bmsDeviceName: "Aux-12V"
+        )
+        XCTAssertEqual(fallbackNativeRes.sourceKind, .smartBMS)
+        XCTAssertEqual(fallbackNativeRes.percent, 88)
+        XCTAssertFalse(fallbackNativeRes.isEstimated)
+    }
 }
 #endif

@@ -752,4 +752,288 @@ final class NinebotBLEPairingTests: XCTestCase {
         client.syncBarrier()
         XCTAssertEqual(client.state, .idle)
     }
+
+    // MARK: - 11. Manual Offline 16-Byte Short-Frame Handshake, Same-Link Fallback & Dual-Slot Priority
+
+    func testManualOfflineShortFrameHandshakeAndSameLinkV2Fallback() throws {
+        let shortKeyHex = "11223344556677889900aabbccddeeff"
+        let v2KeyHex16 = "fedcba98765432100123456789abcdef"
+        let v2KeyHex32 = Self.vecNewKey32.ninebotHexString
+
+        // 1. Slot tagging: 32-HEX + standard SN -> .shortFrameAuth; 64-HEX -> .v2Auth; short SN -> .v2Auth
+        let manual16 = NinebotBLECredentials.manualOffline(sn: Self.vecSN, bleKeyHex: shortKeyHex)
+        let manual32 = NinebotBLECredentials.manualOffline(sn: Self.vecSN, bleKeyHex: v2KeyHex32)
+        let shortSNManual = NinebotBLECredentials.manualOffline(sn: "NB01", bleKeyHex: shortKeyHex)
+        XCTAssertEqual(manual16.protocolKind, .shortFrameAuth)
+        XCTAssertTrue(manual16.isConfigured)
+        XCTAssertEqual(manual32.protocolKind, .v2Auth)
+        XCTAssertEqual(shortSNManual.protocolKind, .v2Auth)
+
+        let fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 0.15,
+            requestTimeoutSec: 0.20,
+            pollIntervalSec: 0.02,
+            reconnectBaseDelaySec: 0.05,
+            reconnectMaxDelaySec: 0.20
+        )
+
+        // 2. Direct short-frame (`0x60/0x05 -> 0x60/0x06`) connect + SN-bound telemetry + TFT 0x71 & 0x06/0xF7 + log sanitization
+        do {
+            let transport = MockBLETransport()
+            let responder = try MockNinebotShortFrameVehicleResponder(sn: Self.vecSN, bleKeyHex: shortKeyHex)
+            responder.splitHandshakeIntoChunks = 3
+            responder.setRegister(board: 0x01, register: 0x26, uint16LE: 368) // 36.8 km/h
+            responder.setRegister(board: 0x01, register: 0xBD, int16LE: 720)  // 720 W
+            responder.attach(to: transport)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+            client.configureTFTProjection(enabled: true, mode: .simpleNavi)
+            client.configureTFTNaviTheme(.nightWhite)
+
+            var logs: [String] = []
+            let logLock = NSLock()
+            client.onLog = { msg in logLock.withLock { logs.append(msg) } }
+
+            let speedExp = expectation(description: "Short-frame telemetry speed read")
+            var fulfilled = false
+            client.onTelemetryUpdated = { snap in
+                if !fulfilled, let spd = snap.speedKmh, abs(spd - 36.8) < 0.05 {
+                    fulfilled = true
+                    speedExp.fulfill()
+                }
+            }
+            client.connect(credentials: manual16, profile: .defaultTwoWheeler)
+            wait(for: [speedExp], timeout: 3.0)
+            client.requestTFTProjectionStart()
+            Thread.sleep(forTimeInterval: 0.12)
+            client.syncBarrier()
+
+            XCTAssertEqual(transport.connectCount, 1)
+            XCTAssertEqual(client.activeProtocolKind, .shortFrameAuth)
+            XCTAssertTrue(responder.auditedRequests.contains { $0.isShortHandshake && $0.command == 0x60 && $0.register == 0x05 })
+            XCTAssertTrue(responder.auditedRequests.contains { !$0.isShortHandshake && $0.command == 0x71 && $0.register == 0x00 })
+            XCTAssertTrue(responder.auditedRequests.contains { !$0.isShortHandshake && $0.command == 0x06 && $0.register == 0xF7 })
+            XCTAssertFalse(responder.auditedRequests.contains { $0.command == 0x5C })
+            let combinedLogs = logLock.withLock { logs.joined(separator: "\n") }
+            XCTAssertFalse(combinedLogs.lowercased().contains(shortKeyHex), "Logs must never leak raw offline key")
+
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // 3a. User pastes 32-HEX V2 key into manual slot on dual-stack firmware -> 0x60/0x06 rejects, same-link 0x5B/0x5D succeeds & resolves .v2Auth
+        do {
+            let transport = MockBLETransport()
+            let shortResponder = try MockNinebotShortFrameVehicleResponder(sn: Self.vecSN, bleKeyHex: shortKeyHex)
+            let v2Responder = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: v2KeyHex16)
+            v2Responder.setRegister(board: 0x01, register: 0x26, uint16LE: 285)
+            shortResponder.attach(to: transport, fallbackV2Responder: v2Responder)
+
+            let manualV2As16 = NinebotBLECredentials.manualOffline(sn: Self.vecSN, bleKeyHex: v2KeyHex16)
+            XCTAssertEqual(manualV2As16.protocolKind, .shortFrameAuth)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+            var resolvedProto: (NinebotBLECredentialSource, NinebotBLEProtocolKind)?
+            let connectedExp = expectation(description: "Same-link V2 fallback on dual-stack")
+            client.onCredentialProtocolResolved = { src, kind in
+                resolvedProto = (src, kind)
+            }
+            client.onStateChanged = { st in
+                if st.isConnected { connectedExp.fulfill() }
+            }
+            client.connect(credentials: manualV2As16, profile: .defaultTwoWheeler)
+            wait(for: [connectedExp], timeout: 3.0)
+            client.syncBarrier()
+
+            XCTAssertEqual(transport.connectCount, 1, "Fallback to 0x5B/0x5D must happen on the same BLE link without disconnecting")
+            XCTAssertEqual(client.activeProtocolKind, .v2Auth)
+            XCTAssertEqual(resolvedProto?.0, .manualOffline)
+            XCTAssertEqual(resolvedProto?.1, .v2Auth)
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // 3b. User pastes 32-HEX V2 key into manual slot on V2-only firmware (drops 0x60/0x05) -> timeout falls back on same link & resolves .v2Auth
+        do {
+            let transport = MockBLETransport()
+            let v2Only = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: v2KeyHex16)
+            v2Only.setRegister(board: 0x01, register: 0x26, uint16LE: 310)
+            v2Only.attach(to: transport)
+
+            let manualV2As16 = NinebotBLECredentials.manualOffline(sn: Self.vecSN, bleKeyHex: v2KeyHex16)
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+            var resolvedKind: NinebotBLEProtocolKind?
+            let connectedExp = expectation(description: "Same-link V2 fallback after short-frame timeout")
+            client.onCredentialProtocolResolved = { _, kind in resolvedKind = kind }
+            client.onStateChanged = { st in
+                if st.isConnected { connectedExp.fulfill() }
+            }
+            client.connect(credentials: manualV2As16, profile: .defaultTwoWheeler)
+            wait(for: [connectedExp], timeout: 3.0)
+            client.syncBarrier()
+
+            XCTAssertEqual(transport.connectCount, 1)
+            XCTAssertEqual(resolvedKind, .v2Auth)
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // 4. Packet-loss immunity: single dropped 0x60/0x05 on an unpaired V2-slot vehicle retries cleanly and connects
+        do {
+            let transport = MockBLETransport()
+            let shortResponder = try MockNinebotShortFrameVehicleResponder(sn: Self.vecSN, bleKeyHex: shortKeyHex)
+            shortResponder.dropShortHandshakeCount = 1
+            let unpairedV2 = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: v2KeyHex16)
+            unpairedV2.preCommIndexToReturn = 0
+            shortResponder.attach(to: transport, fallbackV2Responder: unpairedV2)
+
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+            var sawKeyInvalid = false
+            let connectedExp = expectation(description: "Recovers from single dropped 0x60/0x05")
+            client.onStateChanged = { st in
+                if case .keyInvalid = st { sawKeyInvalid = true }
+                if st.isConnected { connectedExp.fulfill() }
+            }
+            client.connect(credentials: manual16, profile: .defaultTwoWheeler)
+            wait(for: [connectedExp], timeout: 3.0)
+            client.syncBarrier()
+
+            XCTAssertFalse(sawKeyInvalid, "Transient 0x60/0x05 packet loss must not trigger false .keyInvalid")
+            XCTAssertEqual(client.activeProtocolKind, .shortFrameAuth)
+            client.disconnect()
+            client.syncBarrier()
+        }
+
+        // 5. Expired manual short-frame key falls back to oneClickPaired slot; and halts cleanly without jargon if standalone
+        do {
+            let transport = MockBLETransport()
+            let expiredShort = try MockNinebotShortFrameVehicleResponder(sn: Self.vecSN, bleKeyHex: shortKeyHex)
+            expiredShort.keyStateToReturn = 2
+            let pairedV2 = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: v2KeyHex32)
+            expiredShort.attach(to: transport, fallbackV2Responder: pairedV2)
+
+            let pairedCreds = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: v2KeyHex32)
+            let candidates = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: manual16, paired: pairedCreds)
+            let client = NinebotBLETelemetryClient(transport: transport, timing: fastTiming)
+            let connectedExp = expectation(description: "Expired manual falls back to paired V2")
+            client.onStateChanged = { st in
+                if st.isConnected { connectedExp.fulfill() }
+            }
+            client.connect(candidates: candidates, profile: .defaultTwoWheeler)
+            wait(for: [connectedExp], timeout: 3.0)
+            client.syncBarrier()
+
+            XCTAssertEqual(client.activeCredentialSource, .oneClickPaired)
+            XCTAssertEqual(client.activeProtocolKind, .v2Auth)
+            client.disconnect()
+            client.syncBarrier()
+
+            // Standalone expired manual credential halts with clean message
+            let soloTransport = MockBLETransport()
+            let soloShort = try MockNinebotShortFrameVehicleResponder(sn: Self.vecSN, bleKeyHex: shortKeyHex)
+            soloShort.keyStateToReturn = 2
+            let soloUnpaired = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: v2KeyHex16)
+            soloUnpaired.preCommIndexToReturn = 0
+            soloShort.attach(to: soloTransport, fallbackV2Responder: soloUnpaired)
+
+            let soloClient = NinebotBLETelemetryClient(transport: soloTransport, timing: fastTiming)
+            let invalidExp = expectation(description: "Standalone expired manual halts with .keyInvalid")
+            soloClient.onStateChanged = { st in
+                if case .keyInvalid = st { invalidExp.fulfill() }
+            }
+            soloClient.connect(credentials: manual16, profile: .defaultTwoWheeler)
+            wait(for: [invalidExp], timeout: 3.0)
+            soloClient.syncBarrier()
+
+            if case .keyInvalid(let msg) = soloClient.state {
+                XCTAssertTrue(msg.contains("过期"))
+                for forbidden in Self.forbiddenUITerms {
+                    XCTAssertFalse(msg.contains(forbidden), "Message must not contain '\(forbidden)': \(msg)")
+                }
+            } else {
+                XCTFail("Expected .keyInvalid, got \(soloClient.state)")
+            }
+        }
+    }
+
+    func testStructuredManualCredentialPayloadAndLocalExpiryFallback() throws {
+        let kKey = String(bytes: [0x61, 0x70, 0x70, 0x45, 0x6E, 0x63], encoding: .utf8)!
+        let kIssued = String(bytes: [0x65, 0x66, 0x54, 0x69, 0x6D, 0x65, 0x73, 0x74, 0x61, 0x6D, 0x70], encoding: .utf8)!
+        let kValidity = String(bytes: [0x65, 0x78, 0x54, 0x69, 0x6D, 0x65], encoding: .utf8)!
+        let kRefresh = String(bytes: [0x72, 0x65, 0x54, 0x69, 0x6D, 0x65], encoding: .utf8)!
+        let sampleHex = "11223344556677889900aabbccddeeff"
+
+        let nestedJSON = """
+        {"code":0,"data":{"\(kKey)":"\(sampleHex.uppercased())","\(kIssued)":1800000000000,"\(kValidity)":43200,"\(kRefresh)":1440,"sn":"n4gsd2412a0099"}}
+        """
+        let parsed = try NinebotBLECredentialParser.parseManualCredentialInput(nestedJSON)
+        XCTAssertTrue(parsed.wasStructuredPayload)
+        XCTAssertEqual(parsed.bleKeyHex, sampleHex)
+        XCTAssertEqual(parsed.extractedSN, "N4GSD2412A0099")
+        XCTAssertEqual(parsed.issuedAtEpochSec ?? 0, 1_800_000_000.0, accuracy: 0.001)
+        XCTAssertEqual(parsed.validityDurationRaw, 43200)
+        XCTAssertEqual(parsed.refreshWindowMinutes, 1440)
+
+        let creds = NinebotBLECredentials.manualOffline(
+            sn: parsed.extractedSN ?? "",
+            bleKeyHex: parsed.bleKeyHex,
+            issuedAtEpochSec: parsed.issuedAtEpochSec,
+            validityDurationRaw: parsed.validityDurationRaw,
+            refreshWindowMinutes: parsed.refreshWindowMinutes
+        )
+        XCTAssertEqual(creds.protocolKind, .shortFrameAuth)
+        let activeNow = Date(timeIntervalSince1970: 1_800_086_400) // +1 day (29 days remaining)
+        XCTAssertFalse(creds.isExpired(relativeTo: activeNow))
+        XCTAssertEqual(creds.daysUntilExpiry(relativeTo: activeNow), 29)
+        XCTAssertTrue(creds.authorizationStatusSummary(relativeTo: activeNow).contains("29"))
+
+        let expiredNow = Date(timeIntervalSince1970: 1_803_000_000)
+        XCTAssertTrue(creds.isExpired(relativeTo: expiredNow))
+        XCTAssertEqual(creds.authorizationStatusSummary(relativeTo: expiredNow), "已过期")
+
+        // Unrecognized JSON object keys or truncated JSON must throw cleanly
+        XCTAssertThrowsError(try NinebotBLECredentialParser.parseManualCredentialInput(#"{"key":"11223344556677889900aabbccddeeff"}"#)) { err in
+            XCTAssertEqual(err as? NinebotBLEConfigError, .missingKeyInPayload)
+        }
+        XCTAssertThrowsError(try NinebotBLECredentialParser.parseManualCredentialInput(#"{"data":{"broken""#)) { err in
+            XCTAssertEqual(err as? NinebotBLEConfigError, .malformedCredentialPayload)
+        }
+
+        // Locally expired manual JSON credential skips radio when standalone, and falls back to oneClickPaired when present
+        let pastCreds = NinebotBLECredentials.manualOffline(
+            sn: Self.vecSN,
+            bleKeyHex: sampleHex,
+            issuedAtEpochSec: 1_700_000_000,
+            validityDurationRaw: 60
+        )
+        let soloTransport = MockBLETransport()
+        let soloClient = NinebotBLETelemetryClient(transport: soloTransport)
+        let invalidExp = expectation(description: "Locally expired standalone halts immediately")
+        soloClient.onStateChanged = { st in
+            if case .keyInvalid = st { invalidExp.fulfill() }
+        }
+        soloClient.connect(credentials: pastCreds, profile: .defaultTwoWheeler)
+        wait(for: [invalidExp], timeout: 1.5)
+        soloClient.syncBarrier()
+        XCTAssertEqual(soloTransport.connectCount, 0)
+
+        let fallbackTransport = MockBLETransport()
+        let v2KeyHex = Self.vecNewKey32.ninebotHexString
+        let pairedV2 = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: v2KeyHex)
+        pairedV2.attach(to: fallbackTransport)
+        let pairedCreds = NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: v2KeyHex)
+        let candidates = NinebotBLECredentialPriorityResolver.orderedCandidates(manual: pastCreds, paired: pairedCreds)
+        let fallbackClient = NinebotBLETelemetryClient(transport: fallbackTransport)
+        let connectedExp = expectation(description: "Locally expired manual skips directly to paired V2")
+        fallbackClient.onStateChanged = { st in
+            if st.isConnected { connectedExp.fulfill() }
+        }
+        fallbackClient.connect(candidates: candidates, profile: .defaultTwoWheeler)
+        wait(for: [connectedExp], timeout: 2.0)
+        fallbackClient.syncBarrier()
+        XCTAssertEqual(fallbackTransport.connectCount, 1)
+        XCTAssertEqual(fallbackClient.activeCredentialSource, .oneClickPaired)
+        fallbackClient.disconnect()
+        fallbackClient.syncBarrier()
+    }
 }

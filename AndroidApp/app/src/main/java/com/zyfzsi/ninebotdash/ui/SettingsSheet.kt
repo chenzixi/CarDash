@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash.ui
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -64,11 +65,14 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -85,11 +89,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostConfig
 import com.zyfzsi.ninebotdash.core.telemetry.NitroColorPreset
 import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
 import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.service.DashboardUiState
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -118,6 +125,7 @@ fun SettingsSheet(
     onNitroSensitivityChange: (NitroSensitivity) -> Unit,
     onNitroCooldownChange: (Boolean) -> Unit,
     onNitroColorChange: (NitroColorPreset) -> Unit,
+    onNitroStrobeDelayChange: (Double) -> Unit,
     onToggleHttpPreview: (Boolean) -> Unit,
     onCopyHttpPreviewUrl: () -> Unit,
     onOpenHttpPreviewLocal: () -> Unit,
@@ -349,15 +357,31 @@ fun SettingsSheet(
                     )
                 }
                 RowDivider()
+                val isXiaomiRom = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) ||
+                    Build.BRAND.equals("Redmi", ignoreCase = true) ||
+                    Build.BRAND.equals("POCO", ignoreCase = true)
                 ListRow(
                     title = "关闭电池优化",
-                    subtitle = "前往系统设置，防止后台被杀",
+                    subtitle = if (state.ignoringBatteryOptimizations) {
+                        if (isXiaomiRom) {
+                            "已开免电池优化；小米/澎湃OS建议点此确认「省电策略」已选「无限制」"
+                        } else {
+                            "已设为后台「无限制」，防止锁屏装兜骑行时画面被冻结"
+                        }
+                    } else {
+                        "当前受系统后台省电限制，锁屏骑行易被冻结卡住，点此设为「无限制」"
+                    },
                     icon = Icons.Default.BatteryAlert,
-                    iconTint = DashColors.Red,
+                    iconTint = if (state.ignoringBatteryOptimizations) DashColors.Green else DashColors.Amber,
                     onClick = onOpenBatteryOptimization,
                     showChevron = false
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = DashColors.TextTertiary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (state.ignoringBatteryOptimizations) "已无限制" else "去开启",
+                        color = if (state.ignoringBatteryOptimizations) DashColors.Green else DashColors.Amber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 
@@ -411,9 +435,20 @@ fun SettingsSheet(
                 )
                 RowDivider(startInset = 16.dp)
                 val nitroAccent = Color(state.nitroColorPreset.swatchArgb)
+                var nitroStrobeDelayDraft by remember(state.nitroStrobeDelaySec) {
+                    mutableFloatStateOf(state.nitroStrobeDelaySec.toFloat())
+                }
+                val displayDelaySec = ((nitroStrobeDelayDraft * 10f).roundToInt() / 10.0)
+                    .coerceIn(NitroBoostConfig.MIN_STROBE_DELAY_SEC, NitroBoostConfig.MAX_STROBE_DELAY_SEC)
+                val nitroImmediate = displayDelaySec <= 0.01
+                val nitroDelayBrief = if (nitroImmediate) {
+                    "检测到触发立即进入纯氮气"
+                } else {
+                    String.format(Locale.US, "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", displayDelaySec)
+                }
                 SwitchRow(
                     title = "氮气加速特效",
-                    subtitle = "触发原厂氮气或满把爆发加速时，双侧先爆闪 2 秒再穿梭进入纯氮气",
+                    subtitle = "触发原厂氮气或爆发加速时，$nitroDelayBrief",
                     icon = Icons.Default.Bolt,
                     iconTint = nitroAccent,
                     accent = nitroAccent,
@@ -434,13 +469,80 @@ fun SettingsSheet(
                             onSelect = onNitroModeChange
                         )
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 64.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "爆闪延迟",
+                                color = DashColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (nitroImmediate) {
+                                    "0.0 秒 · 立即进入"
+                                } else {
+                                    String.format(Locale.US, "%.1f 秒", displayDelaySec)
+                                },
+                                color = nitroAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Slider(
+                            value = nitroStrobeDelayDraft,
+                            onValueChange = { nitroStrobeDelayDraft = it },
+                            onValueChangeFinished = {
+                                val snapped = ((nitroStrobeDelayDraft * 10f).roundToInt() / 10.0)
+                                    .coerceIn(NitroBoostConfig.MIN_STROBE_DELAY_SEC, NitroBoostConfig.MAX_STROBE_DELAY_SEC)
+                                nitroStrobeDelayDraft = snapped.toFloat()
+                                onNitroStrobeDelayChange(snapped)
+                            },
+                            valueRange = NitroBoostConfig.MIN_STROBE_DELAY_SEC.toFloat()..NitroBoostConfig.MAX_STROBE_DELAY_SEC.toFloat(),
+                            steps = 29,
+                            colors = SliderDefaults.colors(
+                                thumbColor = nitroAccent,
+                                activeTrackColor = nitroAccent
+                            )
+                        )
+                        Text(
+                            text = if (nitroImmediate) {
+                                "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）",
+                                    displayDelaySec
+                                )
+                            },
+                            color = DashColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
                     if (state.nitroMode != NitroTriggerMode.FACTORY_ONLY) {
                         SwitchRow(
                             title = "算法氮气蓄力冷却",
                             subtitle = if (state.nitroAlgorithmCooldownEnabled) {
-                                "先爆闪 2 秒再进约 10 秒纯氮气，静置 3 秒后回充"
+                                if (nitroImmediate) {
+                                    "触发立即进纯氮气，静置 3 秒后回充"
+                                } else {
+                                    String.format(Locale.US, "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", displayDelaySec)
+                                }
                             } else {
-                                "已关闭冷却：持续猛加速爆闪 2 秒后进入纯氮气"
+                                if (nitroImmediate) {
+                                    "已关闭冷却：加速触发后立即进入纯氮气"
+                                } else {
+                                    String.format(Locale.US, "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", displayDelaySec)
+                                }
                             },
                             icon = Icons.Default.LocalFireDepartment,
                             iconTint = nitroAccent,
@@ -448,7 +550,11 @@ fun SettingsSheet(
                             checked = state.nitroAlgorithmCooldownEnabled,
                             onCheckedChange = onNitroCooldownChange
                         )
-                        LabeledBlock(label = "算法触发灵敏度", hint = null, startPadding = 64.dp) {
+                        LabeledBlock(
+                            label = "算法触发灵敏度",
+                            hint = state.nitroSensitivity.displayName,
+                            startPadding = 64.dp
+                        ) {
                             ChipRow(
                                 options = NitroSensitivity.entries.map { it to it.shortLabel },
                                 selected = state.nitroSensitivity,

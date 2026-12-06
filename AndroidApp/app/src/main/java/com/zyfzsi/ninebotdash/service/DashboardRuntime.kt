@@ -10,6 +10,7 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
 import android.os.SystemClock
 import com.zyfzsi.ninebotdash.BuildConfig
 import com.zyfzsi.ninebotdash.ble.AndroidBleTransport
@@ -35,6 +36,7 @@ import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistence
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingPersistenceResult
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingState
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLEPairingTarget
+import com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETelemetryClient
 import com.zyfzsi.ninebotdash.core.ble.NinebotBLETransportSwitch
 import com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance
@@ -134,6 +136,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 import kotlin.math.min
@@ -168,6 +171,7 @@ data class DashboardUiState(
     val nitroSensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val nitroAlgorithmCooldownEnabled: Boolean = true,
     val nitroColorPreset: NitroColorPreset = NitroColorPreset.PURPLE,
+    val nitroStrobeDelaySec: Double = NitroBoostConfig.DEFAULT_STROBE_DELAY_SEC,
     val gpsLagCompensationSec: Double = 1.4,
     val maxScaleKmh: Double = 80.0,
     val keepAliveEnabled: Boolean = true,
@@ -229,6 +233,7 @@ data class DashboardUiState(
     val showWhatsNew: Boolean = false,
     val hasFineLocationPermission: Boolean = false,
     val hasBackgroundLocationPermission: Boolean = false,
+    val ignoringBatteryOptimizations: Boolean = false,
     val updateCheck: UpdateCheckUiState = UpdateCheckUiState(),
     val appVersionLabel: String = "${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})"
 ) {
@@ -246,7 +251,7 @@ data class DashboardUiState(
     val discoveredBmsDevices: List<BLEDiscoveredDevice> get() = bmsScanSnapshot.devices
     val effectiveTFTNaviThemeAppearance: NinebotTFTNaviThemeAppearance?
         get() = if (hasEverConnectedBle &&
-            dashboardModel == NinebotDashboardModel.FIVE_INCH &&
+            dashboardModel.supportsTFTNaviTheme &&
             (vehicleProfile.tftBoard and 0xFF) == 0x23
         ) {
             bleTFTNaviThemeMode.resolvedAppearance(selectedTheme.isLightAppearance)
@@ -406,6 +411,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     @Volatile
     private var appForeground = true
+    private val uiLogFlushScheduled = AtomicBoolean(false)
+    @Volatile
+    private var uiLogsDirtyInBackground = false
     private val powerStateLock = Any()
     private val renderTimerLock = Any()
     private var renderTimer: ScheduledFuture<*>? = null
@@ -595,6 +603,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val nitroSens = NitroSensitivity.fromRaw(prefs.getString("nd_nitro_sensitivity", NitroSensitivity.STANDARD.rawValue))
         val nitroCooldown = prefs.getBoolean("nd_nitro_cooldown", true)
         val nitroColor = NitroColorPreset.fromRaw(prefs.getString("nd_nitro_color", NitroColorPreset.PURPLE.rawValue))
+        val nitroStrobeDelay = ((prefs.getFloat(
+            "nd_nitro_strobe_delay_sec",
+            NitroBoostConfig.DEFAULT_STROBE_DELAY_SEC.toFloat()
+        ).toDouble() * 10.0).roundToInt() / 10.0).coerceIn(
+            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
+            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        )
         val gpsLag = prefs.getFloat("nd_gps_lag_comp", 1.4f).toDouble().coerceIn(0.4, 2.4)
         val maxScale = prefs.getFloat("nd_max_scale", 80f).toDouble().coerceIn(40.0, 160.0)
         val keepAlive = prefs.getBoolean("nd_keep_alive", true)
@@ -643,6 +658,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             nitroSensitivity = nitroSens,
             nitroAlgorithmCooldownEnabled = nitroCooldown,
             nitroColorPreset = nitroColor,
+            nitroStrobeDelaySec = nitroStrobeDelay,
             gpsLagCompensationSec = gpsLag,
             maxScaleKmh = maxScale,
             keepAliveEnabled = keepAlive,
@@ -668,7 +684,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             showWelcomeNotice = showWelcome,
             showWhatsNew = showWhatsNew,
             hasFineLocationPermission = sensorProvider.hasLocationPermission(),
-            hasBackgroundLocationPermission = sensorProvider.hasBackgroundLocationPermission()
+            hasBackgroundLocationPermission = sensorProvider.hasBackgroundLocationPermission(),
+            ignoringBatteryOptimizations = isIgnoringBatteryOptimizations()
         )
     }
 
@@ -762,7 +779,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         voltagePlatform = BatteryVoltagePlatform.fromRaw(prefs.getString("nd_bat_volt_platform", null)),
         batteryChemistry = BatteryChemistry.fromRaw(prefs.getString("nd_bat_chemistry", null)),
         batteryCapacityAh = prefs.getFloat("nd_bat_capacity_ah", 32f).toDouble(),
-        forceVoltageSimulation = prefs.getBoolean("nd_bat_force_volt_sim", false)
+        forceVoltageSimulation = prefs.getBoolean("nd_bat_force_volt_sim", false),
+        preferIntegratedSOC = prefs.getBoolean("nd_bat_prefer_integrated_soc", false)
     ).normalized()
 
     private fun observeP2pState() {
@@ -779,12 +797,30 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
     }
 
+    private var loggedBatteryOptLockHint = false
+
+    fun isIgnoringBatteryOptimizations(): Boolean {
+        val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(appContext.packageName) }.getOrDefault(false)
+    }
+
+    fun refreshBatteryOptimizationState() {
+        val ignoring = isIgnoringBatteryOptimizations()
+        if (_uiState.value.ignoringBatteryOptimizations != ignoring) {
+            _uiState.update { it.copy(ignoringBatteryOptimizations = ignoring) }
+        }
+    }
+
     fun setAppForeground(foreground: Boolean) {
         val changed = appForeground != foreground
         appForeground = foreground
         syncBackgroundPowerState()
         if (foreground) {
+            if (uiLogsDirtyInBackground) {
+                flushLogsToUiStateImmediate()
+            }
             refreshLocalIp()
+            refreshBatteryOptimizationState()
             refreshLocationPermissionState(upgradeRunningServiceIfNeeded = true)
             maybeAutoConnectBleOnForeground("应用进入前台")
             val cur = _uiState.value
@@ -799,12 +835,23 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 scheduleStreamP2pRecovery("应用回到前台恢复直连", immediate = true)
             }
         } else {
+            val ignoringNow = isIgnoringBatteryOptimizations()
+            if (_uiState.value.ignoringBatteryOptimizations != ignoringNow) {
+                _uiState.update { it.copy(ignoringBatteryOptimizations = ignoringNow) }
+            }
             val cur = _uiState.value
             if (changed && cur.isStreamingToNinebot) {
                 appendLog(
-                    "应用切入后台/锁屏（投屏保持运行，省电模式=${if (cur.powerSavingEnabled) "开" else "关"}）",
+                    "应用切入后台/锁屏（投屏保持运行，省电模式=${if (cur.powerSavingEnabled) "开" else "关"}，电池无限制=${if (ignoringNow) "已开启" else "未开启"}）",
                     "SYS"
                 )
+                if (!ignoringNow && !loggedBatteryOptLockHint) {
+                    loggedBatteryOptLockHint = true
+                    appendLog(
+                        "⚠️ 当前未开启「关闭电池优化（后台无限制）」，锁屏装兜骑行时可能被系统省电冻结导致画面卡住；建议在设置页点「关闭电池优化」设为无限制",
+                        "SYS"
+                    )
+                }
             }
             if (!cur.isStreamingToNinebot &&
                 !cur.p2pState.isGroupFormed &&
@@ -875,6 +922,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val prevFine = _uiState.value.hasFineLocationPermission
         val prevBg = _uiState.value.hasBackgroundLocationPermission
         sensorProvider.onPermissionGranted()
+        refreshBatteryOptimizationState()
         refreshLocationPermissionState(upgradeRunningServiceIfNeeded = !prevFine || !prevBg)
         linkManager.p2pManager.refreshConnectionInfo()
         applyXiaohaScannerConfig()
@@ -1256,13 +1304,26 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     fun setNitroAlgorithmCooldownEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("nd_nitro_cooldown", enabled).apply()
         _uiState.update { it.copy(nitroAlgorithmCooldownEnabled = enabled) }
-        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（爆闪2s+10s纯氮气/静置3s回充）" else "关闭（无限爆发模式）"}", "NOS")
+        appendLog("算法氮气蓄力冷却已${if (enabled) "开启（蓄力满格爆发/静置3s回充）" else "关闭（无限爆发模式）"}", "NOS")
     }
 
     fun setNitroColorPreset(preset: NitroColorPreset) {
         prefs.edit().putString("nd_nitro_color", preset.rawValue).apply()
         _uiState.update { it.copy(nitroColorPreset = preset) }
         appendLog("氮气特效配色切换为：${preset.displayName}", "NOS")
+    }
+
+    fun setNitroStrobeDelaySec(sec: Double) {
+        val snapped = (sec * 10.0).roundToInt() / 10.0
+        val clamped = snapped.coerceIn(
+            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
+            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        )
+        if (kotlin.math.abs(clamped - _uiState.value.nitroStrobeDelaySec) < 1e-6) return
+        prefs.edit().putFloat("nd_nitro_strobe_delay_sec", clamped.toFloat()).apply()
+        _uiState.update { it.copy(nitroStrobeDelaySec = clamped) }
+        val label = if (clamped <= 0.01) "立即进入（0.0秒）" else String.format(Locale.US, "%.1f 秒", clamped)
+        appendLog("氮气爆闪延迟调整为：$label", "NOS")
     }
 
     fun setGpsLagCompensation(sec: Double) {
@@ -1341,7 +1402,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val effective = _uiState.value.hasEverConnectedBle && enabled
         bleClient.configureTFTProjection(effective, mode)
         val offStatus = if (resolvedEffectiveTFTNaviTheme() != null) {
-            "已关闭（仍保留 5 寸字体颜色同步）"
+            "已关闭（仍保留仪表字体颜色同步）"
         } else {
             "已关闭（恢复 100% 严格只读）"
         }
@@ -1395,13 +1456,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         _uiState.update { it.copy(bleTFTNaviThemeMode = mode) }
         syncTFTNaviThemeToBleClient(forceSend = true)
         val resolvedText = resolvedEffectiveTFTNaviTheme()?.displayName ?: "不控制"
-        appendLog("5 寸 TFT 投屏字体颜色模式切换为：${mode.displayName}（当前目标：$resolvedText）", "BLE")
+        appendLog("TFT 投屏字体颜色模式切换为：${mode.displayName}（当前目标：$resolvedText）", "BLE")
     }
 
     fun triggerTFTNaviThemeSyncNow() {
         val s = _uiState.value
-        if (s.dashboardModel != NinebotDashboardModel.FIVE_INCH) {
-            appendLog("当前仪表尺寸为 ${s.dashboardModel.displayName}，仪表字体颜色同步仅支持九号 5 寸屏", "BLE")
+        if (!s.dashboardModel.supportsTFTNaviTheme) {
+            appendLog("当前仪表尺寸为 ${s.dashboardModel.displayName}，仪表字体颜色同步仅支持九号 5 寸 / 7 寸屏", "BLE")
             return
         }
         if ((s.vehicleProfile.tftBoard and 0xFF) != 0x23) {
@@ -1420,13 +1481,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         bleClient.configureTFTNaviTheme(appearance, forceSend = true)
     }
 
-    private fun resolvedEffectiveTFTNaviTheme(state: DashboardUiState = _uiState.value): NinebotTFTNaviThemeAppearance? {
-        if (!state.hasEverConnectedBle ||
-            state.dashboardModel != NinebotDashboardModel.FIVE_INCH ||
-            (state.vehicleProfile.tftBoard and 0xFF) != 0x23
-        ) return null
-        return state.bleTFTNaviThemeMode.resolvedAppearance(state.selectedTheme.isLightAppearance)
-    }
+    private fun resolvedEffectiveTFTNaviTheme(state: DashboardUiState = _uiState.value): NinebotTFTNaviThemeAppearance? =
+        state.effectiveTFTNaviThemeAppearance
 
     private fun syncTFTNaviThemeToBleClient(forceSend: Boolean) {
         bleClient.configureTFTNaviTheme(resolvedEffectiveTFTNaviTheme(), forceSend = forceSend)
@@ -2164,7 +2220,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 }
             }
             if (resetNaviTheme) {
-                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+                appendLog("检测到更换车辆凭证，已断开旧连接并自动关闭仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
             } else if (switchedVehicle) {
                 appendLog("检测到更换车辆凭证，已断开旧车辆蓝牙连接", "BLE")
             }
@@ -2214,7 +2270,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         }
         if (persistResult is NinebotBLEPairingPersistenceResult.Saved) {
             if (resetNaviTheme) {
-                appendLog("检测到一键配对更换车辆，已自动关闭 5 寸仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
+                appendLog("检测到一键配对更换车辆，已自动关闭仪表字体颜色同步，连上新车后请按需重新开启", "BLE")
             }
             val priorityHint = if (_uiState.value.bleCredentials?.isConfigured == true) "（备用，离线凭证优先）" else ""
             appendLog("已保存本机一键配对密钥到 Android Keystore$priorityHint：SN=${credentials.normalizedSN}", "BLE")
@@ -2438,6 +2494,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             .putString("nd_bat_chemistry", cfg.batteryChemistry.rawValue)
             .putFloat("nd_bat_capacity_ah", cfg.batteryCapacityAh.toFloat())
             .putBoolean("nd_bat_force_volt_sim", cfg.forceVoltageSimulation)
+            .putBoolean("nd_bat_prefer_integrated_soc", cfg.preferIntegratedSOC)
             .apply()
 
         if (clearXiaoha) {
@@ -2453,12 +2510,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appendLog(
             String.format(
                 Locale.US,
-                "电量配置已更新：小哈=%s | 平台=%s | 体系=%s | 容量=%.0fAh | 强制电压估算=%s",
+                "电量配置已更新：小哈=%s | 平台=%s | 体系=%s | 容量=%.0fAh | 强制电压估算=%s | BMS能量积分=%s",
                 if (cfg.xiaohaEnabled) "开(${cfg.xiaohaScanIntervalSec.toInt()}s)" else "关",
                 cfg.voltagePlatform.displayName,
                 cfg.batteryChemistry.displayName,
                 cfg.batteryCapacityAh,
-                if (cfg.forceVoltageSimulation) "开" else "关"
+                if (cfg.forceVoltageSimulation) "开" else "关",
+                if (cfg.preferIntegratedSOC) "开" else "关"
             ),
             "BAT"
         )
@@ -2510,10 +2568,12 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun setRedactDiagnosticLogs(enabled: Boolean) {
         logStore.isRedactionEnabled = enabled
+        val snapshot = logStore.allEntries(redacted = enabled)
+        uiLogsDirtyInBackground = false
         _uiState.update {
             it.copy(
                 redactDiagnosticLogs = enabled,
-                logs = logStore.allEntries(redacted = enabled)
+                logs = snapshot
             )
         }
     }
@@ -2537,13 +2597,34 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     fun clearLogs() {
         logStore.clear()
+        uiLogsDirtyInBackground = false
         _uiState.update { it.copy(logs = emptyList()) }
         appendLog("日志已清空", "LOG")
     }
 
+    private fun flushLogsToUiStateImmediate() {
+        uiLogsDirtyInBackground = false
+        val redact = _uiState.value.redactDiagnosticLogs
+        val snapshot = logStore.allEntries(redacted = redact)
+        _uiState.update { it.copy(logs = snapshot) }
+    }
+
     fun appendLog(message: String, category: String = "SYS") {
         logStore.append(message, category)
-        _uiState.update { it.copy(logs = logStore.allEntries(redacted = it.redactDiagnosticLogs)) }
+        if (!appForeground) {
+            uiLogsDirtyInBackground = true
+            return
+        }
+        if (uiLogFlushScheduled.compareAndSet(false, true)) {
+            mainHandler.post {
+                uiLogFlushScheduled.set(false)
+                if (!appForeground) {
+                    uiLogsDirtyInBackground = true
+                    return@post
+                }
+                flushLogsToUiStateImmediate()
+            }
+        }
     }
 
     // MARK: - Render Loop
@@ -2757,7 +2838,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             mode = state.nitroMode,
             sensitivity = state.nitroSensitivity,
             algorithmCooldownEnabled = state.nitroAlgorithmCooldownEnabled,
-            colorPreset = state.nitroColorPreset
+            colorPreset = state.nitroColorPreset,
+            strobeDelaySec = state.nitroStrobeDelaySec
         )
         val nitroReading = nitroEngine.step(
             config = nitroCfg,
@@ -2782,10 +2864,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 levelPercent = 82.0,
                 intensity = 1.0,
                 isFactorySource = false,
-                colorId = state.nitroColorPreset.rawValue
+                colorId = state.nitroColorPreset.rawValue,
+                strobeDelaySec = state.nitroStrobeDelaySec
             )
         } else if (state.isDemoMode && state.demoNitroState == "off") {
-            NitroReading(colorId = state.nitroColorPreset.rawValue)
+            NitroReading(
+                colorId = state.nitroColorPreset.rawValue,
+                strobeDelaySec = state.nitroStrobeDelaySec
+            )
         } else {
             nitroReading
         }
@@ -2834,19 +2920,31 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val navSessionActive = navStatusNow == NavigationStatus.PLANNING ||
                 navStatusNow == NavigationStatus.NAVIGATING ||
                 navStatusNow == NavigationStatus.REROUTING
-            if (state.selectedTheme.capabilities.usesMapBackdrop && navSessionActive && !state.navSimpleModeEnabled && state.navDarkMapBackdropEnabled && tileQueryGcj != null && curKey.isNotEmpty()) {
+            val fullScreenMap = state.selectedTheme.capabilities.usesFullScreenMap
+            val effectiveSimpleNav = state.navSimpleModeEnabled && !fullScreenMap
+            val wantsMapTiles = state.selectedTheme.capabilities.usesMapBackdrop &&
+                (fullScreenMap || (navSessionActive && !effectiveSimpleNav && state.navDarkMapBackdropEnabled))
+            if (wantsMapTiles && tileQueryGcj != null && curKey.isNotEmpty()) {
+                val tileStyle = if (fullScreenMap && state.selectedTheme.isLightAppearance) {
+                    AndroidDarkMapTileManager.StyleMode.ORIGINAL_DAYLIGHT
+                } else {
+                    AndroidDarkMapTileManager.StyleMode.DARK_COCKPIT
+                }
                 val tile = darkMapTiles.resolveTile(
                     gcjPoint = tileQueryGcj,
                     apiKey = curKey,
-                    enabled = state.navDarkMapBackdropEnabled,
-                    uptimeSec = now
+                    enabled = true,
+                    uptimeSec = now,
+                    styleMode = tileStyle,
+                    fullScreenCoverage = fullScreenMap
                 )
                 renderer.setDynamicMapBackdrop(tile?.bitmap)
                 if (tile != null) {
                     tileAlign = NavigationTileAlignment(
                         zoom = tile.cell.zoom,
                         centerWorldPx = tile.cell.centerWorldPx,
-                        token = tile.token
+                        token = tile.token,
+                        tileSizePx = tile.tileSizePx
                     )
                 }
             } else {
@@ -2861,13 +2959,27 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 uptime = now,
                 tileAlignment = tileAlign,
                 fixUptime = liveCoord?.fixUptimeSec,
-                simpleMode = state.navSimpleModeEnabled
+                simpleMode = effectiveSimpleNav
             )
             if (navOut.hudState.status == NavigationStatus.ARRIVED) {
                 val arrivedDestination = navOut.hudState.destinationName
                 val travelMode = navOut.hudState.travelMode
-                stopNavigationOnArrival(arrivedDestination, expectedSessionId = navSessionBeforeUpdate)
-                snap = snap.copy(navigation = NavigationHUDState(travelMode = travelMode))
+                stopNavigationOnArrival(
+                    arrivedDestination,
+                    expectedSessionId = navSessionBeforeUpdate,
+                    keepMapBackdrop = fullScreenMap
+                )
+                val idleHud = navEngine.update(
+                    wgs84Point = wgsPt,
+                    gpsAccuracyMeters = liveCoord?.accuracyMeters ?: snap.gpsAccuracyMeters,
+                    headingDegrees = liveCoord?.bearingDegrees ?: snap.headingDegrees,
+                    speedKmh = snap.speedKmh,
+                    uptime = now,
+                    tileAlignment = if (fullScreenMap) tileAlign else null,
+                    fixUptime = liveCoord?.fixUptimeSec,
+                    simpleMode = effectiveSimpleNav
+                ).hudState
+                snap = snap.copy(navigation = if (fullScreenMap) idleHud else NavigationHUDState(travelMode = travelMode))
                 lastReportedNavStatus = NavigationStatus.IDLE
                 lastReportedNavUptime = now
                 frameGate.reset()
@@ -2927,13 +3039,18 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val hz = activeDirectSpeedHz
             val ageMs = (bleSpeedAgeSec ?: 0.0) * 1000.0
             val pwrStr = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact = true)
+            val gearSuffix = if (snap.vehicleGear.hasData && snap.vehicleGear.rawValue != null) {
+                " | 档位=${snap.vehicleGear.label}(${snap.vehicleGear.rawValue})"
+            } else {
+                ""
+            }
             if (isCtrlDiag) {
                 val comp = compensatedSpeedForDiag ?: rawBleSpeed
                 appendLog(
                     String.format(
                         Locale.US,
-                        "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%s",
-                        rawBleSpeed, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr
+                        "外控 实时遥测：原始=%.1f -> 补偿=%.1f | 仪表=%.1f km/h | GPS=%.1f aFwd=%+.2fm/s² | 刷新=%.1fHz (%.0fms前) | 功率=%s%s",
+                        rawBleSpeed, comp, snap.speedKmh, diagRawGpsKmh, diagForwardAccelMps2, hz, ageMs, pwrStr, gearSuffix
                     ),
                     "CTRL"
                 )
@@ -2941,8 +3058,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 appendLog(
                     String.format(
                         Locale.US,
-                        "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%s",
-                        rawBleSpeed, snap.speedKmh, hz, ageMs, pwrStr
+                        "BLE 实时遥测：原始=%.1f | 仪表=%.1f km/h | 车速刷新=%.1fHz (%.0fms前) | 功率=%s%s",
+                        rawBleSpeed, snap.speedKmh, hz, ageMs, pwrStr, gearSuffix
                     ),
                     "BLE"
                 )
@@ -3028,6 +3145,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             rearTireBar = snap.tirePressure.rearPressureBar,
             frontTireTempC = snap.tirePressure.frontTemperatureC,
             rearTireTempC = snap.tirePressure.rearTemperatureC,
+            vehicleGearLabel = if (snap.vehicleGear.hasData) snap.vehicleGear.label else null,
+            vehicleGearRaw = snap.vehicleGear.rawValue,
+            vehicleGearSource = snap.vehicleGear.source.rawValue,
             bleConnected = snap.bleConnected,
             telemetrySource = snap.telemetrySource.rawValue,
             ninebotRunning = stats.isRunning,
@@ -3205,7 +3325,16 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
     private fun loadStoredBleConfig() {
         runCatching {
-            val creds = credentialStore.loadCredentials()
+            var creds = credentialStore.loadCredentials()
+            if (!_uiState.value.hasEverConnectedBle &&
+                creds != null &&
+                creds.protocolKind == NinebotBLEProtocolKind.V2_AUTH &&
+                NinebotBLECredentials.preferredManualOfflineProtocol(creds.sn, creds.bleKeyHex) == NinebotBLEProtocolKind.SHORT_FRAME_AUTH
+            ) {
+                val upgraded = creds.copy(protocolKind = NinebotBLEProtocolKind.SHORT_FRAME_AUTH)
+                creds = upgraded
+                runCatching { credentialStore.saveCredentials(upgraded) }
+            }
             val pairedCreds = credentialStore.loadPairedCredentials()
             val profile = credentialStore.loadProfile() ?: NinebotVehicleProfile.DEFAULT_TWO_WHEELER
             bleClient.updateProfile(profile)
@@ -3406,6 +3535,20 @@ class DashboardRuntime private constructor(private val appContext: Context) {
 
         bleClient.onActiveCredentialSourceChanged = { source ->
             _uiState.update { it.copy(activeBleCredentialSource = source) }
+        }
+        bleClient.onCredentialProtocolResolved = { source, resolvedKind ->
+            if (source == NinebotBLECredentialSource.MANUAL_OFFLINE) {
+                synchronized(bleCredentialLock) {
+                    val current = _uiState.value.bleCredentials
+                    if (current != null && current.protocolKind != resolvedKind) {
+                        val updated = current.copy(protocolKind = resolvedKind)
+                        runCatching { credentialStore.saveCredentials(updated) }
+                            .onSuccess {
+                                _uiState.update { it.copy(bleCredentials = updated) }
+                            }
+                    }
+                }
+            }
         }
         bleClient.onStateChanged = onBleState@{ st ->
             if (st.isConnected && !bleClient.isConnectionRequested) {
@@ -4056,8 +4199,9 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             "外接控制器" to ctrlMeta,
             "蓝牙 BMS / 计量模块" to bmsMeta,
             "BLE 0x23:0x71 开屏" to "开关=${if (s.bleProjectionTriggerEnabled) "开(${s.bleProjectionMode.shortName})" else "关"} | 状态=${s.tftProjectionState.statusText} | 探活应答=${bleClient.tftProjectionStats.keepaliveRepliesSent} 次 | 退屏ACK=${bleClient.tftProjectionStats.exitAcksSent} 次 | P2P自动联动=${if (s.autoConnectAndCastOnP2p) "开" else "关"}",
-            "5寸TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
-            "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah",
+            "TFT字体颜色" to "模式=${s.bleTFTNaviThemeMode.shortName} | 当前目标=${resolvedEffectiveTFTNaviTheme(s)?.displayName ?: "不控制"} | 已提交=${bleClient.tftNaviThemeStats.sentCount} 次 | 最近=${bleClient.tftNaviThemeStats.lastEventSummary ?: "无"}",
+            "电量来源与电压" to "${s.resolvedBattery.summaryText} | 电压寄存器=${s.bleTelemetry.activeVoltageSourceDesc ?: String.format(Locale.US, "0x%02X:0x%02X", s.vehicleProfile.voltageReg.board, s.vehicleProfile.voltageReg.register)} | 小哈=${if (s.batterySettings.xiaohaEnabled) "开" else "关"} | 容量=${s.batterySettings.batteryCapacityAh.toInt()}Ah | BMS能量积分=${if (s.batterySettings.preferIntegratedSOC) "开" else "关"}",
+            "后台保活与省电" to "锁屏保活=${if (s.keepAliveEnabled) "开" else "关"} | 电池无限制=${if (isIgnoringBatteryOptimizations()) "已开启" else "未开启(锁屏易冻结)"}",
             "定位权限" to "精确定位=${if (s.hasFineLocationPermission) "已授予" else "未授予"} | 后台始终允许=${if (s.hasBackgroundLocationPermission) "已授予" else "未授予"}",
             "主题与模式" to "${s.selectedTheme.displayName} (${s.selectedTheme.rawValue}) · 模拟骑行=${s.isDemoMode} · BLE优先=${s.preferBleTelemetry} · IMU融合=${s.imuFusionEnabled} · 省电模式=${if (s.powerSavingEnabled) "开" else "关"} · 帧率=${s.targetFps} FPS",
             "HTTP 预览" to if (s.isPreviewServerRunning) s.httpPreviewUrl else "已关闭"
@@ -4621,7 +4765,11 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         appendLog("已结束高德骑行导航", "NAV")
     }
 
-    private fun stopNavigationOnArrival(destinationName: String, expectedSessionId: Long) {
+    private fun stopNavigationOnArrival(
+        destinationName: String,
+        expectedSessionId: Long,
+        keepMapBackdrop: Boolean = false
+    ) {
         val label = if (destinationName.isEmpty()) "目的地" else "「$destinationName」"
         appendLog("已到达终点$label，已自动停止导航", "NAV")
         if (!navSessionId.compareAndSet(expectedSessionId, expectedSessionId + 1L)) {
@@ -4632,8 +4780,10 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         activeRouteFuture = null
         activeDestinationPoi = null
         navEngine.stopNavigation()
-        darkMapTiles.clearCache()
-        renderer.setDynamicMapBackdrop(null)
+        if (!keepMapBackdrop) {
+            darkMapTiles.clearCache()
+            renderer.setDynamicMapBackdrop(null)
+        }
         isReroutingInFlight = false
         _uiState.update {
             it.copy(

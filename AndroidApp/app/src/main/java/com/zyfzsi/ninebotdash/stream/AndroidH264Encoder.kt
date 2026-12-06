@@ -47,6 +47,7 @@ class AndroidH264Encoder(
     bitrate: Int = 700_000,
     private val fullRangeColor: Boolean = false,
     private val iFrameIntervalSec: Int = 2,
+    private val mtkVbrScaleStep: Int = 0,
     excludedCandidateKeys: Set<String> = emptySet(),
     onDiagnostic: ((String) -> Unit)? = null
 ) {
@@ -64,6 +65,7 @@ class AndroidH264Encoder(
     private var argbPixels: IntArray? = null
 
     private var cachedSpsPps: ByteArray? = null
+    private var awaitingDroppedChainIdr = false
     private var released = false
 
     val activeCodecName: String
@@ -207,8 +209,14 @@ class AndroidH264Encoder(
         plan: H264CodecSelectionPolicy.AttemptPlan
     ): MediaFormat {
         return MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
+            val configuredBitrate = H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = bitrate,
+                isMediaTekHardware = !plan.isSoftware && H264CodecSelectionPolicy.isMediaTekCodecName(plan.codecName),
+                isCbrMode = plan.enableCbr,
+                mtkVbrScaleStep = mtkVbrScaleStep
+            )
             setInteger(MediaFormat.KEY_COLOR_FORMAT, plan.colorFormat)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
+            setInteger(MediaFormat.KEY_BIT_RATE, configuredBitrate)
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, iFrameIntervalSec.coerceIn(1, 5))
             if (fullRangeColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
@@ -240,11 +248,17 @@ class AndroidH264Encoder(
         }
     }
 
-    fun updateBitrate(newBitrateBps: Int): Boolean {
+    fun updateBitrate(newBitrateBps: Int, mtkScaleStepOverride: Int = mtkVbrScaleStep): Boolean {
         if (released) return false
         return runCatching {
+            val configuredBitrate = H264CodecSelectionPolicy.effectiveConfiguredBitrate(
+                targetBitrateBps = newBitrateBps,
+                isMediaTekHardware = isMediaTekHardware,
+                isCbrMode = isCbrMode,
+                mtkVbrScaleStep = mtkScaleStepOverride
+            )
             val params = Bundle().apply {
-                putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, newBitrateBps.coerceAtLeast(450_000))
+                putInt(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, configuredBitrate)
             }
             codec.setParameters(params)
             true
@@ -252,30 +266,88 @@ class AndroidH264Encoder(
     }
 
     /**
-     * Submits [bitmap] (`848x480` / `1024x600`) to the active MediaCodec encoder (Surface or YUV420 ByteBuffer)
-     * and drains the resulting Annex-B H.264 frame.
+     * Push-mode encoder entry (`NinebotStreamer` 5-inch UDP / 7-inch KCP): drains ready output buffers
+     * BEFORE touching `inputSurface` so transient background stalls can never deadlock `lockHardwareCanvas`,
+     * and returns up to 2 contiguous frames on a 1-frame catch-up without dropping a valid P-frame.
      */
-    fun encodeBitmap(bitmap: Bitmap, ptsUs: Long, forceKeyframe: Boolean): EncodedH264Frame? {
-        if (released) return null
+    fun encodeFrames(bitmap: Bitmap, ptsUs: Long, forceKeyframe: Boolean): List<EncodedH264Frame> {
+        if (released) return emptyList()
 
-        if (forceKeyframe) {
-            runCatching {
-                val params = Bundle().apply {
-                    putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
-                }
-                codec.setParameters(params)
-            }
+        val preDrained = drainAvailableFrames(waitFirstFrameBudgetNs = 0L, fallbackPtsUs = ptsUs)
+        val hasMultiFrameBacklog = preDrained.size >= 2 && !preDrained.last().isKeyframe
+        val requestSyncBeforeSubmit = forceKeyframe || awaitingDroppedChainIdr || hasMultiFrameBacklog
+
+        if (requestSyncBeforeSubmit) {
+            requestSyncFrameNow()
         }
 
         if (activePlan.inputMode == H264CodecSelectionPolicy.InputMode.SURFACE) {
             submitBitmapToSurface(bitmap)
         } else {
-            if (!submitBitmapToYuvInputBuffer(bitmap, ptsUs)) {
-                return drainEncodedFrame(fallbackPtsUs = ptsUs)
-            }
+            submitBitmapToYuvInputBuffer(bitmap, ptsUs)
         }
 
-        return drainEncodedFrame(fallbackPtsUs = ptsUs)
+        val waitBudgetNs = when {
+            preDrained.size == 1 && !requestSyncBeforeSubmit && !awaitingDroppedChainIdr -> 15_000_000L
+            cachedSpsPps == null -> 65_000_000L
+            else -> 45_000_000L
+        }
+        val postDrained = drainAvailableFrames(waitFirstFrameBudgetNs = waitBudgetNs, fallbackPtsUs = ptsUs)
+        val decision = H264CodecSelectionPolicy.selectOutputFrames(
+            preDrained = preDrained,
+            postDrained = postDrained,
+            wasAwaitingRecoveryIdr = awaitingDroppedChainIdr,
+            isKeyframe = { it.isKeyframe }
+        )
+        awaitingDroppedChainIdr = decision.awaitingRecoveryIdr
+        return decision.selectedFrames
+    }
+
+    /**
+     * Single-frame pull-mode entry (`ZeehoStreamer` & self-test): if [preDrained] already holds 1 valid
+     * contiguous frame, leaves the newly submitted frame in `MediaCodec` for the next pull instead of
+     * discarding a contiguous P-frame.
+     */
+    fun encodeBitmap(bitmap: Bitmap, ptsUs: Long, forceKeyframe: Boolean): EncodedH264Frame? {
+        if (released) return null
+
+        val preDrained = drainAvailableFrames(waitFirstFrameBudgetNs = 0L, fallbackPtsUs = ptsUs)
+        val hasMultiFrameBacklog = preDrained.size >= 2 && !preDrained.last().isKeyframe
+        val requestSyncBeforeSubmit = forceKeyframe || awaitingDroppedChainIdr || hasMultiFrameBacklog
+
+        if (requestSyncBeforeSubmit) {
+            requestSyncFrameNow()
+        }
+
+        if (activePlan.inputMode == H264CodecSelectionPolicy.InputMode.SURFACE) {
+            submitBitmapToSurface(bitmap)
+        } else {
+            submitBitmapToYuvInputBuffer(bitmap, ptsUs)
+        }
+
+        if (preDrained.size == 1 && !requestSyncBeforeSubmit && !awaitingDroppedChainIdr) {
+            return preDrained[0]
+        }
+
+        val waitBudgetNs = if (cachedSpsPps == null) 65_000_000L else 45_000_000L
+        val postDrained = drainAvailableFrames(waitFirstFrameBudgetNs = waitBudgetNs, fallbackPtsUs = ptsUs)
+        val decision = H264CodecSelectionPolicy.selectOutputFrame(
+            preDrained = preDrained,
+            postDrained = postDrained,
+            wasAwaitingRecoveryIdr = awaitingDroppedChainIdr,
+            isKeyframe = { it.isKeyframe }
+        )
+        awaitingDroppedChainIdr = decision.awaitingRecoveryIdr
+        return decision.selectedFrame
+    }
+
+    private fun requestSyncFrameNow() {
+        runCatching {
+            val params = Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            }
+            codec.setParameters(params)
+        }
     }
 
     private fun submitBitmapToSurface(bitmap: Bitmap) {
@@ -370,64 +442,102 @@ class AndroidH264Encoder(
         }
     }
 
-    private fun drainEncodedFrame(fallbackPtsUs: Long): EncodedH264Frame? {
+    private fun drainAvailableFrames(waitFirstFrameBudgetNs: Long, fallbackPtsUs: Long): List<EncodedH264Frame> {
+        val completed = ArrayList<EncodedH264Frame>(2)
         val frameAccumulator = ByteArrayOutputStream(32_768)
-        var gotVideoSlice = false
-        var isKey = false
-        var outPts = fallbackPtsUs
-        val waitBudgetNs = if (cachedSpsPps == null) 65_000_000L else 45_000_000L
-        val deadlineNs = System.nanoTime() + waitBudgetNs
+        var hasPendingSlice = false
+        var pendingIsKey = false
+        var pendingPtsUs = fallbackPtsUs
+        val hasWaitBudget = waitFirstFrameBudgetNs > 0L
+        val deadlineNs = if (hasWaitBudget) System.nanoTime() + waitFirstFrameBudgetNs else 0L
+        var emptyIterations = 0
 
-        while (System.nanoTime() < deadlineNs) {
-            val timeoutUs = if (gotVideoSlice) 0L else 5_000L
+        fun flushPendingFrame() {
+            if (!hasPendingSlice) return
+            val annexB = AnnexBHelper.ensureKeyframeConfig(
+                frameAnnexB = frameAccumulator.toByteArray(),
+                isKeyframe = pendingIsKey,
+                cachedSpsPps = cachedSpsPps
+            )
+            completed.add(EncodedH264Frame(annexB = annexB, isKeyframe = pendingIsKey, ptsUs = pendingPtsUs))
+            frameAccumulator.reset()
+            hasPendingSlice = false
+            pendingIsKey = false
+        }
+
+        while (true) {
+            val haveAnyVideo = hasPendingSlice || completed.isNotEmpty()
+            val canWaitMore = !haveAnyVideo && hasWaitBudget && System.nanoTime() < deadlineNs
+            val timeoutUs = if (canWaitMore) 5_000L else 0L
             val index = codec.dequeueOutputBuffer(bufferInfo, timeoutUs)
             when {
                 index == MediaCodec.INFO_TRY_AGAIN_LATER -> {
-                    if (gotVideoSlice) break
+                    if (!canWaitMore) break
                 }
                 index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     extractCsdFromFormat(codec.outputFormat)
+                    emptyIterations += 1
+                    if (emptyIterations > 16 && !canWaitMore) break
                 }
                 index >= 0 -> {
-                    val buf = codec.getOutputBuffer(index)
-                    val size = bufferInfo.size
-                    val flags = bufferInfo.flags
-                    if (buf != null && size > 0) {
-                        buf.position(bufferInfo.offset)
-                        buf.limit(bufferInfo.offset + size)
-                        val chunk = ByteArray(size)
-                        buf.get(chunk)
+                    try {
+                        val buf = codec.getOutputBuffer(index)
+                        val size = bufferInfo.size
+                        val flags = bufferInfo.flags
+                        if (buf != null && size > 0) {
+                            emptyIterations = 0
+                            buf.position(bufferInfo.offset)
+                            buf.limit(bufferInfo.offset + size)
+                            val chunk = ByteArray(size)
+                            buf.get(chunk)
 
-                        if ((flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                            cacheConfigNals(chunk)
-                        } else {
-                            // Some encoders inline SPS/PPS inside keyframe buffers — harvest them too
-                            if (AnnexBHelper.containsNalType(7, chunk) || AnnexBHelper.containsNalType(8, chunk)) {
+                            if ((flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
                                 cacheConfigNals(chunk)
+                            } else {
+                                // Some encoders inline SPS/PPS inside keyframe buffers — harvest them too
+                                if (AnnexBHelper.containsNalType(7, chunk) || AnnexBHelper.containsNalType(8, chunk)) {
+                                    cacheConfigNals(chunk)
+                                }
+                                val slicePts = if (bufferInfo.presentationTimeUs > 0) {
+                                    bufferInfo.presentationTimeUs
+                                } else {
+                                    fallbackPtsUs
+                                }
+                                val sliceIsKey = (flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 ||
+                                    AnnexBHelper.containsNalType(5, chunk)
+                                val isPartialFrame = (flags and MediaCodec.BUFFER_FLAG_PARTIAL_FRAME) != 0
+
+                                if (hasPendingSlice && bufferInfo.presentationTimeUs > 0 && slicePts != pendingPtsUs) {
+                                    flushPendingFrame()
+                                }
+                                if (!hasPendingSlice) {
+                                    pendingPtsUs = slicePts
+                                    hasPendingSlice = true
+                                }
+                                frameAccumulator.write(chunk)
+                                if (sliceIsKey) {
+                                    pendingIsKey = true
+                                }
+                                if (!isPartialFrame) {
+                                    flushPendingFrame()
+                                }
                             }
-                            frameAccumulator.write(chunk)
-                            gotVideoSlice = true
-                            outPts = if (bufferInfo.presentationTimeUs > 0) bufferInfo.presentationTimeUs else fallbackPtsUs
-                            if ((flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0 ||
-                                AnnexBHelper.containsNalType(5, chunk)
-                            ) {
-                                isKey = true
-                            }
+                        } else {
+                            emptyIterations += 1
                         }
+                    } finally {
+                        codec.releaseOutputBuffer(index, false)
                     }
-                    codec.releaseOutputBuffer(index, false)
-                    if (gotVideoSlice) break
+                    if (emptyIterations > 32 && !canWaitMore) break
+                }
+                else -> {
+                    if (!canWaitMore) break
                 }
             }
         }
 
-        if (!gotVideoSlice) return null
-        val annexB = AnnexBHelper.ensureKeyframeConfig(
-            frameAnnexB = frameAccumulator.toByteArray(),
-            isKeyframe = isKey,
-            cachedSpsPps = cachedSpsPps
-        )
-        return EncodedH264Frame(annexB = annexB, isKeyframe = isKey, ptsUs = outPts)
+        flushPendingFrame()
+        return completed
     }
 
     private fun extractCsdFromFormat(format: MediaFormat) {

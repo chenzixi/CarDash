@@ -80,6 +80,7 @@ public struct BatterySettingsConfig: Codable, Sendable, Equatable {
     public var batteryChemistry: BatteryChemistry
     public var batteryCapacityAh: Double
     public var forceVoltageSimulation: Bool
+    public var preferIntegratedSOC: Bool
 
     public init(
         xiaohaEnabled: Bool = false,
@@ -89,7 +90,8 @@ public struct BatterySettingsConfig: Codable, Sendable, Equatable {
         voltagePlatform: BatteryVoltagePlatform = .auto48Or72,
         batteryChemistry: BatteryChemistry = .ternaryLithium,
         batteryCapacityAh: Double = 32.0,
-        forceVoltageSimulation: Bool = false
+        forceVoltageSimulation: Bool = false,
+        preferIntegratedSOC: Bool = false
     ) {
         self.xiaohaEnabled = xiaohaEnabled
         self.xiaohaBoundPrefix = xiaohaBoundPrefix?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased().nilIfEmpty
@@ -99,6 +101,28 @@ public struct BatterySettingsConfig: Codable, Sendable, Equatable {
         self.batteryChemistry = batteryChemistry
         self.batteryCapacityAh = min(max(batteryCapacityAh, 5.0), 300.0)
         self.forceVoltageSimulation = forceVoltageSimulation
+        self.preferIntegratedSOC = preferIntegratedSOC
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case xiaohaEnabled, xiaohaBoundPrefix, xiaohaBoundDeviceID, xiaohaScanIntervalSec,
+             voltagePlatform, batteryChemistry, batteryCapacityAh,
+             forceVoltageSimulation, preferIntegratedSOC
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            xiaohaEnabled: try c.decodeIfPresent(Bool.self, forKey: .xiaohaEnabled) ?? false,
+            xiaohaBoundPrefix: try c.decodeIfPresent(String.self, forKey: .xiaohaBoundPrefix),
+            xiaohaBoundDeviceID: try c.decodeIfPresent(String.self, forKey: .xiaohaBoundDeviceID),
+            xiaohaScanIntervalSec: try c.decodeIfPresent(Double.self, forKey: .xiaohaScanIntervalSec) ?? 20.0,
+            voltagePlatform: try c.decodeIfPresent(BatteryVoltagePlatform.self, forKey: .voltagePlatform) ?? .auto48Or72,
+            batteryChemistry: try c.decodeIfPresent(BatteryChemistry.self, forKey: .batteryChemistry) ?? .ternaryLithium,
+            batteryCapacityAh: try c.decodeIfPresent(Double.self, forKey: .batteryCapacityAh) ?? 32.0,
+            forceVoltageSimulation: try c.decodeIfPresent(Bool.self, forKey: .forceVoltageSimulation) ?? false,
+            preferIntegratedSOC: try c.decodeIfPresent(Bool.self, forKey: .preferIntegratedSOC) ?? false
+        )
     }
 
     public static let `default` = BatterySettingsConfig()
@@ -194,8 +218,9 @@ public struct ResolvedBatteryState: Sendable, Equatable {
             if let v = voltPart, let p = pctPart { return "模拟 \(p) (\(v))" }
             return "模拟 \(pctPart ?? "--")"
         case .smartBMS:
-            if let v = voltPart, let p = pctPart { return "BMS \(p) | 电压 \(v)" }
-            if let p = pctPart { return "BMS \(p)" }
+            let prefix = isEstimated ? "BMS 估算" : "BMS"
+            if let v = voltPart, let p = pctPart { return "\(prefix) \(p) | 电压 \(v)" }
+            if let p = pctPart { return "\(prefix) \(p)" }
             return voltPart.map { "BMS 电压 \($0)" } ?? "BMS --"
         case .xiaohaBLE:
             if let v = voltPart, let p = pctPart { return "小哈 \(p) | 电压 \(v)" }

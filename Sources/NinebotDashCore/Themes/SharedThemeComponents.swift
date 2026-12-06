@@ -42,9 +42,11 @@ public func resolveBatteryPresentation(s: TelemetrySnapshot) -> BatteryPresentat
         volt = nil
     }
 
+    let estimated = s.batteryIsEstimated || s.batterySourceKind == BatterySourceKind.voltageEstimated
+
     let tag: String
     if s.batterySourceKind == BatterySourceKind.smartBMS {
-        tag = "BMS"
+        tag = estimated ? "估算" : "BMS"
     } else if s.batterySourceKind == BatterySourceKind.xiaohaBLE {
         tag = "小哈"
     } else if s.batterySourceKind == BatterySourceKind.voltageEstimated {
@@ -59,7 +61,6 @@ public func resolveBatteryPresentation(s: TelemetrySnapshot) -> BatteryPresentat
         tag = "电量"
     }
 
-    let estimated = s.batteryIsEstimated || s.batterySourceKind == BatterySourceKind.voltageEstimated
     let pctText: String
     if let p = pct {
         pctText = estimated ? "~\(p)%" : "\(p)%"

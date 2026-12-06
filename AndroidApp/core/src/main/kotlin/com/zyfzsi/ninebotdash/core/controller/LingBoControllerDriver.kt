@@ -54,7 +54,8 @@ object LingBoBLEConstants {
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
+        "AUSI", "APT", "ANPEI", "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈",
+        "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
     )
 
     fun makeBondPayload(password: String): ByteArray? {
@@ -304,9 +305,15 @@ class LingBoControllerDriver : ExternalControllerDriver {
                 0x20 -> {
                     if (payload.size < 11) continue
                     validCount += 1
-                    val rawIBase = abs(s16LE(payload, 0))
-                    if (rawIBase in 1..8192) {
-                        motorIBase = rawIBase
+                    val leIBase = abs(s16LE(payload, 0))
+                    val leVBase = abs(s16LE(payload, 2))
+                    val beIBase = abs(s16BE(payload, 0))
+                    val beVBase = abs(s16BE(payload, 2))
+                    val lePlausible = leIBase in 1..8192 && leVBase in 0..19999
+                    val bePlausible = beIBase in 1..8192 && beVBase in 1..19999
+                    val chosenIBase = if (!lePlausible && bePlausible) beIBase else leIBase
+                    if (chosenIBase in 1..8192) {
+                        motorIBase = chosenIBase
                         if (!hasMotorCoeffs) {
                             hasMotorCoeffs = true
                             diagMsg = "凌博电机系数已读取（iBase=$motorIBase）"
@@ -407,6 +414,12 @@ class LingBoControllerDriver : ExternalControllerDriver {
 
     private fun s16LE(b: ByteArray, offset: Int): Int =
         u16LE(b, offset).toShort().toInt()
+
+    private fun u16BE(b: ByteArray, offset: Int): Int =
+        ((b[offset].toInt() and 0xFF) shl 8) or (b[offset + 1].toInt() and 0xFF)
+
+    private fun s16BE(b: ByteArray, offset: Int): Int =
+        u16BE(b, offset).toShort().toInt()
 
     private fun u32LE(b: ByteArray, offset: Int): Long =
         (b[offset].toLong() and 0xFFL) or

@@ -4,9 +4,11 @@
 
 package com.zyfzsi.ninebotdash.core
 
+import com.zyfzsi.ninebotdash.core.battery.BatteryChemistry
 import com.zyfzsi.ninebotdash.core.battery.BatterySettingsConfig
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import com.zyfzsi.ninebotdash.core.battery.BatteryTelemetryResolver
+import com.zyfzsi.ninebotdash.core.battery.BatteryVoltagePlatform
 import com.zyfzsi.ninebotdash.core.battery.XiaohaBatteryReading
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
@@ -1872,5 +1874,285 @@ class SmartBMSTest {
         client.syncBarrier()
         assertNull(client.telemetry.socPercent)
         client.shutdown()
+    }
+
+    @Test
+    fun batteryResolverPreferIntegratedSocWithSmartBmsAndFallbackChain() {
+        val resolver = BatteryTelemetryResolver(bmsStaleTimeoutSec = 15.0)
+        val bms = BMSTelemetry(
+            socPercent = 55,
+            packVoltageVolts = 79.44, // 24S LFP 70% OCV (3.31V * 24)
+            currentAmps = 0.0,
+            deltaCellMillivolts = 12,
+            detectedKind = BMSKind.DALY,
+            detectedProtocolLabel = "达锂 / 百衡",
+            lastUpdatedUptimeSec = 100.0
+        ).withRefreshedDerivedMetrics()
+
+        // 1. Default preferIntegratedSOC == false: even with forceVoltageSimulation == true, BMS returns native SOC
+        val forceOnlyCfg = BatterySettingsConfig(
+            voltagePlatform = BatteryVoltagePlatform.V72,
+            batteryChemistry = BatteryChemistry.LFP,
+            batteryCapacityAh = 78.0,
+            forceVoltageSimulation = true,
+            preferIntegratedSOC = false
+        )
+        val nativeBmsRes = resolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = false,
+            bleBatteryPercent = null,
+            bleVoltageVolts = null,
+            blePowerWatts = null,
+            xiaohaReading = null,
+            config = forceOnlyCfg,
+            uptimeSec = 101.0,
+            bmsEnabled = true,
+            bmsConnected = true,
+            bmsTelemetry = bms,
+            bmsDeviceName = "LFP-78Ah"
+        )
+        assertEquals(BatterySourceKind.SMART_BMS, nativeBmsRes.sourceKind)
+        assertEquals(55, nativeBmsRes.percent)
+        assertFalse(nativeBmsRes.isEstimated)
+        assertEquals("BMS 55% | 电压 79.4V", nativeBmsRes.summaryText)
+
+        // 2. Orthogonal semantics: preferIntegratedSOC == true must NOT override vehicle BLE native SOC when BMS is offline
+        val integratedCfg = BatterySettingsConfig(
+            voltagePlatform = BatteryVoltagePlatform.V72,
+            batteryChemistry = BatteryChemistry.LFP,
+            batteryCapacityAh = 78.0,
+            forceVoltageSimulation = false,
+            preferIntegratedSOC = true
+        )
+        val bleNativeRes = resolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = true,
+            bleBatteryPercent = 80,
+            bleVoltageVolts = 78.5,
+            blePowerWatts = 500.0,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 102.0,
+            bmsEnabled = false,
+            bmsConnected = false,
+            bmsTelemetry = null,
+            bmsDeviceName = null
+        )
+        assertEquals(BatterySourceKind.VEHICLE_BLE, bleNativeRes.sourceKind)
+        assertEquals(80, bleNativeRes.percent)
+        assertFalse(bleNativeRes.isEstimated)
+
+        // 3. BMS-only 72V 24S LFP 78Ah with preferIntegratedSOC == true
+        val bmsResolver = BatteryTelemetryResolver(bmsStaleTimeoutSec = 15.0)
+        val freshInitialBms = bms.copy(lastUpdatedUptimeSec = 200.0)
+        val initialRes = bmsResolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = false,
+            bleBatteryPercent = null,
+            bleVoltageVolts = null,
+            blePowerWatts = null,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 200.0,
+            bmsEnabled = true,
+            bmsConnected = true,
+            bmsTelemetry = freshInitialBms,
+            bmsDeviceName = "LFP-78Ah"
+        )
+        assertEquals(BatterySourceKind.SMART_BMS, initialRes.sourceKind)
+        assertTrue(initialRes.isEstimated)
+        assertEquals(70, initialRes.percent)
+        assertEquals(72, initialRes.nominalVoltage)
+        assertEquals(79.44, initialRes.voltageVolts ?: 0.0, 0.01)
+        assertEquals("LFP-78Ah", initialRes.bmsDeviceName)
+        assertEquals("达锂 / 百衡", initialRes.bmsProtocolLabel)
+        assertEquals(0.0, initialRes.bmsCurrentAmps ?: 99.0, 0.01)
+        assertEquals(12, initialRes.bmsDeltaCellMv)
+        assertEquals("BMS 估算 ~70% | 电压 79.4V", initialRes.summaryText)
+
+        // Heavy discharge with dischargePowerWatts = null verifies -(V * I) derivation and smooth downward integration
+        var lastLoadRes = initialRes
+        for (sec in 1..30) {
+            val loadBms = bms.copy(
+                socPercent = 22,
+                packVoltageVolts = 77.0,
+                currentAmps = -45.0,
+                dischargePowerWatts = null,
+                lastUpdatedUptimeSec = 200.0 + sec
+            )
+            lastLoadRes = bmsResolver.resolve(
+                isDemoMode = false,
+                demoPercent = null,
+                demoVoltage = null,
+                bleConnected = false,
+                bleBatteryPercent = null,
+                bleVoltageVolts = null,
+                blePowerWatts = null,
+                xiaohaReading = null,
+                config = integratedCfg,
+                uptimeSec = 200.0 + sec,
+                bmsEnabled = true,
+                bmsConnected = true,
+                bmsTelemetry = loadBms,
+                bmsDeviceName = "LFP-78Ah"
+            )
+        }
+        assertTrue(lastLoadRes.isEstimated)
+        assertEquals(BatterySourceKind.SMART_BMS, lastLoadRes.sourceKind)
+        assertEquals(12, lastLoadRes.bmsDeltaCellMv)
+        assertEquals(-45.0, lastLoadRes.bmsCurrentAmps ?: 0.0, 0.01)
+        assertTrue(
+            "Heavy discharge should stay smooth and drop gently below 70%, got ${lastLoadRes.percent}",
+            (lastLoadRes.percent ?: -1) in 60..69
+        )
+
+        // Regen / charging (positive current -> negative dischargePowerWatts) must not decrease SOC
+        var lastRegenRes = lastLoadRes
+        for (sec in 31..60) {
+            val regenBms = bms.copy(
+                socPercent = 95,
+                packVoltageVolts = 80.0,
+                currentAmps = 25.0,
+                lastUpdatedUptimeSec = 200.0 + sec
+            ).withRefreshedDerivedMetrics()
+            lastRegenRes = bmsResolver.resolve(
+                isDemoMode = false,
+                demoPercent = null,
+                demoVoltage = null,
+                bleConnected = false,
+                bleBatteryPercent = null,
+                bleVoltageVolts = null,
+                blePowerWatts = null,
+                xiaohaReading = null,
+                config = integratedCfg,
+                uptimeSec = 200.0 + sec,
+                bmsEnabled = true,
+                bmsConnected = true,
+                bmsTelemetry = regenBms,
+                bmsDeviceName = "LFP-78Ah"
+            )
+        }
+        assertTrue((lastRegenRes.percent ?: 0) >= (lastLoadRes.percent ?: 100))
+
+        // 4. Full BMS disconnect resets estimator so a reconnected charged pack snaps to 100%
+        bmsResolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = false,
+            bleBatteryPercent = null,
+            bleVoltageVolts = null,
+            blePowerWatts = null,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 270.0,
+            bmsEnabled = true,
+            bmsConnected = false,
+            bmsTelemetry = null,
+            bmsDeviceName = null
+        )
+        val chargedBms = bms.copy(
+            socPercent = 98,
+            packVoltageVolts = 84.0,
+            currentAmps = 0.0,
+            lastUpdatedUptimeSec = 300.0
+        ).withRefreshedDerivedMetrics()
+        val reconnectedRes = bmsResolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = false,
+            bleBatteryPercent = null,
+            bleVoltageVolts = null,
+            blePowerWatts = null,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 301.0,
+            bmsEnabled = true,
+            bmsConnected = true,
+            bmsTelemetry = chargedBms,
+            bmsDeviceName = "LFP-78Ah"
+        )
+        assertTrue(reconnectedRes.isEstimated)
+        assertEquals(100, reconnectedRes.percent)
+
+        // 5. BLE -> BMS input fallback chain: BLE takes priority when connected; dropping BLE keeps BMS estimate warm
+        val comboResolver = BatteryTelemetryResolver(bmsStaleTimeoutSec = 15.0)
+        val comboBms = bms.copy(
+            socPercent = 40,
+            packVoltageVolts = 78.48,
+            currentAmps = -15.0,
+            lastUpdatedUptimeSec = 400.0
+        ).withRefreshedDerivedMetrics()
+        val bleFirstRes = comboResolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = true,
+            bleBatteryPercent = 50,
+            bleVoltageVolts = 80.64,
+            blePowerWatts = 0.0,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 400.0,
+            bmsEnabled = true,
+            bmsConnected = true,
+            bmsTelemetry = comboBms,
+            bmsDeviceName = "LFP-78Ah"
+        )
+        assertTrue(bleFirstRes.isEstimated)
+        assertEquals(90, bleFirstRes.percent)
+        assertEquals(78.48, bleFirstRes.voltageVolts ?: 0.0, 0.01)
+
+        val bleDroppedRes = comboResolver.resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = false,
+            bleBatteryPercent = null,
+            bleVoltageVolts = null,
+            blePowerWatts = null,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 401.0,
+            bmsEnabled = true,
+            bmsConnected = true,
+            bmsTelemetry = comboBms.copy(lastUpdatedUptimeSec = 401.0),
+            bmsDeviceName = "LFP-78Ah"
+        )
+        assertTrue(bleDroppedRes.isEstimated)
+        assertTrue((bleDroppedRes.percent ?: 0) >= 85)
+
+        // 6. Out-of-traction-range BMS voltage (e.g. 12V aux pack) gracefully falls back to BMS native SOC
+        val lowVoltBms = BMSTelemetry(
+            socPercent = 88,
+            packVoltageVolts = 13.2,
+            lastUpdatedUptimeSec = 500.0
+        )
+        val fallbackNativeRes = BatteryTelemetryResolver().resolve(
+            isDemoMode = false,
+            demoPercent = null,
+            demoVoltage = null,
+            bleConnected = false,
+            bleBatteryPercent = null,
+            bleVoltageVolts = null,
+            blePowerWatts = null,
+            xiaohaReading = null,
+            config = integratedCfg,
+            uptimeSec = 501.0,
+            bmsEnabled = true,
+            bmsConnected = true,
+            bmsTelemetry = lowVoltBms,
+            bmsDeviceName = "Aux-12V"
+        )
+        assertEquals(BatterySourceKind.SMART_BMS, fallbackNativeRes.sourceKind)
+        assertEquals(88, fallbackNativeRes.percent)
+        assertFalse(fallbackNativeRes.isEstimated)
     }
 }

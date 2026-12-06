@@ -19,8 +19,11 @@ struct BLESettingsView: View {
     }
 
     @ObservedObject var controller: DashboardController
+    private let embedsInNavigationStack: Bool
+    private let onDone: (() -> Void)?
     @Environment(\.dismiss) private var dismiss
     @State private var page: Page
+    @State private var hasVisitedSettingsPage: Bool
 
     @State private var snInput: String = ""
     @State private var credentialInput: String = ""
@@ -42,22 +45,52 @@ struct BLESettingsView: View {
     @State private var voltRegHex: String = "33"
     @State private var nosBoardHex: String = "01"
     @State private var nosRegHex: String = "5E"
+    @State private var gearBoardHex: String = "01"
+    @State private var gearRegHex: String = "09"
     @State private var autoProbeVoltage: Bool = true
 
-    init(controller: DashboardController, initialPage: Page = .settings) {
+    init(
+        controller: DashboardController,
+        initialPage: Page = .settings,
+        embedsInNavigationStack: Bool = true,
+        onDone: (() -> Void)? = nil
+    ) {
         self.controller = controller
+        self.embedsInNavigationStack = embedsInNavigationStack
+        self.onDone = onDone
         _page = State(initialValue: initialPage)
+        _hasVisitedSettingsPage = State(initialValue: initialPage == .settings)
     }
 
     var body: some View {
-        NavigationStack {
+        if embedsInNavigationStack {
+            NavigationStack {
+                pageContent
+            }
+        } else {
+            pageContent
+        }
+    }
+
+    private var pageContent: some View {
+        Group {
             switch page {
             case .pairing:
                 BLEOneClickPairingScanner(
                     controller: controller,
-                    onBack: { page = .settings },
-                    onClose: { dismiss() }
+                    onBack: {
+                        hasVisitedSettingsPage = true
+                        page = .settings
+                    },
+                    onClose: {
+                        if hasVisitedSettingsPage {
+                            page = .settings
+                        } else {
+                            closeView()
+                        }
+                    }
                 ) { device in
+                    hasVisitedSettingsPage = true
                     page = .settings
                     controller.startOneClickBLEPairing(device: device)
                 }
@@ -74,13 +107,21 @@ struct BLESettingsView: View {
         }
     }
 
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
+        }
+    }
+
     private var settingsForm: some View {
         Form {
             statusAndPrioritySection
             oneClickPairingSection
             if controller.hasEverConnectedBLE {
                 tftProjectionSection
-                if controller.dashboardModel == .fiveInch {
+                if controller.dashboardModel.supportsTFTNaviTheme {
                     tftNaviThemeSection
                 }
             }
@@ -96,7 +137,7 @@ struct BLESettingsView: View {
                     if controller.isBLEPairingActive {
                         controller.cancelBLEPairing()
                     }
-                    dismiss()
+                    closeView()
                 }
             }
         }
@@ -460,9 +501,9 @@ struct BLESettingsView: View {
                 }
             }
         } header: {
-            Text("实验功能：5 寸仪表投屏字体颜色")
+            Text("实验功能：仪表投屏字体颜色")
         } footer: {
-            Text("仅调整九号 5 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及任何车辆控制。")
+            Text("仅调整九号 5 寸 / 7 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及任何车辆控制。")
         }
     }
 
@@ -485,7 +526,7 @@ struct BLESettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text("离线蓝牙凭证（粘贴您自行准备的 32 位或 64 位十六进制离线凭证）")
+                Text("离线蓝牙凭证（粘贴离线凭证文本或 32 / 64 位十六进制密钥）")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 TextEditor(text: $credentialInput)
@@ -566,6 +607,14 @@ struct BLESettingsView: View {
                 hexBoardRow(title: "电压读取项（默认 33，铅酸 B1）", text: $voltRegHex)
                 hexBoardRow(title: "氮气模块参数（默认 01）", text: $nosBoardHex)
                 hexBoardRow(title: "氮气读取项（默认 5E）", text: $nosRegHex)
+                hexBoardRow(title: "档位模块参数（默认 01）", text: $gearBoardHex)
+                hexBoardRow(title: "档位读取项（默认 09）", text: $gearRegHex)
+                if controller.bleTelemetry.gearReading.hasData,
+                   let rawGear = controller.bleTelemetry.gearReading.rawValue {
+                    Text("当前读取档位：\(controller.bleTelemetry.gearReading.label)（原始值 \(rawGear)）")
+                        .font(.caption2)
+                        .foregroundStyle(DS.accentText)
+                }
                 Toggle("自动匹配车辆电压读取方式", isOn: $autoProbeVoltage)
                     .font(.caption)
                 if controller.bleTelemetry.activeVoltageSourceDesc != nil {
@@ -671,6 +720,8 @@ struct BLESettingsView: View {
         voltRegHex = String(format: "%02X", profile.voltageReg.register)
         nosBoardHex = String(format: "%02X", profile.nosReg.board)
         nosRegHex = String(format: "%02X", profile.nosReg.register)
+        gearBoardHex = String(format: "%02X", profile.gearReg.board)
+        gearRegHex = String(format: "%02X", profile.gearReg.register)
         autoProbeVoltage = profile.autoProbeVoltageRegister
     }
 
@@ -701,8 +752,10 @@ struct BLESettingsView: View {
               let vBoard = UInt8(voltBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
               let vReg = UInt8(voltRegHex.trimmingCharacters(in: .whitespaces), radix: 16),
               let nBoard = UInt8(nosBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
-              let nReg = UInt8(nosRegHex.trimmingCharacters(in: .whitespaces), radix: 16) else {
-            parseFeedback = "请输入 2 位有效参数（如 01、33、5E）"
+              let nReg = UInt8(nosRegHex.trimmingCharacters(in: .whitespaces), radix: 16),
+              let gBoard = UInt8(gearBoardHex.trimmingCharacters(in: .whitespaces), radix: 16),
+              let gReg = UInt8(gearRegHex.trimmingCharacters(in: .whitespaces), radix: 16) else {
+            parseFeedback = "请输入 2 位有效参数（如 01、09、33、5E）"
             parseIsError = true
             return
         }
@@ -711,6 +764,7 @@ struct BLESettingsView: View {
         profile.applyBoardOverrides(ble: ble, dis: dis, vcu: vcu, tft: tft)
         profile.voltageReg = NinebotRegisterSpec(board: vBoard, register: vReg, length: 2)
         profile.nosReg = NinebotRegisterSpec(board: nBoard, register: nReg, length: 2)
+        profile.gearReg = NinebotRegisterSpec(board: gBoard, register: gReg, length: 2)
         profile.autoProbeVoltageRegister = autoProbeVoltage
         controller.updateVehicleProfile(profile)
         syncBoardHexFields(from: profile)
@@ -720,28 +774,46 @@ struct BLESettingsView: View {
 
     private func saveCredentialsDraft() {
         do {
-            let parsed = try NinebotBLECredentialParser.parseKeyInput(credentialInput)
-            let validSN = try NinebotBLECredentialParser.validateSN(snInput)
+            let parsed = try NinebotBLECredentialParser.parseManualCredentialInput(credentialInput)
+            let trimmedSN = snInput.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidateSN: String = {
+                if let extracted = parsed.extractedSN,
+                   !extracted.isEmpty,
+                   (trimmedSN.isEmpty || trimmedSN.uppercased() == controller.bleCredentials?.sn) {
+                    return extracted
+                }
+                return trimmedSN
+            }()
+            let validSN = try NinebotBLECredentialParser.validateSN(candidateSN)
+            if parsed.wasStructuredPayload && validSN.count < 8 {
+                throw NinebotBLEConfigError.invalidSN
+            }
             let inheritedPeripheralID: String? = (controller.bleCredentials?.sn == validSN)
                 ? controller.bleCredentials?.preferredPeripheralID
                 : nil
             let inheritedDeviceName: String? = (controller.bleCredentials?.sn == validSN)
                 ? controller.bleCredentials?.preferredDeviceName
                 : nil
+            let inheritedAdvertisedSNLen: Int? = (controller.bleCredentials?.sn == validSN)
+                ? controller.bleCredentials?.advertisedSNLength
+                : nil
             let matchedSelectedName: String? = selectedDeviceName.flatMap { name in
                 name.uppercased() == validSN ? name : nil
             }
-            let creds = NinebotBLECredentials(
+            let creds = NinebotBLECredentials.manualOffline(
                 sn: validSN,
                 bleKeyHex: parsed.bleKeyHex,
-                protocolKind: .v2Auth,
                 preferredPeripheralID: selectedPeripheralID ?? inheritedPeripheralID,
-                preferredDeviceName: matchedSelectedName ?? inheritedDeviceName
+                preferredDeviceName: matchedSelectedName ?? inheritedDeviceName,
+                advertisedSNLength: inheritedAdvertisedSNLen,
+                issuedAtEpochSec: parsed.issuedAtEpochSec,
+                validityDurationRaw: parsed.validityDurationRaw,
+                refreshWindowMinutes: parsed.refreshWindowMinutes
             )
             controller.saveBLECredentials(creds)
             snInput = creds.sn
             credentialInput = ""
-            parseFeedback = "已加密保存离线蓝牙凭证（SN：\(creds.sn)）"
+            parseFeedback = "已加密保存离线蓝牙凭证（SN：\(creds.sn)，\(creds.authorizationStatusSummary())）"
             parseIsError = false
         } catch {
             parseFeedback = error.localizedDescription
@@ -884,6 +956,7 @@ private struct BLEOneClickPairingScanner: View {
         }
         .navigationTitle("选择九号车辆配对")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
         .toolbar {
             ToolbarItem(placement: .navigationBarLeading) {
                 Button("蓝牙设置", action: onBack)

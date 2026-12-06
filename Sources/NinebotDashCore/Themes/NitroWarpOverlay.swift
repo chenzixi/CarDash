@@ -376,13 +376,14 @@ public func nitroStrobePulseWave(phase: Double) -> Double {
 }
 
 /// Advances the three-stage Nitro transition state once per frame before theme dispatch so renderers
-/// know whether `fx.takeoverMix >= 0.998` allows skipping the underlying theme completely.
+/// know whether `fx.takeoverMix >= 0.645` (`voidAlpha == 1.0`) allows skipping the underlying theme completely.
 public func stepNitroOverlayFX(
     fx: NitroOverlayFXState,
     s: TelemetrySnapshot,
     themeKey: String
 ) {
-    let strobePreHoldSec = 2.00
+    let strobePreHoldSec = dClamp(s.nitro.strobeDelaySec, 0.0, 3.0)
+    let immediateEntry = strobePreHoldSec <= 0.01
     let warpDissolveSec = 0.72
 
     let now = snapshotClockSec(s)
@@ -419,42 +420,54 @@ public func stepNitroOverlayFX(
     }
 
     if isNowActive {
-        if !fx.wasActive || themeChanged {
-            if !themeChanged && fx.takeoverMix > 0.08 {
-                // Brief re-activation while still dissolving out of Pure Nitro: resume smoothly without re-running 2s strobe
-                fx.entryElapsed = strobePreHoldSec + fx.takeoverMix * warpDissolveSec
-                fx.strobeMix = 0.0
-                fx.edgeSteadyMix = 1.0
-                fx.ignitionFlash = 0.35
+        if immediateEntry {
+            // 0.0s strobe delay: skip pre-strobe hold and cut directly into Pure Nitro shuttle HUD
+            if !fx.wasActive || themeChanged {
+                fx.ignitionFlash = 0.85
+            }
+            fx.entryElapsed = warpDissolveSec + 0.5
+            fx.strobeMix = 0.0
+            fx.edgeSteadyMix = 1.0
+            fx.shuttleMix = 1.0
+            fx.takeoverMix = 1.0
+        } else {
+            if !fx.wasActive || themeChanged {
+                if !themeChanged && fx.takeoverMix > 0.08 {
+                    // Brief re-activation while still dissolving out of Pure Nitro: resume smoothly without re-running pre-strobe
+                    fx.entryElapsed = strobePreHoldSec + fx.takeoverMix * warpDissolveSec
+                    fx.strobeMix = 0.0
+                    fx.edgeSteadyMix = 1.0
+                    fx.ignitionFlash = 0.35
+                } else {
+                    // Fresh Nitro entry: start at Stage 1 pre-strobe with immediate bright ON beat
+                    fx.entryElapsed = 0.0
+                    fx.strobePhase = 0.06
+                    fx.strobeMix = 1.0
+                    fx.edgeSteadyMix = 0.0
+                    fx.shuttleMix = 0.0
+                    fx.takeoverMix = 0.0
+                    fx.ignitionFlash = 1.0
+                }
             } else {
-                // Fresh Nitro entry: start at Stage 1 ("左右先爆闪 2 秒") with immediate bright ON beat
-                fx.entryElapsed = 0.0
-                fx.strobePhase = 0.06
+                fx.entryElapsed += dt
+            }
+
+            if fx.entryElapsed < strobePreHoldSec {
+                // Stage 1 (0.00s .. strobePreHoldSec): Pure Left/Right Strobe over live original theme
                 fx.strobeMix = 1.0
                 fx.edgeSteadyMix = 0.0
                 fx.shuttleMix = 0.0
                 fx.takeoverMix = 0.0
-                fx.ignitionFlash = 1.0
+            } else {
+                // Stage 2 (strobePreHoldSec .. +0.72s) -> Stage 3: Strobe locks smoothly into steady side rails + Pure Nitro!
+                let warpElapsed = fx.entryElapsed - strobePreHoldSec
+                let lockT = smoothstep(dClamp(warpElapsed / 0.28, 0.0, 1.0))
+                fx.strobeMix = dClamp(1.0 - lockT, 0.0, 1.0)
+                fx.edgeSteadyMix = lockT
+                fx.shuttleMix = smoothstep(dClamp(warpElapsed / 0.20, 0.0, 1.0))
+                let rawT = dClamp(warpElapsed / warpDissolveSec, 0.0, 1.0)
+                fx.takeoverMix = smoothstep(rawT)
             }
-        } else {
-            fx.entryElapsed += dt
-        }
-
-        if fx.entryElapsed < strobePreHoldSec {
-            // Stage 1 (0.00s .. 2.00s): Pure Left/Right Strobe over live original theme
-            fx.strobeMix = 1.0
-            fx.edgeSteadyMix = 0.0
-            fx.shuttleMix = 0.0
-            fx.takeoverMix = 0.0
-        } else {
-            // Stage 2 (2.00s .. 2.72s) -> Stage 3 (>= 2.72s): Strobe locks smoothly into steady side rails + Pure Nitro!
-            let warpElapsed = fx.entryElapsed - strobePreHoldSec
-            let lockT = smoothstep(dClamp(warpElapsed / 0.28, 0.0, 1.0))
-            fx.strobeMix = dClamp(1.0 - lockT, 0.0, 1.0)
-            fx.edgeSteadyMix = lockT
-            fx.shuttleMix = smoothstep(dClamp(warpElapsed / 0.20, 0.0, 1.0))
-            let rawT = dClamp(warpElapsed / warpDissolveSec, 0.0, 1.0)
-            fx.takeoverMix = smoothstep(rawT)
         }
     } else {
         fx.entryElapsed = 0.0
@@ -492,8 +505,8 @@ public func stepNitroOverlayFX(
     fx.smoothedIntensity += (rawIntensity - fx.smoothedIntensity) * aInt
 
     if fx.strobeMix > 0.004 {
-        // 3.6 Hz -> 4.8 Hz charge-up cadence across the 2.0s pre-strobe (~8 crisp flashes, zero 15/30 FPS aliasing)
-        let preProgress = dClamp(fx.entryElapsed / strobePreHoldSec, 0.0, 1.0)
+        // 3.6 Hz -> 4.8 Hz charge-up cadence across the pre-strobe hold (zero 15/30 FPS aliasing, safe against 0s divide)
+        let preProgress = strobePreHoldSec > 0.05 ? dClamp(fx.entryElapsed / strobePreHoldSec, 0.0, 1.0) : 1.0
         let strobeHz = 3.6 + 1.2 * preProgress
         fx.strobePhase = dRem(fx.strobePhase + strobeHz * dt, 1.0)
     }
@@ -717,7 +730,7 @@ public func drawNitroWarpOverlay(
             let dx = dCos(baseAngle) * aspectStretchX
             let dy = dSin(baseAngle) * 0.96
             let r0 = clearR * dExp(u * 1.42)
-            let len = (20.0 + 136.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
+            let len = (34.0 + 198.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
 
             let x1 = vpX + dx * r0
             let y1 = vpY + dy * r0
@@ -735,8 +748,8 @@ public func drawNitroWarpOverlay(
                     let prismPri = nitroPrismColor(hueTurn: hue, sat: 0.92, bri: 0.88 + 0.12 * darkSceneMix)
                     if tier == 0 {
                         let prismCore = nitroPrismColor(hueTurn: hue, sat: 0.78 - 0.58 * darkSceneMix, bri: 1.0)
-                        let glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                        let innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
+                        let glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        let innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(prismPri, dMin(0.76, baseAlpha * 0.66)),
@@ -750,7 +763,7 @@ public func drawNitroWarpOverlay(
                             cap: DashLineCap.round
                         )
                     } else if tier == 1 {
-                        let w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
+                        let w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(prismPri, dMin(0.94, baseAlpha * 0.90)),
@@ -759,7 +772,7 @@ public func drawNitroWarpOverlay(
                         )
                     } else {
                         let prismSec = nitroPrismColor(hueTurn: hue + 0.09, sat: 0.88, bri: 0.86 + 0.14 * darkSceneMix)
-                        let w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
+                        let w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(prismSec, dMin(0.90, baseAlpha * 0.84)),
@@ -769,8 +782,8 @@ public func drawNitroWarpOverlay(
                     }
                 } else {
                     if tier == 0 {
-                        let glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                        let innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
+                        let glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        let innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(basePri, dMin(0.76, baseAlpha * 0.66)),
@@ -784,7 +797,7 @@ public func drawNitroWarpOverlay(
                             cap: DashLineCap.round
                         )
                     } else if tier == 1 {
-                        let w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
+                        let w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(basePri, dMin(0.94, baseAlpha * 0.90)),
@@ -793,7 +806,7 @@ public func drawNitroWarpOverlay(
                         )
                     } else {
                         let col = (i % 2 == 0) ? baseSec : baseDeep
-                        let w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
+                        let w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
                         canvas.drawLine(
                             x1: x1, y1: y1, x2: x2, y2: y2,
                             color: withAlpha(col, dMin(0.90, baseAlpha * 0.84)),

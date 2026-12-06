@@ -6,18 +6,28 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
-/// Fetches, dark-styles, and LRU-caches quantized 512x512 Amap static map tiles
-/// for crisp lock-screen-safe obsidian cockpit street backdrops.
+/// Visual styling mode applied to fetched Amap static map tiles.
+public enum MapTileStyleMode: String, Equatable, Sendable {
+    case darkCockpit
+    case originalDaylight
+}
+
+/// Fetches, styles (dark cockpit or original Amap daylight), and LRU-caches quantized Amap static map tiles
+/// for crisp lock-screen-safe street backdrops.
 public final class DarkMapTileProcessor {
     public struct CachedTile {
         public let cell: GeoCoordMath.QuantizedTileCell
         public let image: CGImage
         public let token: Int
+        public let tileSizePx: Int
+        public let styleMode: MapTileStyleMode
     }
 
     public static let tileZoom = 16
     public static let tileSizePx = 512
+    public static let fullScreenTileSizePx = 1024
     public static let gridStepPx = 128.0
+    public static let fullScreenGridStepPx = 192.0
     private static let maxCachedTiles = 24
     private static let maxFailedCells = 64
     private static let maxConcurrentFetches = 2
@@ -60,7 +70,9 @@ public final class DarkMapTileProcessor {
         for gcjPoint: NavigationGeoPoint,
         apiKey: String,
         enabled: Bool,
-        uptime: Double
+        uptime: Double,
+        styleMode: MapTileStyleMode = .darkCockpit,
+        fullScreenCoverage: Bool = false
     ) -> CachedTile? {
         guard enabled else {
             return nil
@@ -68,13 +80,18 @@ public final class DarkMapTileProcessor {
         let cleanKey = AmapWebServiceClient.normalizedKey(apiKey)
         guard !cleanKey.isEmpty else { return nil }
 
+        let reqSizePx = fullScreenCoverage ? Self.fullScreenTileSizePx : Self.tileSizePx
+        let reqGridStep = fullScreenCoverage ? Self.fullScreenGridStepPx : Self.gridStepPx
         let targetCell = GeoCoordMath.quantizedTileCell(
             for: gcjPoint,
             zoom: Self.tileZoom,
-            gridStepPx: Self.gridStepPx
+            gridStepPx: reqGridStep
         )
-        let key = targetCell.cacheKey
+        let key = (styleMode == .darkCockpit && !fullScreenCoverage)
+            ? targetCell.cacheKey
+            : "\(styleMode.rawValue)_\(reqSizePx)_\(targetCell.cacheKey)"
         let keyHash = cleanKey.hashValue
+        let holdReachPx = fullScreenCoverage ? 310.0 : 156.0
 
         var fetchGeneration: UInt64?
         var cancelledOldTasks: [Task<Void, Never>] = []
@@ -99,12 +116,12 @@ public final class DarkMapTileProcessor {
             if inFlightTasks[key] == nil && inFlightTasks.count < Self.maxConcurrentFetches && uptime >= cooldownUntil {
                 fetchGeneration = generation
             }
-            // Keep showing previously cached tile only while rider stays safely within its rotated viewport coverage
-            if let prev = activeTile {
+            // Keep showing previously cached matching-style tile only while rider stays safely within its rotated viewport coverage
+            if let prev = activeTile, prev.styleMode == styleMode, prev.tileSizePx == reqSizePx {
                 let riderWorld = GeoCoordMath.latLngToWorldPx(gcjPoint, zoom: prev.cell.zoom)
                 let dx = abs(riderWorld.x - prev.cell.centerWorldPx.x)
                 let dy = abs(riderWorld.y - prev.cell.centerWorldPx.y)
-                if dx <= 156.0 && dy <= 156.0 {
+                if dx <= holdReachPx && dy <= holdReachPx {
                     return prev
                 }
             }
@@ -118,7 +135,14 @@ public final class DarkMapTileProcessor {
         if let gen = fetchGeneration {
             let task = Task<Void, Never>.detached(priority: .utility) { [weak self] in
                 guard let self else { return }
-                await self.fetchAndStyleTile(cell: targetCell, apiKey: cleanKey, expectedGeneration: gen)
+                await self.fetchAndStyleTile(
+                    cacheKey: key,
+                    cell: targetCell,
+                    sizePx: reqSizePx,
+                    styleMode: styleMode,
+                    apiKey: cleanKey,
+                    expectedGeneration: gen
+                )
             }
             let shouldCancelImmediately: Bool = lock.withLock {
                 if generation != gen || inFlightTasks[key] != nil {
@@ -135,21 +159,30 @@ public final class DarkMapTileProcessor {
     }
 
     private func fetchAndStyleTile(
+        cacheKey key: String,
         cell: GeoCoordMath.QuantizedTileCell,
+        sizePx: Int,
+        styleMode: MapTileStyleMode,
         apiKey: String,
         expectedGeneration: UInt64
     ) async {
-        let key = cell.cacheKey
         do {
             try Task.checkCancellation()
             let data = try await client.fetchStaticMapPNG(
                 key: apiKey,
                 centerGcj02: cell.center,
                 zoom: cell.zoom,
-                sizePx: Self.tileSizePx
+                sizePx: sizePx
             )
             try Task.checkCancellation()
-            guard let styled = Self.decodeAndDarkStyle(pngData: data) else {
+            let decoded: CGImage?
+            switch styleMode {
+            case .darkCockpit:
+                decoded = Self.decodeAndDarkStyle(pngData: data)
+            case .originalDaylight:
+                decoded = Self.decodeOriginalDaylight(pngData: data)
+            }
+            guard let styled = decoded else {
                 throw AmapNavigationError.invalidResponse
             }
             lock.withLock {
@@ -158,7 +191,7 @@ public final class DarkMapTileProcessor {
                 failedCooldownUntil.removeValue(forKey: key)
                 let tok = nextToken
                 nextToken += 1
-                let entry = CachedTile(cell: cell, image: styled, token: tok)
+                let entry = CachedTile(cell: cell, image: styled, token: tok, tileSizePx: sizePx, styleMode: styleMode)
                 cache[key] = entry
                 touchLRULocked(key)
                 evictIfNeededLocked()
@@ -210,6 +243,33 @@ public final class DarkMapTileProcessor {
                 break
             }
         }
+    }
+
+    /// Eagerly decodes Amap's original daylight static map PNG into an uncompressed opaque RGB `CGImage`.
+    public static func decodeOriginalDaylight(pngData: Data) -> CGImage? {
+        guard let src = CGImageSourceCreateWithData(pngData as CFData, nil),
+              let raw = CGImageSourceCreateImageAtIndex(src, 0, nil),
+              raw.width > 0, raw.height > 0 else {
+            return nil
+        }
+        let w = raw.width
+        let h = raw.height
+        let bytesPerRow = w * 4
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: w,
+            height: h,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: cs,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return raw
+        }
+        ctx.draw(raw, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return ctx.makeImage() ?? raw
     }
 
     /// Converts Amap's daylight static map PNG into a sleek high-contrast dark cockpit street map.

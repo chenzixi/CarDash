@@ -8,6 +8,7 @@ import com.zyfzsi.ninebotdash.core.ble.VehicleBLETelemetry
 import com.zyfzsi.ninebotdash.core.telemetry.NinebotRangeMode
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.max
@@ -72,6 +73,19 @@ object TelemetrySourceArbiter {
                 tripDurationSec = if (!activeControllerConnected && freshNinebot.tripDurationSec != null) freshNinebot.tripDurationSec else snap.tripDurationSec
             )
         }
+
+        // Gear priority: External Controller (when online and reporting a valid gear) > Ninebot BLE `DIS 0x01:0x09`.
+        val ctrlGear = if (activeControllerConnected) {
+            controllerTelemetry.gear?.let { VehicleGearReading.fromExternalControllerRaw(it) }
+        } else {
+            null
+        }
+        val resolvedGear = when {
+            ctrlGear != null && ctrlGear.hasData -> ctrlGear
+            ninebotConnected && freshNinebot.gearRaw != null -> VehicleGearReading.fromNinebotRaw(freshNinebot.gearRaw)
+            else -> VehicleGearReading()
+        }
+        snap = snap.copy(vehicleGear = resolvedGear)
 
         if (activeControllerConnected && controllerTelemetry.powerWatts != null) {
             snap = snap.copy(

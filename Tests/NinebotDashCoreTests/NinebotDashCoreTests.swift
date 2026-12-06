@@ -1083,11 +1083,18 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(DashboardTheme.fromSaved("apex"), .apexDial)
         XCTAssertTrue(DashboardTheme.warpTunnel.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.auroraChord.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.pureMap.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.pureMap.isLightAppearance)
+        XCTAssertTrue(DashboardTheme.pureMap.capabilities.usesFullScreenMap)
+        XCTAssertFalse(DashboardTheme.navHud.capabilities.usesFullScreenMap)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
+        XCTAssertEqual(DashboardTheme.fromSaved("aurorachord"), .auroraChord)
+        XCTAssertEqual(DashboardTheme.fromSaved("puremap"), .pureMap)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -1699,6 +1706,164 @@ final class NinebotDashCoreTests: XCTestCase {
         }
     }
 
+    func testAuroraChordContinuousDynamicMotionAndFullScreenSpread() throws {
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let t0 = Date(timeIntervalSinceReferenceDate: 50_000.0)
+        let parked0 = TelemetrySnapshot(speedKmh: 0.0, longitudinalG: 0.0, vehiclePowerWatts: 0.0, timestamp: t0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .auroraChord, uptime: 500.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked0, theme: .auroraChord, uptime: 500.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .auroraChord, uptime: 500.09))
+
+        let renderer = DashboardRenderer()
+        let pb0 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked0, theme: .auroraChord))
+        let cg0 = try XCTUnwrap(renderer.makeCGImage(from: pb0))
+        let jpg0 = try XCTUnwrap(renderer.encodeJPEG(from: cg0, quality: 0.85))
+
+        var parked1 = parked0
+        parked1.timestamp = t0.addingTimeInterval(0.35)
+        let pb1 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked1, theme: .auroraChord))
+        let cg1 = try XCTUnwrap(renderer.makeCGImage(from: pb1))
+        let jpg1 = try XCTUnwrap(renderer.encodeJPEG(from: cg1, quality: 0.85))
+        XCTAssertNotEqual(jpg0, jpg1, "AuroraChord must continuously animate even when parked at 0 km/h")
+
+        let regen = TelemetrySnapshot(
+            speedKmh: 34.0, maxSpeedKmh: 72.0, avgSpeedKmh: 40.0, tripDistanceKm: 16.4,
+            headingDegrees: 305.0, longitudinalG: -0.45, telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: -680.0, peakPowerWatts: 3200.0, peakRegenWatts: -750.0,
+            vehicleBatteryPercent: 76, vehicleBatteryVoltage: 77.2, vehicleRangeKm: 51.0,
+            bleConnected: true, timestamp: t0.addingTimeInterval(1.2), tirePressure: .samplePreview
+        )
+        let pbRegen = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: regen, theme: .auroraChord))
+        CVPixelBufferLockBaseAddress(pbRegen, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(pbRegen, .readOnly) }
+        let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pbRegen)).assumingMemoryBound(to: UInt8.self)
+        let bpr = CVPixelBufferGetBytesPerRow(pbRegen)
+        var keepoutLit = 0
+        for y in stride(from: 0, to: 268, by: 2) {
+            for x in stride(from: 0, to: 848, by: 2) {
+                let inTop = y < 48
+                let inBox = x >= 616 && x < 844 && y >= 48
+                guard inTop || inBox else { continue }
+                let o = y * bpr + x * 4
+                if Int(base[o]) + Int(base[o + 1]) + Int(base[o + 2]) > 12 {
+                    keepoutLit += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(keepoutLit, 0, "AuroraChord must spread full-screen dynamic field across keep-out zones per Spec v3.3")
+
+        // Verify 60 consecutive 30-FPS frames across multiple warpPhase 1->0 wraps & drive->regen transitions have zero twitch spikes
+        let smoothRenderer = DashboardRenderer()
+        var prevBytes: [UInt8]? = nil
+        var maxFrameMeanAbsDiff = 0.0
+        for f in 0..<60 {
+            let tSec = Double(f) / 30.0
+            let power = 700.0 * cos(tSec * 2.2) // crosses +700W -> 0W -> -700W smoothly
+            let frameSnap = TelemetrySnapshot(
+                speedKmh: 46.0,
+                maxSpeedKmh: 68.0,
+                avgSpeedKmh: 38.0,
+                tripDistanceKm: 12.0 + tSec * 0.012,
+                headingDegrees: 120.0,
+                longitudinalG: power / 2200.0,
+                telemetrySource: .vehicleBLE,
+                vehiclePowerWatts: power,
+                peakPowerWatts: 2800.0,
+                vehicleBatteryPercent: 82,
+                vehicleRangeKm: 54.0,
+                bleConnected: true,
+                timestamp: t0.addingTimeInterval(10.0 + tSec),
+                tirePressure: .samplePreview
+            )
+            let pb = try XCTUnwrap(smoothRenderer.renderPixelBuffer(snapshot: frameSnap, theme: .auroraChord))
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            let ptr = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let rowBytes = CVPixelBufferGetBytesPerRow(pb)
+            // Sample pure background field above midLoadSlot (y: 0..<265, excluding hero speed & header text)
+            var cur: [UInt8] = []
+            cur.reserveCapacity(3600 * 3)
+            for y in stride(from: 0, to: 265, by: 4) {
+                for x in stride(from: 0, to: 848, by: 4) {
+                    if y >= 50 && y <= 258 && x <= 610 { continue }
+                    let o = y * rowBytes + x * 4
+                    cur.append(ptr[o])
+                    cur.append(ptr[o + 1])
+                    cur.append(ptr[o + 2])
+                }
+            }
+            CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+            if let prev = prevBytes {
+                var diffSum = 0
+                for idx in 0..<cur.count {
+                    diffSum += abs(Int(cur[idx]) - Int(prev[idx]))
+                }
+                let mad = Double(diffSum) / Double(cur.count)
+                if mad > maxFrameMeanAbsDiff {
+                    maxFrameMeanAbsDiff = mad
+                }
+            }
+            prevBytes = cur
+        }
+        XCTAssertLessThan(maxFrameMeanAbsDiff, 0.8, "AuroraChord background silk transition must remain ultra-silky (<0.8 gray/frame) with zero wrap or power twitch (maxMAD=\(maxFrameMeanAbsDiff))")
+    }
+
+    func testPureMapThemeDaylightBackdropLeftSpeedAndFreeRideTileProjection() throws {
+        XCTAssertEqual(
+            NinebotTFTNaviThemeMode.followTheme.resolvedAppearance(forLightTheme: DashboardTheme.pureMap.isLightAppearance),
+            .dayBlack
+        )
+
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        let t0 = Date(timeIntervalSinceReferenceDate: 60_000.0)
+        let parked0 = TelemetrySnapshot(speedKmh: 0.0, longitudinalG: 0.0, vehiclePowerWatts: 0.0, timestamp: t0, isSimulated: false)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .pureMap, uptime: 600.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked0, theme: .pureMap, uptime: 600.04))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked0, theme: .pureMap, uptime: 600.09))
+
+        let renderer = DashboardRenderer()
+        let pb0 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked0, theme: .pureMap))
+        let cg0 = try XCTUnwrap(renderer.makeCGImage(from: pb0))
+        let jpg0 = try XCTUnwrap(renderer.encodeJPEG(from: cg0, quality: 0.88))
+
+        var parked1 = parked0
+        parked1.timestamp = t0.addingTimeInterval(0.45)
+        let pb1 = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: parked1, theme: .pureMap))
+        let cg1 = try XCTUnwrap(renderer.makeCGImage(from: pb1))
+        let jpg1 = try XCTUnwrap(renderer.encodeJPEG(from: cg1, quality: 0.88))
+        XCTAssertNotEqual(jpg0, jpg1, "PureMap must continuously animate its GPS location beacon even when parked at 0 km/h")
+
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let bmpCtx = try XCTUnwrap(CGContext(
+            data: nil, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 64,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        bmpCtx.setFillColor(red: 246.0 / 255.0, green: 244.0 / 255.0, blue: 237.0 / 255.0, alpha: 1.0)
+        bmpCtx.fill(CGRect(x: 0, y: 0, width: 16, height: 16))
+        let srcImg = try XCTUnwrap(bmpCtx.makeImage())
+        let pngData = try XCTUnwrap(renderer.encodeJPEG(from: srcImg, quality: 1.0))
+        let decodedDay = try XCTUnwrap(DarkMapTileProcessor.decodeOriginalDaylight(pngData: pngData))
+        XCTAssertEqual(decodedDay.width, 16)
+        XCTAssertEqual(decodedDay.height, 16)
+
+        let engine = CyclingNavigationEngine()
+        let wgs = NavigationGeoPoint(latitude: 39.9896, longitude: 116.4810)
+        let gcj = GeoCoordMath.wgs84ToGcj02(wgs)
+        let cell = GeoCoordMath.quantizedTileCell(for: gcj, zoom: 16, gridStepPx: DarkMapTileProcessor.fullScreenGridStepPx)
+        let align1024 = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 7, tileSizePx: 1024)
+        let freeRideOut = engine.update(
+            wgs84Point: wgs,
+            gpsAccuracyMeters: 4.0,
+            headingDegrees: 65.0,
+            speedKmh: 28.0,
+            uptime: 20.0,
+            tileAlignment: align1024,
+            simpleMode: false
+        )
+        XCTAssertEqual(freeRideOut.hudState.status, .idle)
+        XCTAssertTrue(freeRideOut.hudState.hasMapBackdrop, "PureMap free-ride cruise must project live 1024x1024 street tiles even when status == .idle")
+        XCTAssertEqual(freeRideOut.hudState.mapBackdropTilePx, 1024.0, accuracy: 0.01)
+    }
+
     func testAllSixThemesRenderNoBatteryXiaohaAndVoltageEstimatedStates() throws {
         let renderer = DashboardRenderer()
         let snaps: [TelemetrySnapshot] = [
@@ -2140,7 +2305,12 @@ final class NinebotDashCoreTests: XCTestCase {
         }
         XCTAssertEqual(unauthCipher.txCounter, 0)
 
-        // 2. Mode resolution against theme isLightAppearance metadata
+        // 2. Mode resolution against theme isLightAppearance metadata & hardware model capability (5-inch + 7-inch)
+        XCTAssertTrue(NinebotDashboardModel.fiveInch.supportsTFTNaviTheme)
+        XCTAssertTrue(NinebotDashboardModel.sevenInch.supportsTFTNaviTheme)
+        XCTAssertFalse(NinebotDashboardModel.fourThreeInch.supportsTFTNaviTheme)
+        XCTAssertFalse(NinebotDashboardModel.zeehoSixTwoInch.supportsTFTNaviTheme)
+        XCTAssertFalse(NinebotDashboardModel.zeehoAE3FiveInch.supportsTFTNaviTheme)
         XCTAssertNil(NinebotTFTNaviThemeMode.off.resolvedAppearance(forLightTheme: false))
         XCTAssertNil(NinebotTFTNaviThemeMode.off.resolvedAppearance(forLightTheme: true))
         XCTAssertEqual(NinebotTFTNaviThemeMode.followTheme.resolvedAppearance(forLightTheme: DashboardTheme.cyberSport.isLightAppearance), .nightWhite)
@@ -2628,6 +2798,85 @@ final class NinebotDashCoreTests: XCTestCase {
         let cont2 = deepPacer.recordReply(echoed: 16, currentCounter: 24, rttMs: 8_050.0, at: 107.8)
         XCTAssertEqual(cont2.startedDrainSkipTicks, 3)
         XCTAssertFalse(cont2.feedCongestionGovernor)
+
+        // 8. Edge-triggered (`EPOLLET`) 5-inch dashboard fixed 3-packet pipeline:
+        // zero replies arrive while paused, and resuming TX pops counter-3 in ~25ms without shrinking lag.
+        // Pacer must pin pipeline lag=3, stop repeating 3s pauses, and report true ~25ms wireless RTT.
+        let epollPacer = NinebotHeartbeatPacer()
+        for c: UInt32 in 1...4 {
+            let t = Double(c)
+            XCTAssertTrue(epollPacer.consumePeriodicTick(at: t))
+            epollPacer.recordSent(at: t, counter: c)
+        }
+        _ = epollPacer.recordReply(echoed: 1, currentCounter: 4, rttMs: 3020.0, at: 4.02)
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 5.0))
+        epollPacer.recordSent(at: 5.0, counter: 5)
+        _ = epollPacer.recordReply(echoed: 2, currentCounter: 5, rttMs: 3020.0, at: 5.02)
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 6.0))
+        epollPacer.recordSent(at: 6.0, counter: 6)
+        let probeStart = epollPacer.recordReply(echoed: 3, currentCounter: 6, rttMs: 3060.0, at: 6.06)
+        XCTAssertEqual(probeStart.startedDrainSkipTicks, 3)
+        // 3 ticks skipped (7.0, 8.0, 9.0) with zero autonomous replies from dashboard
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 7.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 8.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 9.0))
+        // Resume TX at 10.0s (counter=7) -> dashboard immediately echoes counter=4 at 10.025s (lag still 3!)
+        // Probe #1 records candidate but waits for 12s cooldown + Probe #2 before pinning (zero false positives)
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 10.0))
+        epollPacer.recordSent(at: 10.0, counter: 7)
+        let afterProbe1 = epollPacer.recordReply(echoed: 4, currentCounter: 7, rttMs: 6025.0, at: 10.025)
+        XCTAssertFalse(afterProbe1.newlyPinnedPipelineLag)
+        XCTAssertEqual(afterProbe1.pinnedPipelineLag, 0)
+
+        // Advance past 12s cooldown from 6.06s (11.0..19.0 -> 19.02 >= 18.06) -> Probe #2 triggers at t=19.02
+        var lastProbe2Trigger: NinebotHeartbeatPacer.ReplyDecision?
+        for step in 0..<9 {
+            let sendT = 11.0 + Double(step)
+            let ctr = UInt32(8 + step)
+            XCTAssertTrue(epollPacer.consumePeriodicTick(at: sendT))
+            epollPacer.recordSent(at: sendT, counter: ctr)
+            lastProbe2Trigger = epollPacer.recordReply(echoed: ctr - 3, currentCounter: ctr, rttMs: 3020.0, at: sendT + 0.02)
+            XCTAssertFalse(lastProbe2Trigger?.feedCongestionGovernor ?? true)
+        }
+        XCTAssertEqual(lastProbe2Trigger?.startedDrainSkipTicks, 3)
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 20.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 21.0))
+        XCTAssertFalse(epollPacer.consumePeriodicTick(at: 22.0))
+
+        // Probe #2 resume at 23.0s (counter=17, echoed=14 in 25ms) -> 2nd confirmation pins pipeline lag=3!
+        XCTAssertTrue(epollPacer.consumePeriodicTick(at: 23.0))
+        epollPacer.recordSent(at: 23.0, counter: 17)
+        let pinned = epollPacer.recordReply(echoed: 14, currentCounter: 17, rttMs: 6025.0, at: 23.025)
+        XCTAssertTrue(pinned.newlyPinnedPipelineLag)
+        XCTAssertEqual(pinned.pinnedPipelineLag, 3)
+        XCTAssertTrue(pinned.snapSmoothedRtt)
+        XCTAssertEqual(pinned.effectiveRttMs, 25.0, accuracy: 0.5)
+        XCTAssertFalse(epollPacer.isDraining)
+
+        // Steady 1Hz ticks thereafter never trigger another 3s pause and keep reporting ~20ms wireless RTT
+        for step in 0..<15 {
+            let sendT = 24.0 + Double(step)
+            let ctr = UInt32(18 + step)
+            XCTAssertTrue(epollPacer.consumePeriodicTick(at: sendT))
+            epollPacer.recordSent(at: sendT, counter: ctr)
+            let dec = epollPacer.recordReply(echoed: ctr - 3, currentCounter: ctr, rttMs: 3020.0, at: sendT + 0.02)
+            XCTAssertEqual(dec.startedDrainSkipTicks, 0)
+            XCTAssertEqual(dec.effectiveRttMs, 20.0, accuracy: 0.5)
+            XCTAssertTrue(dec.feedCongestionGovernor)
+        }
+
+        // If genuine Wi-Fi congestion later adds 2 extra queued packets on top of pinned lag=3 (total lag=5),
+        // effective RTT reflects the 2s excess delay and drains only the 2 excess packets!
+        epollPacer.recordSent(at: 50.0, counter: 44)
+        epollPacer.recordSent(at: 51.0, counter: 45)
+        epollPacer.recordSent(at: 52.0, counter: 46)
+        let realCong1 = epollPacer.recordReply(echoed: 41, currentCounter: 46, rttMs: 5040.0, at: 52.04)
+        XCTAssertEqual(realCong1.effectiveRttMs, 2040.0, accuracy: 1.0)
+        epollPacer.recordSent(at: 53.0, counter: 47)
+        _ = epollPacer.recordReply(echoed: 42, currentCounter: 47, rttMs: 5040.0, at: 53.04)
+        epollPacer.recordSent(at: 54.0, counter: 48)
+        let realCong3 = epollPacer.recordReply(echoed: 43, currentCounter: 48, rttMs: 5040.0, at: 54.04)
+        XCTAssertEqual(realCong3.startedDrainSkipTicks, 2)
     }
 
     func testDISStatus0xB2LockBitDecodingAndPowerCyclePolling() {
@@ -3860,7 +4109,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: fdDevice), .fardriver)
         XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: yqDevice), .fardriver)
         XCTAssertFalse(FarDriverControllerDriver().matchesDiscoveredDevice(aptCtrl))
-        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptCtrl), .aptLegacy)
+        XCTAssertEqual(ExternalControllerRegistry.matchedKind(for: aptCtrl), .aptA8)
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: antBms))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: ledStrip))
         XCTAssertNil(ExternalControllerRegistry.matchedKind(for: yadea))
@@ -4056,7 +4305,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 12)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4075,7 +4324,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -4401,6 +4650,16 @@ final class NinebotDashCoreTests: XCTestCase {
                 dispatchRegisteredTheme(theme: .lightDots, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: noNavSnap)
                 XCTAssertEqual(canvas.lastSpeedX, 424.0, accuracy: 0.5)
                 XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 128.0)
+            }
+            if theme == .pureMap {
+                XCTAssertLessThan(canvas.lastSpeedX, 60.0)
+                XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 90.0)
+                var noNavSnap = snap
+                noNavSnap.navigation = nil
+                canvas.reset()
+                dispatchRegisteredTheme(theme: .pureMap, canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: noNavSnap)
+                XCTAssertLessThan(canvas.lastSpeedX, 60.0)
+                XCTAssertGreaterThanOrEqual(canvas.lastSpeedSize, 90.0)
             }
         }
     }
@@ -5268,6 +5527,214 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(paletteSignatures.count, 8, "All 8 Nitro color presets must render distinct visual palettes")
     }
 
+    func testNitroStrobeDelaySliderAndRealtimeSensitivity() throws {
+        // 1. Strobe delay config defaults, bounds, and propagation into NitroReading
+        XCTAssertEqual(NitroBoostConfig.default.strobeDelaySec, 2.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.minStrobeDelaySec, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroBoostConfig.maxStrobeDelaySec, 3.0, accuracy: 1e-6)
+        XCTAssertEqual(NitroSensitivity.allCases.count, 4)
+        XCTAssertEqual(NitroSensitivity.fromRaw("realtime"), .realtime)
+        XCTAssertEqual(NitroSensitivity.fromRaw("REALTIME"), .realtime)
+
+        let clampEngine = NitroBoostEngine()
+        let lowOut = clampEngine.step(
+            config: NitroBoostConfig(enabled: true, strobeDelaySec: -1.5),
+            dt: 0.05, speedKmh: 0, vehiclePowerWatts: 0, longitudinalG: 0,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76, bleConnected: false,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertEqual(lowOut.strobeDelaySec, 0.0, accuracy: 1e-6)
+        let highOut = clampEngine.step(
+            config: NitroBoostConfig(enabled: true, strobeDelaySec: 8.0),
+            dt: 0.05, speedKmh: 0, vehiclePowerWatts: 0, longitudinalG: 0,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76, bleConnected: false,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertEqual(highOut.strobeDelaySec, 3.0, accuracy: 1e-6)
+
+        // 2. Realtime sensitivity with BLE power: triggers on gentle acceleration (far below 72V 1800W floor)
+        //    with zero debounce, stays off at standstill, exits on steady cruise & braking, and re-ignites cleanly.
+        let rtBle = NitroBoostEngine()
+        let rtCfgUnlimited = NitroBoostConfig(
+            enabled: true,
+            mode: .algorithmOnly,
+            sensitivity: .realtime,
+            algorithmCooldownEnabled: false,
+            strobeDelaySec: 0.0
+        )
+        let idleRead = rtBle.step(
+            config: rtCfgUnlimited, dt: 0.05, speedKmh: 1.5, vehiclePowerWatts: 180, longitudinalG: 0.08,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.0, bleConnected: true,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertFalse(idleRead.isActive, "Realtime mode must not false-trigger below 3 km/h standstill threshold")
+
+        rtBle.reset()
+        var rtRead = NitroReading()
+        for i in 0..<8 {
+            rtRead = rtBle.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 6.0 + Double(i) * 0.4,
+                vehiclePowerWatts: 340.0 + Double(i) * 20.0, longitudinalG: 0.07,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(rtRead.isActive, "Realtime mode must trigger promptly on gentle 340W acceleration on a 72V bike")
+        XCTAssertEqual(rtRead.strobeDelaySec, 0.0, accuracy: 1e-6)
+
+        // Steady cruise (zero accel, flat watts) exits promptly within ~1.2s
+        for _ in 0..<24 {
+            rtRead = rtBle.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 8.8,
+                vehiclePowerWatts: 220.0, longitudinalG: 0.0,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertFalse(rtRead.isActive, "Realtime mode must exit cleanly once the rider settles into steady cruise")
+
+        // Immediate re-ignition on next gentle acceleration in unlimited mode (zero refractory wait)
+        for i in 1...4 {
+            rtRead = rtBle.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 8.8 + Double(i) * 0.5,
+                vehiclePowerWatts: 420.0 + Double(i) * 35.0, longitudinalG: 0.09,
+                batteryNominalVoltage: 72, batteryVoltageVolts: 75.5, bleConnected: true,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(rtRead.isActive, "Realtime unlimited mode must re-ignite immediately on renewed acceleration")
+
+        // Immediate cutoff on regen braking
+        let brakeRead = rtBle.step(
+            config: rtCfgUnlimited, dt: 0.05, speedKmh: 11.0,
+            vehiclePowerWatts: -120.0, longitudinalG: -0.18,
+            batteryNominalVoltage: 72, batteryVoltageVolts: 76.2, bleConnected: true,
+            factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+        )
+        XCTAssertFalse(brakeRead.isActive, "Realtime mode must cut off immediately on regen braking")
+
+        // 3. Realtime sensitivity on pure GPS+IMU (no BLE power)
+        let rtGps = NitroBoostEngine()
+        var gpsRead = NitroReading()
+        for i in 0..<10 {
+            gpsRead = rtGps.step(
+                config: rtCfgUnlimited, dt: 0.05, speedKmh: 8.0 + Double(i) * 0.35,
+                vehiclePowerWatts: nil, longitudinalG: 0.09,
+                batteryNominalVoltage: nil, batteryVoltageVolts: nil, bleConnected: false,
+                factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+            )
+        }
+        XCTAssertTrue(gpsRead.isActive, "Realtime GPS+IMU fallback must trigger on gentle acceleration")
+
+        // 4. Overlay state machine: 0.0s = immediate entry into Pure Nitro on frame 1 (zero strobe, zero NaN)
+        let fxImmediate = NitroOverlayFXState()
+        var immSnap = TelemetrySnapshot(
+            speedKmh: 58.0, longitudinalG: 0.20, vehiclePowerWatts: 2100.0,
+            timestamp: Date(timeIntervalSince1970: 1_700_001_000.0), isSimulated: false
+        )
+        immSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+        stepNitroOverlayFX(fx: fxImmediate, s: immSnap, themeKey: "cyber")
+        XCTAssertEqual(fxImmediate.takeoverMix, 0.0, accuracy: 1e-6)
+
+        immSnap.timestamp = Date(timeIntervalSince1970: 1_700_001_000.0 + 1.0 / 15.0)
+        immSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 95.0, intensity: 1.0, isFactorySource: false,
+            colorId: "purple", strobeDelaySec: 0.0
+        )
+        stepNitroOverlayFX(fx: fxImmediate, s: immSnap, themeKey: "cyber")
+        XCTAssertEqual(fxImmediate.strobeMix, 0.0, accuracy: 1e-6, "0.0s delay must skip pre-strobe flashing")
+        XCTAssertEqual(fxImmediate.edgeSteadyMix, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(fxImmediate.shuttleMix, 1.0, accuracy: 1e-6)
+        XCTAssertEqual(fxImmediate.takeoverMix, 1.0, accuracy: 1e-6, "0.0s delay must enter Pure Nitro on frame 1")
+        XCTAssertFalse(fxImmediate.strobePhase.isNaN)
+
+        // Pixel-level check: on a live renderer primed with inactive frame, 0.0s delay takes over 100% on frame 1
+        let immRendA = DashboardRenderer()
+        let immRendB = DashboardRenderer()
+        var liveSnap = immSnap
+        liveSnap.timestamp = Date(timeIntervalSince1970: 1_700_001_100.0)
+        liveSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+        _ = immRendA.renderPixelBuffer(snapshot: liveSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)
+        _ = immRendB.renderPixelBuffer(snapshot: liveSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false)
+
+        liveSnap.timestamp = Date(timeIntervalSince1970: 1_700_001_100.0 + 1.0 / 15.0)
+        liveSnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 95.0, intensity: 1.0, isFactorySource: false,
+            colorId: "purple", strobeDelaySec: 0.0
+        )
+        let pbA = try XCTUnwrap(immRendA.renderPixelBuffer(snapshot: liveSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        let pbB = try XCTUnwrap(immRendB.renderPixelBuffer(snapshot: liveSnap, theme: .daylightClean, screenProfile: .fiveInch, drawKeepoutGuides: false))
+        CVPixelBufferLockBaseAddress(pbA, .readOnly)
+        CVPixelBufferLockBaseAddress(pbB, .readOnly)
+        defer {
+            CVPixelBufferUnlockBaseAddress(pbB, .readOnly)
+            CVPixelBufferUnlockBaseAddress(pbA, .readOnly)
+        }
+        let ptrA = CVPixelBufferGetBaseAddress(pbA)!.assumingMemoryBound(to: UInt8.self)
+        let ptrB = CVPixelBufferGetBaseAddress(pbB)!.assumingMemoryBound(to: UInt8.self)
+        let bprImm = CVPixelBufferGetBytesPerRow(pbA)
+        var immDiff = 0
+        for y in stride(from: 0, to: 480, by: 8) {
+            for x in stride(from: 0, to: 848, by: 8) {
+                let o = y * bprImm + x * 4
+                if ptrA[o] != ptrB[o] || ptrA[o + 1] != ptrB[o + 1] || ptrA[o + 2] != ptrB[o + 2] {
+                    immDiff += 1
+                }
+            }
+        }
+        XCTAssertEqual(immDiff, 0, "0.0s strobe delay must render 100% theme-independent Pure Nitro on the first active frame")
+
+        // 5. Custom delays (0.8s and 3.0s) honor configured pre-strobe hold before entering Stage 2 dissolve
+        let fxShort = NitroOverlayFXState()
+        var delaySnap = TelemetrySnapshot(
+            speedKmh: 52.0, longitudinalG: 0.22, vehiclePowerWatts: 1800.0,
+            timestamp: Date(timeIntervalSince1970: 1_700_002_000.0), isSimulated: false
+        )
+        delaySnap.nitro = NitroReading(strobeDelaySec: 0.8)
+        stepNitroOverlayFX(fx: fxShort, s: delaySnap, themeKey: "cyber")
+
+        delaySnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 90.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 0.8
+        )
+        for step in 1...10 { // +0.50s < 0.8s -> still Stage 1 strobe
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_002_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxShort, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxShort.strobeMix, 1.0, accuracy: 1e-6, "At 0.5s with 0.8s delay, must still be in Stage 1 strobe")
+        XCTAssertEqual(fxShort.takeoverMix, 0.0, accuracy: 1e-6)
+
+        for step in 11...25 { // +1.25s -> inside Stage 2 dissolve (0.45s past 0.8s)
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_002_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxShort, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertGreaterThan(fxShort.takeoverMix, 0.4, "Past 0.8s delay, must dissolve into Pure Nitro")
+
+        let fxLong = NitroOverlayFXState()
+        delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_003_000.0)
+        delaySnap.nitro = NitroReading(strobeDelaySec: 3.0)
+        stepNitroOverlayFX(fx: fxLong, s: delaySnap, themeKey: "cyber")
+        delaySnap.nitro = NitroReading(
+            isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+            levelPercent: 90.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 3.0
+        )
+        for step in 1...50 { // +2.50s < 3.0s -> still Stage 1 strobe
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_003_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxLong, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxLong.strobeMix, 1.0, accuracy: 1e-6, "At 2.5s with 3.0s delay, must still be in Stage 1 strobe")
+        XCTAssertEqual(fxLong.takeoverMix, 0.0, accuracy: 1e-6)
+
+        for step in 51...80 { // +4.00s > 3.72s -> Stage 3 steady Pure Nitro
+            delaySnap.timestamp = Date(timeIntervalSince1970: 1_700_003_000.0 + Double(step) * 0.05)
+            stepNitroOverlayFX(fx: fxLong, s: delaySnap, themeKey: "cyber")
+        }
+        XCTAssertEqual(fxLong.takeoverMix, 1.0, accuracy: 1e-6, "Past 3.0s + 0.72s dissolve, must lock at 100% Pure Nitro")
+        XCTAssertEqual(fxLong.strobeMix, 0.0, accuracy: 1e-6)
+    }
+
     func testLingBoControllerProtocolBondingAdaptivePollAndReverseSpeed() throws {
         // 1. Checksum & request frame byte-exact verification
         XCTAssertTrue(LingBoChecksum.isValidFrame(Array(LingBoBLEConstants.readParamSlotPacket)))
@@ -5601,12 +6068,67 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(a8Tel.phaseACurrentAmps ?? 0, 112.5, accuracy: 0.05)
         XCTAssertEqual(a8Tel.brakeActive, true)
 
-        // Passive A8 mode must NOT keep polling once valid frames are flowing
-        let passivePlan = a8Driver.nextReadOnlyFrames(
+        // Active A8 mode MUST poll `a8RealtimePacket` (`A8 02 01 24 01 1B 8C 95`) every 80 ms!
+        XCTAssertEqual(APTBLEConstants.a8InitPacket, Data([0xA8, 0x02, 0x01, 0x22, 0x0A, 0x2A, 0x95, 0x8A]))
+        XCTAssertEqual(APTBLEConstants.a8RealtimePacket, Data([0xA8, 0x02, 0x01, 0x24, 0x01, 0x1B, 0x8C, 0x95]))
+        let activePlan = a8Driver.nextReadOnlyFrames(
             uptime: 31.0, connectedAtUptime: 29.0, lastValidFrameUptime: 30.0,
-            lastWriteUptime: 29.0, currentTelemetry: a8Tel, config: a8Cfg
+            lastWriteUptime: 30.90, currentTelemetry: a8Tel, config: a8Cfg
         )
-        XCTAssertTrue(passivePlan.frames.isEmpty)
+        XCTAssertEqual(activePlan.frames.first?.data, APTBLEConstants.a8RealtimePacket)
+        let throttledPlan = a8Driver.nextReadOnlyFrames(
+            uptime: 30.95, connectedAtUptime: 29.0, lastValidFrameUptime: 30.0,
+            lastWriteUptime: 30.90, currentTelemetry: a8Tel, config: a8Cfg
+        )
+        XCTAssertTrue(throttledPlan.frames.isEmpty)
+
+        // Binary A8 `24 01 1B` 30-byte payload (with embedded 0xA8 byte: 42.4V = 0x01A8) split across 20B BLE chunks
+        let binA8Frame = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes: [0x24, 0x01, 0x1B],
+            littleEndian: false,
+            voltageVolts: 42.4,
+            busCurrentAmps: 25.0,
+            rpm: 500,
+            mosTempC: 41,
+            motorTempC: 56,
+            phasePeakAmps: 68.5,
+            throttleVolts: 1.85,
+            gear: 3,
+            statusBits: (1 << 4)
+        )
+        let binA8Driver = APTControllerDriver(kind: .aptA8)
+        var binA8Tel = ExternalControllerTelemetry()
+        _ = binA8Driver.ingestNotification(binA8Frame.prefix(20), into: &binA8Tel, config: a8Cfg, now: now, uptime: 32.0)
+        XCTAssertNil(binA8Tel.speedKmh)
+        let binA8Res = binA8Driver.ingestNotification(binA8Frame.dropFirst(20), into: &binA8Tel, config: a8Cfg, now: now, uptime: 32.05)
+        XCTAssertTrue(binA8Res.speedUpdated)
+        XCTAssertEqual(binA8Tel.packVoltageVolts ?? 0, 42.4, accuracy: 0.05)
+        XCTAssertEqual(binA8Tel.lineCurrentAmps ?? 0, 25.0, accuracy: 0.05)
+        XCTAssertEqual(binA8Tel.speedKmh ?? 0, 500.0 * 1.42 * 60.0 / 1000.0, accuracy: 0.02)
+        XCTAssertEqual(binA8Tel.phaseACurrentAmps ?? 0, 68.5, accuracy: 0.05)
+        XCTAssertEqual(binA8Tel.gear, 3)
+        XCTAssertEqual(binA8Tel.brakeActive, true)
+
+        // Parked 72V scooter tie-break: 77.0V (0x0302) / 0A / 0RPM withholds first 2 frames then resolves BE on 3rd frame
+        let parkedBE = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+            prefixBytes: [0x24, 0x01, 0x1B],
+            littleEndian: false,
+            voltageVolts: 77.0,
+            busCurrentAmps: 0.0,
+            rpm: 0,
+            mosTempC: 28,
+            motorTempC: 30,
+            phasePeakAmps: 0.0,
+            throttleVolts: 0.0
+        )
+        let parkedDriver = APTControllerDriver(kind: .aptA8)
+        var parkedTel = ExternalControllerTelemetry()
+        XCTAssertFalse(parkedDriver.ingestNotification(parkedBE, into: &parkedTel, config: a8Cfg, now: now, uptime: 40.0).speedUpdated)
+        XCTAssertFalse(parkedDriver.ingestNotification(parkedBE, into: &parkedTel, config: a8Cfg, now: now, uptime: 40.08).speedUpdated)
+        let parkedThird = parkedDriver.ingestNotification(parkedBE, into: &parkedTel, config: a8Cfg, now: now, uptime: 40.16)
+        XCTAssertTrue(parkedThird.speedUpdated)
+        XCTAssertEqual(parkedTel.packVoltageVolts ?? 0, 77.0, accuracy: 0.05)
+        XCTAssertEqual(parkedTel.speedKmh ?? -1, 0.0, accuracy: 0.01)
 
         // 4. Discovery matching & Ninebot NUS isolation
         let lbDev = BLEDiscoveredDevice(id: "lb", name: "LingBo_72182", rssi: -62, advertisesNUS: false, advertisedServiceUUIDs: ["FFF0"])
@@ -5959,12 +6481,13 @@ final class NinebotDashCoreTests: XCTestCase {
         staleClient.disconnect()
         staleClient.syncBarrier()
 
-        // Repro #7 & #11: Zero Ninebot NUS UUID in APT/LingBo profiles + exact 20ms binary APT tick for 100ms/120ms
+        // Repro #7 & #11: Zero Ninebot NUS UUID in APT/LingBo/Suniu profiles + exact 20ms APT tick for 80ms/100ms/120ms
         XCTAssertFalse(APTBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
         XCTAssertFalse(LingBoBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
+        XCTAssertFalse(SuniuBLEConstants.fallbackServiceUUIDs.contains(NinebotNUSConstants.serviceUUID))
         XCTAssertEqual(APTControllerDriver(kind: .aptLegacy).preferredTickIntervalSec, 0.02, accuracy: 0.001)
         XCTAssertEqual(APTControllerDriver(kind: .aptAusi).preferredTickIntervalSec, 0.02, accuracy: 0.001)
-        XCTAssertEqual(APTControllerDriver(kind: .aptA8).preferredTickIntervalSec, 0.25, accuracy: 0.001)
+        XCTAssertEqual(APTControllerDriver(kind: .aptA8).preferredTickIntervalSec, 0.02, accuracy: 0.001)
 
         // --- Codex Round-3 Repro Regression Guards ---
 
@@ -6498,5 +7021,435 @@ final class NinebotDashCoreTests: XCTestCase {
         standbyCtrlClient.disconnect()
         standbyCtrlClient.syncBarrier()
     }
+
+    func testDiagnosticLogStoreCachesPerEntryRedactionAndPreservesRawMode() {
+        let store = DiagnosticLogStore(maxEntries: 1200)
+        for i in 0..<1200 {
+            store.append("SN=23DFB2625J0862 MAC=FD:CC:11:22:33:C0 IP=192.168.1.42 frame=\(i)", category: "BLE")
+        }
+        let redacted = store.allEntries(redacted: true)
+        XCTAssertEqual(redacted.count, 1200)
+        XCTAssertTrue(redacted[0].contains("SN=23D***62"))
+        XCTAssertTrue(redacted[0].contains("FD:CC:**:**:**:C0"))
+        XCTAssertTrue(redacted[0].contains("192.168.1.*"))
+
+        let unredacted = store.allEntries(redacted: false)
+        XCTAssertTrue(unredacted[0].contains("SN=23DFB2625J0862"))
+        XCTAssertTrue(unredacted[0].contains("192.168.1.42"))
+    }
+
+    // MARK: - Vehicle Gear Data Source (`DIS 0x01:0x09` + External Controller Priority + Frame Gate)
+
+    func testVehicleGearProfileDecodeMappingAndFreshness() throws {
+        // 1. Default profile & board override remap
+        var profile = NinebotVehicleProfile.defaultTwoWheeler
+        XCTAssertEqual(profile.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+        XCTAssertEqual(NinebotVehicleProfile.scooterGT3.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+        XCTAssertEqual(profile.spec(for: .gear), NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+
+        profile.applyBoardOverrides(ble: 0x04, dis: 0x11, vcu: 0x09, tft: 0x23)
+        XCTAssertEqual(profile.gearReg.board, 0x11)
+        XCTAssertEqual(profile.gearReg.register, 0x09)
+
+        // Codable backward-compat: legacy JSON without `gearReg` decodes cleanly to DIS:0x09
+        let legacyJSON = """
+        {"preset":"mainstream_2w","bleBoard":4,"disBoard":1,"vcuBoard":9,"tftBoard":35}
+        """.data(using: .utf8)!
+        let decodedLegacy = try JSONDecoder().decode(NinebotVehicleProfile.self, from: legacyJSON)
+        XCTAssertEqual(decodedLegacy.gearReg, NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2))
+
+        // 2. Payload decode & sentinel rejection
+        var tel = VehicleBLETelemetry()
+        XCTAssertFalse(tel.gearReading.hasData)
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x05, 0x00]), for: .gear, uptime: 100.0))
+        XCTAssertEqual(tel.gearRaw, 5)
+        XCTAssertEqual(tel.gearReading, VehicleGearReading(rawValue: 5, label: "X1", source: .ninebotBLE, isSamplePreview: false))
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x00]), for: .gear, uptime: 101.0))
+        XCTAssertEqual(tel.gearRaw, 0)
+        XCTAssertEqual(tel.gearReading.label, "A")
+
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x02, 0x00]), for: .gear, uptime: 102.0))
+        XCTAssertEqual(tel.gearReading.label, "D")
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x03, 0x00]), for: .gear, uptime: 103.0))
+        XCTAssertEqual(tel.gearReading.label, "S")
+        XCTAssertTrue(tel.applyDecodedPayload(Data([0x06, 0x00]), for: .gear, uptime: 104.0))
+        XCTAssertEqual(tel.gearReading.label, "X2")
+
+        // Reject invalid payloads (empty, >2B, 0xFFFF, non-zero high byte, >15)
+        XCTAssertFalse(tel.applyDecodedPayload(Data(), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x01, 0x00, 0x00]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x02, 0x01]), for: .gear, uptime: 105.0))
+        XCTAssertFalse(tel.applyDecodedPayload(Data([0x10, 0x00]), for: .gear, uptime: 105.0))
+
+        // 3. Freshness window (15s) & clear helpers
+        XCTAssertEqual(tel.freshReadings(at: 118.0).gearRaw, 6)
+        XCTAssertNil(tel.freshReadings(at: 119.5).gearRaw)
+
+        tel.clearField(.gear)
+        XCTAssertNil(tel.gearRaw)
+        XCTAssertFalse(tel.gearReading.hasData)
+
+        // 4. External controller labels & DemoRideSimulator emission
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(-1).label, "R")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(0).label, "N")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(3).label, "3")
+        XCTAssertFalse(VehicleGearReading.fromExternalControllerRaw(-2).hasData)
+
+        let sim = DemoRideSimulator()
+        let demoSnap = sim.advance(dt: 0.05, dashboardConnected: true)
+        XCTAssertTrue(demoSnap.vehicleGear.hasData)
+        XCTAssertEqual(demoSnap.vehicleGear.source, .demo)
+        XCTAssertTrue(demoSnap.vehicleGear.isSamplePreview)
+    }
+
+    func testVehicleGearBLEClientPollingTransitionLogsAndNitroCoexistence() throws {
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 280) // 28.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 950)  // 950 W
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 5)   // raw=5 -> X1
+        vehicle.setRegister(board: 0x01, register: 0x5E, uint16LE: 80 | (1 << 8)) // NOS 80% open
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.08,
+            pollIntervalSec: 0.01,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 60.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        let logsLock = NSLock()
+        var logs: [String] = []
+        client.onLog = { msg in
+            logsLock.withLock { logs.append(msg) }
+        }
+        client.setNitroPollingEnabled(true)
+        client.connect(
+            credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16),
+            profile: .defaultTwoWheeler
+        )
+
+        // Wait until speed, NOS (0x5E), and initial gear (0x09 = 5) all arrive together
+        let deadline1 = Date().addingTimeInterval(2.5)
+        while Date() < deadline1 {
+            let t = client.telemetry
+            if t.speedKmh != nil && t.nosPercent == 80 && t.nosOpen == true && t.gearRaw == 5 {
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 5)
+        XCTAssertEqual(client.telemetry.gearReading.label, "X1")
+        XCTAssertEqual(client.telemetry.nosPercent, 80)
+        XCTAssertEqual(client.telemetry.nosOpen, true)
+
+        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!)
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)
+        let deadline2 = Date().addingTimeInterval(2.0)
+        while Date() < deadline2 && client.telemetry.gearRaw != 3 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 3)
+        XCTAssertEqual(client.telemetry.gearReading.label, "S")
+
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 0)
+        let deadline3 = Date().addingTimeInterval(2.0)
+        while Date() < deadline3 && client.telemetry.gearRaw != 0 {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 0)
+        XCTAssertEqual(client.telemetry.gearReading.label, "A")
+
+        let capturedLogs = logsLock.withLock { logs }
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位切换 (0x01:0x09)：raw=5(X1) -> raw=3(S)") })
+        XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位切换 (0x01:0x09)：raw=3(S) -> raw=0(A)") })
+
+        client.disconnect()
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.gearRaw)
+    }
+
+    func testVehicleGearArbiterPriorityAndParkedFrameGate() {
+        var nb = VehicleBLETelemetry()
+        XCTAssertTrue(nb.applyDecodedPayload(Data([0x02, 0x00]), for: .gear, uptime: 50.0))
+
+        var history: [Double] = []
+        var lastHistory = 0.0
+        let nbOnly = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: false,
+            useControllerSpeed: false,
+            controllerConnected: false,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.rawValue, 2)
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(nbOnly.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online WITHOUT gear falls back to Ninebot BLE gear
+        let ctrlNoGear = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ExternalControllerTelemetry(),
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.label, "D")
+        XCTAssertEqual(ctrlNoGear.snapshot.vehicleGear.source, .ninebotBLE)
+
+        // External controller online WITH valid gear takes priority
+        var ext = ExternalControllerTelemetry()
+        ext.gear = 4
+        let ctrlWins = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot: TelemetrySnapshot(),
+            nowUptime: 51.0,
+            preferNinebotBLE: true,
+            ninebotConnected: true,
+            ninebotTelemetry: nb,
+            ninebotSpeedHz: 6.0,
+            controllerEnabled: true,
+            useControllerSpeed: true,
+            controllerConnected: true,
+            controllerTelemetry: ext,
+            controllerSpeedHz: 10.0,
+            speedHistory: &history,
+            lastHistoryUptime: &lastHistory
+        )
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.rawValue, 4)
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.label, "4")
+        XCTAssertEqual(ctrlWins.snapshot.vehicleGear.source, .externalController)
+
+        // Frame gate must immediately emit AND hold full FPS for 0.90s on a parked gear transition
+        let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0))
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1))
+        parked.vehicleGear = VehicleGearReading.fromNinebotRaw(5)
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15))
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.20), "Parked gear-shift animation must keep full FPS at +50ms")
+        XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.95), "Parked gear-shift animation must keep full FPS at +800ms")
+        XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 11.10), "Frame gate returns to idle throttle once 0.90s gear transition finishes")
+
+        // ReactiveThemeState gear-shift animation bus (upshift +1, progress/pulse decay, downshift -1)
+        let rxState = ReactiveThemeState()
+        let pfx = PowerFXState()
+        let t0 = Date(timeIntervalSince1970: 1_700_000_500.0)
+        let renderer = DashboardRenderer()
+        let snapD = TelemetrySnapshot(speedKmh: 0, timestamp: t0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertNotNil(renderer.renderPixelBuffer(snapshot: snapD, theme: .cyberSport, screenProfile: .fiveInch))
+        // Drive ReactiveThemeState directly through a fake canvas-free frame via a tiny stub? Use beginReactiveThemeFrame via renderer?
+        // Actually we can inspect via a minimal DashCanvas spy or directly render; let's verify ReactiveThemeState via a stub canvas!
+        let stubCanvas = StubGearDashCanvas()
+        let ctx0 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapD)
+        XCTAssertTrue(ctx0.signals.hasVehicleGear)
+        XCTAssertEqual(ctx0.effectiveGear.label, "D")
+        XCTAssertEqual(ctx0.fx.gearMix, 1.0, accuracy: 0.001)
+        XCTAssertEqual(ctx0.fx.gearShiftProgress, 1.0, accuracy: 0.001)
+
+        // Shift D(2) -> X1(5) at t0 + 0.05s
+        let snapX1 = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.05), vehicleGear: VehicleGearReading.fromNinebotRaw(5))
+        let ctx1 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapX1)
+        let pulse1 = ctx1.fx.gearShiftPulse
+        XCTAssertEqual(ctx1.fx.previousGearLabel, "D")
+        XCTAssertEqual(ctx1.fx.activeGearLabel, "X1")
+        XCTAssertEqual(ctx1.fx.gearShiftDirection, 1)
+        XCTAssertGreaterThan(pulse1, 0.70)
+        XCTAssertLessThan(ctx1.fx.gearShiftProgress, 0.20)
+
+        // Advance +0.30s -> progress mid-flight, pulse decaying
+        let snapX1Mid = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.35), vehicleGear: VehicleGearReading.fromNinebotRaw(5))
+        let ctx2 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapX1Mid)
+        XCTAssertGreaterThan(ctx2.fx.gearShiftProgress, 0.50)
+        XCTAssertLessThan(ctx2.fx.gearShiftProgress, 0.80)
+        XCTAssertLessThan(ctx2.fx.gearShiftPulse, pulse1)
+
+        // Downshift X1(5) -> A(0) at t0 + 0.45s
+        let snapA = TelemetrySnapshot(speedKmh: 0, timestamp: t0.addingTimeInterval(0.45), vehicleGear: VehicleGearReading.fromNinebotRaw(0))
+        let ctx3 = beginReactiveThemeFrame(themeKey: "gear_test", canvas: stubCanvas, state: rxState, powerFX: pfx, s: snapA)
+        XCTAssertEqual(ctx3.fx.previousGearLabel, "X1")
+        XCTAssertEqual(ctx3.fx.activeGearLabel, "A")
+        XCTAssertEqual(ctx3.fx.gearShiftDirection, -1)
+    }
+
+    func testGialloThemeVirtualGearHysteresisRegenGpsAndClockFallbacks() throws {
+        let canvas = StubGearDashCanvas()
+        let t0 = Date(timeIntervalSinceReferenceDate: 50_000.0)
+
+        // 1. Snap at 650 W (stock Ninebot BLE without pack voltage): gear 1, ×100 W, TIME fallback, zero "—"
+        let rx1 = ReactiveThemeState()
+        let pfx1 = PowerFXState()
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: pfx1, reactiveFX: rx1,
+            s: TelemetrySnapshot(speedKmh: 48.0, tripDistanceKm: 5.2, telemetrySource: .vehicleBLE, vehiclePowerWatts: 650.0, vehicleBatteryPercent: 84, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("×100 W"))
+        XCTAssertTrue(canvas.recordedTexts.contains("1"))
+        XCTAssertTrue(canvas.recordedTexts.contains("BATTERY"))
+        XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 2. Hysteresis + mechanical shift kinematics: upshift whips back to 0 across multiple frames, then climbs smoothly
+        let rxHyst = ReactiveThemeState()
+        let pfxHyst = PowerFXState()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+            s: TelemetrySnapshot(speedKmh: 45.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 990.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1)
+        for step in 1...15 {
+            drawStudio4580012345Theme(
+                canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+                s: TelemetrySnapshot(speedKmh: 46.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1040.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * (1.0 / 30.0)))
+            )
+        }
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1, "1040 W is within +65 W upshift hysteresis band and must stay in gear 1")
+
+        var prevFrac = rxHyst.powerDialNeedleFrac
+        var touchedDialHeadOnUpshift = false
+        for step in 16...75 {
+            drawStudio4580012345Theme(
+                canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+                s: TelemetrySnapshot(speedKmh: 52.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1450.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * (1.0 / 30.0)))
+            )
+            XCTAssertLessThanOrEqual(abs(rxHyst.powerDialNeedleFrac - prevFrac), 0.221, "Needle must never teleport in 1 frame")
+            if rxHyst.virtualPowerGear == 2 && rxHyst.powerDialNeedleFrac <= 0.025 {
+                touchedDialHeadOnUpshift = true
+            }
+            prevFrac = rxHyst.powerDialNeedleFrac
+        }
+        XCTAssertEqual(rxHyst.virtualPowerGear, 2)
+        XCTAssertTrue(touchedDialHeadOnUpshift, "Upshift must whip needle back to dial head (0) before climbing")
+        XCTAssertGreaterThan(rxHyst.powerDialNeedleFrac, 0.35, "After returning to 0, needle must climb smoothly toward new gear reading")
+
+        // Downshift under active throttle (Gear 2 -> Gear 1: 1450 W -> 600 W) also whips back to 0 then climbs smoothly
+        var touchedDialHeadOnDownshift = false
+        for step in 76...140 {
+            drawStudio4580012345Theme(
+                canvas: canvas, powerFX: pfxHyst, reactiveFX: rxHyst,
+                s: TelemetrySnapshot(speedKmh: 38.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 600.0, vehicleBatteryPercent: 80, bleConnected: true, timestamp: t0.addingTimeInterval(Double(step) * (1.0 / 30.0)))
+            )
+            XCTAssertLessThanOrEqual(abs(rxHyst.powerDialNeedleFrac - prevFrac), 0.221)
+            if rxHyst.virtualPowerGear == 1 && rxHyst.powerDialNeedleFrac <= 0.025 {
+                touchedDialHeadOnDownshift = true
+            }
+            prevFrac = rxHyst.powerDialNeedleFrac
+        }
+        XCTAssertEqual(rxHyst.virtualPowerGear, 1)
+        XCTAssertTrue(touchedDialHeadOnDownshift, "Downshift must also snap needle back to dial head (0) before climbing")
+        XCTAssertGreaterThan(rxHyst.powerDialNeedleFrac, 0.45)
+
+        // 3. Regenerative braking (-420 W): needle rests at 0 while LCD shows REG
+        let rxRegen = ReactiveThemeState()
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: rxRegen,
+            s: TelemetrySnapshot(speedKmh: 36.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: -420.0, vehicleBatteryPercent: 79, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertEqual(rxRegen.powerDialNeedleFrac, 0.0, accuracy: 1e-6)
+        XCTAssertTrue(canvas.recordedTexts.contains("REG"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 3b. 60-second (1800 frames @ 30 FPS) DemoRideSimulator + DisplayTelemetryAnimator stress audit: zero 360-wrap or jumps
+        let sim = DemoRideSimulator()
+        let dispAnim = DisplayTelemetryAnimator()
+        let rxSim = ReactiveThemeState()
+        let pfxSim = PowerFXState()
+        var lastSimNeedle: Double?
+        for frame in 0..<1800 {
+            var rawSnap = sim.advance(dt: 1.0 / 30.0, dashboardConnected: true)
+            rawSnap.timestamp = t0.addingTimeInterval(Double(frame) * (1.0 / 30.0))
+            let animSnap = dispAnim.step(target: rawSnap, dt: 1.0 / 30.0)
+            drawStudio4580012345Theme(canvas: canvas, powerFX: pfxSim, reactiveFX: rxSim, s: animSnap)
+            XCTAssertGreaterThanOrEqual(rxSim.powerDialNeedleFrac, 0.0)
+            XCTAssertLessThanOrEqual(rxSim.powerDialNeedleFrac, 1.0)
+            if let prev = lastSimNeedle {
+                XCTAssertLessThanOrEqual(abs(rxSim.powerDialNeedleFrac - prev), 0.221, "Frame \(frame) exceeded mechanical slew limit")
+            }
+            lastSimNeedle = rxSim.powerDialNeedleFrac
+        }
+
+        // 4. Phone-only GPS+IMU mode: switches dial to ×0.1 G, sub-window to +0.28G, left top to MAX, right to TIME
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(),
+            s: TelemetrySnapshot(speedKmh: 44.0, maxSpeedKmh: 58.0, tripDistanceKm: 6.2, longitudinalG: 0.28, telemetrySource: .gpsIMU, vehiclePowerWatts: nil, bleConnected: false, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("×0.1 G"))
+        XCTAssertTrue(canvas.recordedTexts.contains("+0.28G"))
+        XCTAssertTrue(canvas.recordedTexts.contains("MAX"))
+        XCTAssertTrue(canvas.recordedTexts.contains("58 km/h"))
+        XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+
+        // 5. Smart BMS / Voltage mode: shows both VOLTAGE and TIME side by side
+        canvas.recordedTexts.removeAll()
+        drawStudio4580012345Theme(
+            canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(),
+            s: TelemetrySnapshot(speedKmh: 42.0, telemetrySource: .vehicleBLE, vehiclePowerWatts: 1350.0, vehicleBatteryPercent: 75, vehicleBatteryVoltage: 73.9, batterySourceKind: .smartBMS, bleConnected: true, timestamp: t0)
+        )
+        XCTAssertTrue(canvas.recordedTexts.contains("VOLTAGE"))
+        XCTAssertTrue(canvas.recordedTexts.contains("73.9V"))
+        XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
+        XCTAssertTrue(canvas.recordedTexts.contains("2"))
+        XCTAssertFalse(canvas.recordedTexts.contains("—"))
+    }
+}
+
+private final class StubGearDashCanvas: DashCanvas {
+    var screen: DashScreenProfile = .fiveInch
+    var recordedTexts: [String] = []
+    func save() {}
+    func restore() {}
+    func translate(dx: Double, dy: Double) {}
+    func scale(sx: Double, sy: Double) {}
+    func clipRect(rect: DashRect) {}
+    func clipPath(path: DashPath, evenOdd: Bool) {}
+    func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+    func clipOutKeepouts() {}
+    func clipOutNinebotKeepouts() {}
+    func setShadow(blur: Double, color: DashColor) {}
+    func clearShadow() {}
+    func fillRect(rect: DashRect, color: DashColor) {}
+    func fillPath(path: DashPath, color: DashColor) {}
+    func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+    func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+    func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+    func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+    func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+    func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+    func drawGlassCard(rect: DashRect) {}
+    func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+    func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+    func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+    func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+        recordedTexts.append(text)
+    }
+    func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {}
+    func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
 }
 #endif

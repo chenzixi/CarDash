@@ -55,7 +55,8 @@ data class BatterySettingsConfig(
     val voltagePlatform: BatteryVoltagePlatform = BatteryVoltagePlatform.AUTO_48_OR_72,
     val batteryChemistry: BatteryChemistry = BatteryChemistry.TERNARY_LITHIUM,
     val batteryCapacityAh: Double = 32.0,
-    val forceVoltageSimulation: Boolean = false
+    val forceVoltageSimulation: Boolean = false,
+    val preferIntegratedSOC: Boolean = false
 ) {
     fun normalized(): BatterySettingsConfig = copy(
         xiaohaBoundPrefix = xiaohaBoundPrefix?.trim()?.uppercase()?.takeIf { it.isNotEmpty() },
@@ -108,11 +109,14 @@ data class ResolvedBatteryState(
                     voltPart != null && pctPart != null -> "模拟 $pctPart ($voltPart)"
                     else -> "模拟 ${pctPart ?: "--"}"
                 }
-                BatterySourceKind.SMART_BMS -> when {
-                    voltPart != null && pctPart != null -> "BMS $pctPart | 电压 $voltPart"
-                    pctPart != null -> "BMS $pctPart"
-                    voltPart != null -> "BMS 电压 $voltPart"
-                    else -> "BMS --"
+                BatterySourceKind.SMART_BMS -> {
+                    val prefix = if (isEstimated) "BMS 估算" else "BMS"
+                    when {
+                        voltPart != null && pctPart != null -> "$prefix $pctPart | 电压 $voltPart"
+                        pctPart != null -> "$prefix $pctPart"
+                        voltPart != null -> "BMS 电压 $voltPart"
+                        else -> "BMS --"
+                    }
                 }
                 BatterySourceKind.XIAOHA_BLE -> when {
                     voltPart != null && pctPart != null -> "小哈 $pctPart | 电压 $voltPart"

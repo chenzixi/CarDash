@@ -50,6 +50,9 @@ data class PreviewStatusPayload(
     val rearTireBar: Double? = null,
     val frontTireTempC: Double? = null,
     val rearTireTempC: Double? = null,
+    val vehicleGearLabel: String? = null,
+    val vehicleGearRaw: Int? = null,
+    val vehicleGearSource: String = "none",
     val bleConnected: Boolean = false,
     val telemetrySource: String = "gps_imu",
     val ninebotRunning: Boolean = false,
@@ -71,7 +74,9 @@ data class PreviewStatusPayload(
         val rBar = rearTireBar?.let { String.format(Locale.US, "%.2f", it) } ?: "null"
         val fTmp = frontTireTempC?.let { String.format(Locale.US, "%.1f", it) } ?: "null"
         val rTmp = rearTireTempC?.let { String.format(Locale.US, "%.1f", it) } ?: "null"
-        return buildString(520) {
+        val gearLabelJson = vehicleGearLabel?.let { "\"${esc(it)}\"" } ?: "null"
+        val gearRawJson = vehicleGearRaw?.toString() ?: "null"
+        return buildString(560) {
             append('{')
             append("\"theme\":\"").append(esc(theme)).append("\",")
             append("\"demoMode\":").append(demoMode).append(',')
@@ -94,6 +99,9 @@ data class PreviewStatusPayload(
             append("\"rearTireBar\":").append(rBar).append(',')
             append("\"frontTireTempC\":").append(fTmp).append(',')
             append("\"rearTireTempC\":").append(rTmp).append(',')
+            append("\"vehicleGearLabel\":").append(gearLabelJson).append(',')
+            append("\"vehicleGearRaw\":").append(gearRawJson).append(',')
+            append("\"vehicleGearSource\":\"").append(esc(vehicleGearSource)).append("\",")
             append("\"bleConnected\":").append(bleConnected).append(',')
             append("\"telemetrySource\":\"").append(esc(telemetrySource)).append("\",")
             append("\"ninebotRunning\":").append(ninebotRunning).append(',')

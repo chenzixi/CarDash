@@ -530,6 +530,7 @@ fun MainScreen(
             onNitroSensitivityChange = { runtime.setNitroSensitivity(it) },
             onNitroCooldownChange = { runtime.setNitroAlgorithmCooldownEnabled(it) },
             onNitroColorChange = { runtime.setNitroColorPreset(it) },
+            onNitroStrobeDelayChange = { runtime.setNitroStrobeDelaySec(it) },
             onToggleHttpPreview = { runtime.setPreviewServerEnabled(it) },
             onCopyHttpPreviewUrl = { onCopyText("预览地址", state.httpPreviewUrl) },
             onOpenHttpPreviewLocal = { onOpenUrl("http://127.0.0.1:${state.activeHttpPort}") },
@@ -1250,7 +1251,7 @@ private fun LiveTelemetrySection(state: DashboardUiState) {
             }
             MetricTile("车速", d.speedKmh?.let { String.format(Locale.US, "%.1f", it) } ?: "--", Modifier.weight(1f), unit = "km/h", accent = DashColors.Cyan)
             MetricTile("功率", pv, Modifier.weight(1f), unit = pu)
-            MetricTile("电量", bv, Modifier.weight(1f), unit = bu, accent = DashColors.Green)
+            MetricTile(if (battery.isEstimated) "电量(估)" else "电量", bv, Modifier.weight(1f), unit = bu, accent = DashColors.Green)
             MetricTile("续航", rangeVal?.let { String.format(Locale.US, "%.1f", it) } ?: "--", Modifier.weight(1f), unit = "km")
         } else {
             val t = state.controllerTelemetry
@@ -1473,6 +1474,11 @@ private fun BatteryRow(state: DashboardUiState, onOpen: () -> Unit) {
         title = "电量与电压",
         subtitle = subtitle,
         subtitleColor = color,
+        titleBadge = if (battery.isEstimated) {
+            { Pill("估算", DashColors.Amber) }
+        } else {
+            null
+        },
         icon = Icons.Default.BatteryChargingFull,
         iconTint = DashColors.Green,
         onClick = onOpen

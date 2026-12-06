@@ -167,6 +167,9 @@ class AndroidKeystoreCredentialStore(
         c.preferredDeviceAddress?.let { put("preferredDeviceAddress", it) }
         c.preferredDeviceName?.let { put("preferredDeviceName", it) }
         c.advertisedSNLength?.takeIf { it in 1..64 }?.let { put("advertisedSNLength", it) }
+        c.issuedAtEpochSec?.let { put("issuedAtEpochSec", it) }
+        c.validityDurationRaw?.let { put("validityDurationRaw", it) }
+        c.refreshWindowMinutes?.let { put("refreshWindowMinutes", it) }
     }.toString()
 
     private fun decodeCredentialsJson(json: String): NinebotBLECredentials {
@@ -177,13 +180,19 @@ class AndroidKeystoreCredentialStore(
         } else {
             null
         }
+        fun optDoubleOrNull(key: String): Double? =
+            if (o.has(key) && !o.isNull(key)) o.optDouble(key).takeIf { !it.isNaN() } else null
+
         return NinebotBLECredentials(
             sn = o.getString("sn"),
             bleKeyHex = o.getString("bleKeyHex"),
             protocolKind = proto,
             preferredDeviceAddress = o.optString("preferredDeviceAddress").takeIf { it.isNotEmpty() },
             preferredDeviceName = o.optString("preferredDeviceName").takeIf { it.isNotEmpty() },
-            advertisedSNLength = advSnLen
+            advertisedSNLength = advSnLen,
+            issuedAtEpochSec = optDoubleOrNull("issuedAtEpochSec"),
+            validityDurationRaw = optDoubleOrNull("validityDurationRaw"),
+            refreshWindowMinutes = optDoubleOrNull("refreshWindowMinutes")
         )
     }
 
@@ -218,6 +227,7 @@ class AndroidKeystoreCredentialStore(
             put("disStatus", regJson(p.disStatusReg))
             put("mainPower", regJson(p.mainPowerReg))
             put("nos", regJson(p.nosReg))
+            put("gear", regJson(p.gearReg))
         }.toString()
     }
 
@@ -258,7 +268,8 @@ class AndroidKeystoreCredentialStore(
             tirePressureReg = readReg("tires", ble, 0x8A, com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading.PAYLOAD_LENGTH),
             disStatusReg = readReg("disStatus", dis, 0xB2),
             mainPowerReg = readReg("mainPower", vcu, 0x03),
-            nosReg = readReg("nos", dis, 0x5E)
+            nosReg = readReg("nos", dis, 0x5E),
+            gearReg = readReg("gear", dis, 0x09)
         )
     }
 }

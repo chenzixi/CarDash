@@ -98,7 +98,7 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
         dashCanvas.bind(rawCanvas, screenProfile)
 
         stepNitroOverlayFX(nitroFX, snapshot, theme.rawValue)
-        val nitroFullyOpaque = nitroFX.takeoverMix >= 0.998
+        val nitroFullyOpaque = nitroFX.takeoverMix >= 0.645
         if (!nitroFullyOpaque) {
             val needsZeehoViewport = screenProfile.id == DashScreenProfile.ZEEHO_SIX_TWO_INCH.id
             val needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != WIDTH || renderH != HEIGHT)

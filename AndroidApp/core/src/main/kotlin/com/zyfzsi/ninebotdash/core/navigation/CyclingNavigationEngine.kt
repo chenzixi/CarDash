@@ -17,7 +17,8 @@ import kotlin.math.sin
 data class NavigationTileAlignment(
     val zoom: Int,
     val centerWorldPx: GeoCoordMath.MercatorPixel,
-    val token: Int
+    val token: Int,
+    val tileSizePx: Int = 512
 )
 
 /**
@@ -395,13 +396,16 @@ class CyclingNavigationEngine {
         )
         val turnVertexIdx = stepEndVertexIndex[activeStepIdx]
         val turnPt = projectMercatorPoint(flattened[turnVertexIdx].point, cameraWorld, projZoom, effectiveScale, cameraHeading)
-        val hasTurnPt = abs(turnPt.x) <= 135.0 && abs(turnPt.y) <= 185.0 && status != NavigationStatus.ARRIVED
+        val isFullScreenTile = (tileAlignment?.tileSizePx ?: 512) >= 900
+        val turnBoundX = if (isFullScreenTile) 460.0 else 135.0
+        val turnBoundY = if (isFullScreenTile) 420.0 else 185.0
+        val hasTurnPt = abs(turnPt.x) <= turnBoundX && abs(turnPt.y) <= turnBoundY && status != NavigationStatus.ARRIVED
 
         val destPt = projectMercatorPoint(route.destination, cameraWorld, projZoom, effectiveScale, cameraHeading)
-        val hasDestPt = abs(destPt.x) <= 135.0 && abs(destPt.y) <= 185.0
+        val hasDestPt = abs(destPt.x) <= turnBoundX && abs(destPt.y) <= turnBoundY
 
         val tileProj = if (simpleMode) {
-            TileProj(false, 0.0, 0.0, 1.0, 0)
+            TileProj(false, 0.0, 0.0, 1.0, 512.0, 0)
         } else {
             computeTileProjection(cameraWorld, effectiveScale, tileAlignment)
         }
@@ -422,6 +426,7 @@ class CyclingNavigationEngine {
             mapBackdropOffsetX = tileProj.offX,
             mapBackdropOffsetY = tileProj.offY,
             mapBackdropScale = tileProj.scale,
+            mapBackdropTilePx = tileProj.tilePx,
             mapBackdropToken = tileProj.token,
             mapHeadingDeg = cameraHeading,
             mapScaleMetersPerPx = effectiveMpp,
@@ -448,6 +453,7 @@ class CyclingNavigationEngine {
         val offX: Double,
         val offY: Double,
         val scale: Double,
+        val tilePx: Double,
         val token: Int
     )
 
@@ -564,8 +570,8 @@ class CyclingNavigationEngine {
     ): Pair<List<NavigationMapPoint>, List<NavigationMapPoint>> {
         if (flattened.isEmpty()) return emptyList<NavigationMapPoint>() to emptyList()
 
-        val backLimitMeters = 100.0
-        val aheadLimitMeters = max(360.0, effectiveMetersPerPx * 240.0)
+        val backLimitMeters = 180.0
+        val aheadLimitMeters = max(560.0, effectiveMetersPerPx * 340.0)
         val safeIdx = min(matchedIndex, flattened.size - 1)
         val baseCum = flattened[safeIdx].cumulativeMeters
 
@@ -601,7 +607,7 @@ class CyclingNavigationEngine {
                 }
             }
             upcoming.add(p)
-            if ((flattened[idx].cumulativeMeters - baseCum) > aheadLimitMeters || upcoming.size >= 72) {
+            if ((flattened[idx].cumulativeMeters - baseCum) > aheadLimitMeters || upcoming.size >= 96) {
                 break
             }
             idx++
@@ -614,15 +620,17 @@ class CyclingNavigationEngine {
         effectiveScale: Double,
         tileAlignment: NavigationTileAlignment?
     ): TileProj {
-        val tile = tileAlignment ?: return TileProj(false, 0.0, 0.0, 1.0, 0)
+        val tile = tileAlignment ?: return TileProj(false, 0.0, 0.0, 1.0, 512.0, 0)
+        val safeTilePx = max(256, tile.tileSizePx).toDouble()
+        val halfTilePx = safeTilePx * 0.5
         val offX = cameraWorld.x - tile.centerWorldPx.x
         val offY = cameraWorld.y - tile.centerWorldPx.y
-        val maxReachSrcPx = 198.0 / max(0.65, effectiveScale)
-        val maxAllowedOffset = max(96.0, 256.0 - maxReachSrcPx * 0.55)
+        val maxReachSrcPx = (if (safeTilePx >= 900.0) 340.0 else 198.0) / max(0.65, effectiveScale)
+        val maxAllowedOffset = max(96.0, halfTilePx - maxReachSrcPx * 0.55)
         if (abs(offX) > maxAllowedOffset || abs(offY) > maxAllowedOffset) {
-            return TileProj(false, 0.0, 0.0, 1.0, 0)
+            return TileProj(false, 0.0, 0.0, 1.0, safeTilePx, 0)
         }
-        return TileProj(true, offX, offY, effectiveScale, tile.token)
+        return TileProj(true, offX, offY, effectiveScale, safeTilePx, tile.token)
     }
 
     private fun makeIdleOrFreeRideHudLocked(
@@ -652,7 +660,7 @@ class CyclingNavigationEngine {
             tileProj = computeTileProjection(camWorld, effScale, tileAlignment)
         } else {
             effectiveMpp = smoothedMetersPerPx
-            tileProj = TileProj(false, 0.0, 0.0, 1.0, 0)
+            tileProj = TileProj(false, 0.0, 0.0, 1.0, 512.0, 0)
         }
         return NavigationHUDState(
             status = overrideStatus,
@@ -664,6 +672,7 @@ class CyclingNavigationEngine {
             mapBackdropOffsetX = tileProj.offX,
             mapBackdropOffsetY = tileProj.offY,
             mapBackdropScale = tileProj.scale,
+            mapBackdropTilePx = tileProj.tilePx,
             mapBackdropToken = tileProj.token,
             mapHeadingDeg = smoothedHeadingDeg,
             mapScaleMetersPerPx = effectiveMpp,

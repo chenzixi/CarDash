@@ -28,7 +28,8 @@ enum class NitroTriggerMode(val rawValue: String, val displayName: String, val s
 enum class NitroSensitivity(val rawValue: String, val displayName: String, val shortLabel: String) {
     CONSERVATIVE("conservative", "轻度（满把触发）", "轻度"),
     STANDARD("standard", "标准", "标准"),
-    AGGRESSIVE("aggressive", "激进（灵敏）", "激进");
+    AGGRESSIVE("aggressive", "激进（灵敏）", "激进"),
+    REALTIME("realtime", "实时（只要加速即触发）", "实时");
 
     companion object {
         fun fromRaw(raw: String?): NitroSensitivity {
@@ -69,9 +70,13 @@ data class NitroBoostConfig(
     val mode: NitroTriggerMode = NitroTriggerMode.AUTO,
     val sensitivity: NitroSensitivity = NitroSensitivity.STANDARD,
     val algorithmCooldownEnabled: Boolean = true,
-    val colorPreset: NitroColorPreset = NitroColorPreset.PURPLE
+    val colorPreset: NitroColorPreset = NitroColorPreset.PURPLE,
+    val strobeDelaySec: Double = DEFAULT_STROBE_DELAY_SEC
 ) {
     companion object {
+        const val MIN_STROBE_DELAY_SEC = 0.0
+        const val MAX_STROBE_DELAY_SEC = 3.0
+        const val DEFAULT_STROBE_DELAY_SEC = 2.0
         val DEFAULT = NitroBoostConfig()
     }
 }
@@ -182,12 +187,16 @@ class NitroBoostEngine {
         }
 
         val colorKey = config.colorPreset.rawValue
+        val strobeDelay = config.strobeDelaySec.coerceIn(
+            NitroBoostConfig.MIN_STROBE_DELAY_SEC,
+            NitroBoostConfig.MAX_STROBE_DELAY_SEC
+        )
         if (!config.enabled) {
             factoryAccelerating = false
             algoActive = false
             triggerHoldSec = 0.0
             holdDropGraceSec = 0.0
-            return NitroReading(colorId = colorKey)
+            return NitroReading(colorId = colorKey, strobeDelaySec = strobeDelay)
         }
 
         val clampedDt = min(max(dt, 0.001), 0.25)
@@ -227,7 +236,8 @@ class NitroBoostEngine {
                 levelPercent = 0.0,
                 intensity = 0.0,
                 isFactorySource = true,
-                colorId = colorKey
+                colorId = colorKey,
+                strobeDelaySec = strobeDelay
             )
         }
 
@@ -256,7 +266,7 @@ class NitroBoostEngine {
                 nosPercent = factoryNosPercent,
                 nosOpen = factoryNosOpen,
                 nosUpdatedUptime = factoryNosUpdatedUptime
-            ).copy(colorId = colorKey)
+            ).copy(colorId = colorKey, strobeDelaySec = strobeDelay)
         }
 
         return stepAlgorithm(
@@ -267,7 +277,7 @@ class NitroBoostEngine {
             longitudinalG = longitudinalG,
             nominalVoltage = batteryNominalVoltage,
             voltageVolts = batteryVoltageVolts
-        ).copy(colorId = colorKey)
+        ).copy(colorId = colorKey, strobeDelaySec = strobeDelay)
     }
 
     private fun resetFactoryState() {
@@ -372,19 +382,25 @@ class NitroBoostEngine {
         )
     }
 
-    private fun exitAlgoBurst(depleted: Boolean, cooldownEnabled: Boolean) {
+    private fun exitAlgoBurst(depleted: Boolean, cooldownEnabled: Boolean, isRealtime: Boolean) {
         algoActive = false
         triggerHoldSec = 0.0
         holdDropGraceSec = 0.0
         if (cooldownEnabled) {
-            rechargeDelayRemainingSec = RECHARGE_DELAY_SEC
-            reigniteCooldownRemainingSec = POST_BURST_COOLDOWN_SEC
-            if (depleted || virtualTankPercent < UNLOCK_THRESHOLD_PERCENT) {
+            val locked = depleted || virtualTankPercent < UNLOCK_THRESHOLD_PERCENT
+            if (isRealtime && !locked) {
+                rechargeDelayRemainingSec = 0.5
+                reigniteCooldownRemainingSec = 0.35
+            } else {
+                rechargeDelayRemainingSec = RECHARGE_DELAY_SEC
+                reigniteCooldownRemainingSec = POST_BURST_COOLDOWN_SEC
+            }
+            if (locked) {
                 algoCooldownLocked = true
             }
         } else {
             rechargeDelayRemainingSec = 0.0
-            reigniteCooldownRemainingSec = UNLIMITED_REFRACTORY_SEC
+            reigniteCooldownRemainingSec = if (isRealtime) 0.0 else UNLIMITED_REFRACTORY_SEC
             algoCooldownLocked = false
         }
     }
@@ -425,6 +441,7 @@ class NitroBoostEngine {
 
         val effectiveRefPower = max(voltageFloor, learnedPeakWatts)
 
+        val isRealtime = (config.sensitivity == NitroSensitivity.REALTIME)
         val entryPowerRatio: Double
         val holdPowerRatio: Double
         val entryMinAccelForPower: Double
@@ -432,6 +449,14 @@ class NitroBoostEngine {
         val entryAccel: Double
         val debounceSec: Double
         when (config.sensitivity) {
+            NitroSensitivity.REALTIME -> {
+                entryPowerRatio = 0.0
+                holdPowerRatio = 0.0
+                entryMinAccelForPower = 0.65
+                entryG = 0.06
+                entryAccel = 0.90
+                debounceSec = 0.0
+            }
             NitroSensitivity.AGGRESSIVE -> {
                 entryPowerRatio = 0.74
                 holdPowerRatio = 0.45
@@ -458,18 +483,19 @@ class NitroBoostEngine {
             }
         }
 
+        val minActiveSpeed = if (isRealtime) 3.0 else 6.0
         val brakingOrStopped: Boolean
         val isRegen: Boolean
         if (powerWatts != null) {
             isRegen = powerWatts < -40.0
-            brakingOrStopped = speed < 6.0 ||
+            brakingOrStopped = speed < minActiveSpeed ||
                 powerWatts < -35.0 ||
                 (powerWatts < 120.0 && longitudinalG < -0.18) ||
                 (powerWatts < 120.0 && smoothedAccelKmhPerSec < -4.5) ||
                 smoothedAccelKmhPerSec < -7.0
         } else {
             isRegen = longitudinalG < -0.12
-            brakingOrStopped = speed < 6.0 ||
+            brakingOrStopped = speed < minActiveSpeed ||
                 smoothedAccelKmhPerSec < -4.2 ||
                 longitudinalG < -0.18
         }
@@ -478,7 +504,31 @@ class NitroBoostEngine {
         val rawHold: Boolean
         val rawIntensity: Double
 
-        if (powerWatts != null) {
+        if (isRealtime) {
+            if (powerWatts != null) {
+                val ratio = powerWatts / max(300.0, effectiveRefPower)
+                rawTrigger = !brakingOrStopped &&
+                    speed >= 3.0 &&
+                    powerWatts > 60.0 &&
+                    (smoothedAccelKmhPerSec >= entryMinAccelForPower ||
+                        (dPowerDt >= 120.0 && powerWatts >= 120.0) ||
+                        (longitudinalG >= 0.05 && powerWatts >= 120.0))
+                rawHold = !brakingOrStopped &&
+                    speed >= 3.0 &&
+                    powerWatts > 60.0 &&
+                    (smoothedAccelKmhPerSec >= 0.55 || dPowerDt >= 80.0 || longitudinalG >= 0.04)
+                rawIntensity = min(1.0, max(0.80, 0.80 + min(1.0, max(0.0, ratio)) * 0.20))
+            } else {
+                rawTrigger = !brakingOrStopped &&
+                    speed >= 4.0 &&
+                    (smoothedAccelKmhPerSec >= entryAccel ||
+                        (longitudinalG >= 0.07 && smoothedAccelKmhPerSec >= 0.30))
+                rawHold = !brakingOrStopped &&
+                    speed >= 3.5 &&
+                    (smoothedAccelKmhPerSec >= 0.55 || longitudinalG >= 0.05)
+                rawIntensity = min(1.0, max(0.80, 0.80 + min(1.0, max(0.0, longitudinalG) / 0.25) * 0.20))
+            }
+        } else if (powerWatts != null) {
             val ratio = powerWatts / max(300.0, effectiveRefPower)
             val highOutputTrigger = speed >= 12.0 &&
                 ratio >= entryPowerRatio &&
@@ -517,6 +567,8 @@ class NitroBoostEngine {
             rawIntensity = min(1.0, max(0.78, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
+        val graceLimitSec = if (isRealtime) 0.25 else HOLD_DROP_GRACE_LIMIT_SEC
+
         return if (config.algorithmCooldownEnabled) {
             if (!algoActive) {
                 reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
@@ -553,13 +605,13 @@ class NitroBoostEngine {
                 virtualTankPercent = max(0.0, virtualTankPercent - DRAIN_PERCENT_PER_SEC * dt)
                 if (virtualTankPercent <= 0.01) {
                     virtualTankPercent = 0.0
-                    exitAlgoBurst(depleted = true, cooldownEnabled = true)
+                    exitAlgoBurst(depleted = true, cooldownEnabled = true, isRealtime = isRealtime)
                 } else if (brakingOrStopped) {
-                    exitAlgoBurst(depleted = false, cooldownEnabled = true)
+                    exitAlgoBurst(depleted = false, cooldownEnabled = true, isRealtime = isRealtime)
                 } else if (!rawHold) {
                     holdDropGraceSec += dt
-                    if (holdDropGraceSec >= HOLD_DROP_GRACE_LIMIT_SEC) {
-                        exitAlgoBurst(depleted = false, cooldownEnabled = true)
+                    if (holdDropGraceSec >= graceLimitSec) {
+                        exitAlgoBurst(depleted = false, cooldownEnabled = true, isRealtime = isRealtime)
                     }
                 } else {
                     holdDropGraceSec = max(0.0, holdDropGraceSec - dt * 3.0)
@@ -597,11 +649,11 @@ class NitroBoostEngine {
                     triggerHoldSec = max(0.0, triggerHoldSec - dt * 1.8)
                 }
             } else if (brakingOrStopped) {
-                exitAlgoBurst(depleted = false, cooldownEnabled = false)
+                exitAlgoBurst(depleted = false, cooldownEnabled = false, isRealtime = isRealtime)
             } else if (!rawHold) {
                 holdDropGraceSec += dt
-                if (holdDropGraceSec >= HOLD_DROP_GRACE_LIMIT_SEC) {
-                    exitAlgoBurst(depleted = false, cooldownEnabled = false)
+                if (holdDropGraceSec >= graceLimitSec) {
+                    exitAlgoBurst(depleted = false, cooldownEnabled = false, isRealtime = isRealtime)
                 }
             } else {
                 holdDropGraceSec = max(0.0, holdDropGraceSec - dt * 3.0)

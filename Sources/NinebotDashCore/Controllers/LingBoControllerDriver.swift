@@ -45,7 +45,7 @@ public enum LingBoBLEConstants {
 
     public static let excludedNameKeywords: [String] = [
         "NINEBOT", "SEGWAY", "YUANQU", "FARDRIVER", "CONTROLDM",
-        "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
+        "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈", "AUSI", "APT", "ANPEI", "ANT@", "ANT-", "ANT_", "JK-", "JK_", "JBD", "DALY", "HBB", "LEDDMX"
     ]
 
     /// Builds `AT+BOND=<6 digits>\r\n` payload ONLY when `password` is an exact 6-digit ASCII string.
@@ -324,9 +324,15 @@ public final class LingBoControllerDriver: ExternalControllerDriver {
             case 0x20:
                 guard payload.count >= 11 else { continue }
                 validCount += 1
-                let rawIBase = abs(Int(s16LE(payload, 0)))
-                if rawIBase > 0 && rawIBase <= 8192 {
-                    motorIBase = rawIBase
+                let leIBase = abs(Int(s16LE(payload, 0)))
+                let leVBase = abs(Int(s16LE(payload, 2)))
+                let beIBase = abs(Int(s16BE(payload, 0)))
+                let beVBase = abs(Int(s16BE(payload, 2)))
+                let lePlausible = (1...8192).contains(leIBase) && (0...19999).contains(leVBase)
+                let bePlausible = (1...8192).contains(beIBase) && (1...19999).contains(beVBase)
+                let chosenIBase = (!lePlausible && bePlausible) ? beIBase : leIBase
+                if chosenIBase > 0 && chosenIBase <= 8192 {
+                    motorIBase = chosenIBase
                     if !hasMotorCoeffs {
                         hasMotorCoeffs = true
                         diagMsg = "凌博电机系数已读取（iBase=\(motorIBase)）"
@@ -424,6 +430,11 @@ public final class LingBoControllerDriver: ExternalControllerDriver {
 
     private func s16LE(_ b: [UInt8], _ offset: Int) -> Int16 {
         Int16(bitPattern: u16LE(b, offset))
+    }
+
+    private func s16BE(_ b: [UInt8], _ offset: Int) -> Int16 {
+        let u = (UInt16(b[offset]) << 8) | UInt16(b[offset + 1])
+        return Int16(bitPattern: u)
     }
 
     private func u32LE(_ b: [UInt8], _ offset: Int) -> UInt32 {

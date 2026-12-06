@@ -27,6 +27,9 @@ public struct PreviewStatusPayload: Codable, Sendable {
     public var rearTireBar: Double?
     public var frontTireTempC: Double?
     public var rearTireTempC: Double?
+    public var vehicleGearLabel: String?
+    public var vehicleGearRaw: Int?
+    public var vehicleGearSource: String
     public var bleConnected: Bool
     public var telemetrySource: String
     public var ninebotRunning: Bool
@@ -61,6 +64,9 @@ public struct PreviewStatusPayload: Codable, Sendable {
         rearTireBar: Double? = nil,
         frontTireTempC: Double? = nil,
         rearTireTempC: Double? = nil,
+        vehicleGearLabel: String? = nil,
+        vehicleGearRaw: Int? = nil,
+        vehicleGearSource: String = "none",
         bleConnected: Bool = false,
         telemetrySource: String = "demo",
         ninebotRunning: Bool,
@@ -94,6 +100,9 @@ public struct PreviewStatusPayload: Codable, Sendable {
         self.rearTireBar = rearTireBar
         self.frontTireTempC = frontTireTempC
         self.rearTireTempC = rearTireTempC
+        self.vehicleGearLabel = vehicleGearLabel
+        self.vehicleGearRaw = vehicleGearRaw
+        self.vehicleGearSource = vehicleGearSource
         self.bleConnected = bleConnected
         self.telemetrySource = telemetrySource
         self.ninebotRunning = ninebotRunning

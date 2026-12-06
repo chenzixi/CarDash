@@ -238,6 +238,7 @@ public struct NavigationHUDState: Equatable, Sendable {
     public let mapBackdropOffsetX: Double
     public let mapBackdropOffsetY: Double
     public let mapBackdropScale: Double
+    public let mapBackdropTilePx: Double
     public let mapBackdropToken: Int
     public let mapHeadingDeg: Double
     public let mapScaleMetersPerPx: Double
@@ -268,6 +269,7 @@ public struct NavigationHUDState: Equatable, Sendable {
         mapBackdropOffsetX: Double = 0,
         mapBackdropOffsetY: Double = 0,
         mapBackdropScale: Double = 1.0,
+        mapBackdropTilePx: Double = 512.0,
         mapBackdropToken: Int = 0,
         mapHeadingDeg: Double = 0,
         mapScaleMetersPerPx: Double = 1.8,
@@ -297,6 +299,7 @@ public struct NavigationHUDState: Equatable, Sendable {
         self.mapBackdropOffsetX = mapBackdropOffsetX
         self.mapBackdropOffsetY = mapBackdropOffsetY
         self.mapBackdropScale = mapBackdropScale
+        self.mapBackdropTilePx = mapBackdropTilePx
         self.mapBackdropToken = mapBackdropToken
         self.mapHeadingDeg = mapHeadingDeg
         self.mapScaleMetersPerPx = mapScaleMetersPerPx

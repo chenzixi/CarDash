@@ -10,11 +10,13 @@ public struct NavigationTileAlignment: Equatable, Sendable {
     public let zoom: Int
     public let centerWorldPx: GeoCoordMath.MercatorPixel
     public let token: Int
+    public let tileSizePx: Int
 
-    public init(zoom: Int, centerWorldPx: GeoCoordMath.MercatorPixel, token: Int) {
+    public init(zoom: Int, centerWorldPx: GeoCoordMath.MercatorPixel, token: Int, tileSizePx: Int = 512) {
         self.zoom = zoom
         self.centerWorldPx = centerWorldPx
         self.token = token
+        self.tileSizePx = tileSizePx
     }
 }
 
@@ -457,7 +459,10 @@ public final class CyclingNavigationEngine {
                 effectiveScale: effectiveScale,
                 cameraHeadingDeg: cameraHeading
             )
-            let hasTurnPt = abs(turnPt.x) <= 135.0 && abs(turnPt.y) <= 185.0 && status != .arrived
+            let isFullScreenTile = (tileAlignment?.tileSizePx ?? 512) >= 900
+            let turnBoundX = isFullScreenTile ? 460.0 : 135.0
+            let turnBoundY = isFullScreenTile ? 420.0 : 185.0
+            let hasTurnPt = abs(turnPt.x) <= turnBoundX && abs(turnPt.y) <= turnBoundY && status != .arrived
 
             let destPt = projectMercatorPoint(
                 route.destination,
@@ -466,10 +471,10 @@ public final class CyclingNavigationEngine {
                 effectiveScale: effectiveScale,
                 cameraHeadingDeg: cameraHeading
             )
-            let hasDestPt = abs(destPt.x) <= 135.0 && abs(destPt.y) <= 185.0
+            let hasDestPt = abs(destPt.x) <= turnBoundX && abs(destPt.y) <= turnBoundY
 
             let tileProj = simpleMode
-                ? (hasTile: false, offX: 0.0, offY: 0.0, scale: 1.0, token: 0)
+                ? (hasTile: false, offX: 0.0, offY: 0.0, scale: 1.0, tilePx: 512.0, token: 0)
                 : computeTileProjection(
                     cameraWorld: cameraWorld,
                     effectiveScale: effectiveScale,
@@ -492,6 +497,7 @@ public final class CyclingNavigationEngine {
                 mapBackdropOffsetX: tileProj.offX,
                 mapBackdropOffsetY: tileProj.offY,
                 mapBackdropScale: tileProj.scale,
+                mapBackdropTilePx: tileProj.tilePx,
                 mapBackdropToken: tileProj.token,
                 mapHeadingDeg: cameraHeading,
                 mapScaleMetersPerPx: effectiveMpp,
@@ -731,8 +737,8 @@ public final class CyclingNavigationEngine {
     ) -> (passed: [NavigationMapPoint], upcoming: [NavigationMapPoint]) {
         guard !flattened.isEmpty else { return ([], []) }
 
-        let backLimitMeters = 100.0
-        let aheadLimitMeters = max(360.0, effectiveMetersPerPx * 240.0)
+        let backLimitMeters = 180.0
+        let aheadLimitMeters = max(560.0, effectiveMetersPerPx * 340.0)
         let safeIdx = min(matchedIndex, flattened.count - 1)
         let baseCum = flattened[safeIdx].cumulativeMeters
 
@@ -786,7 +792,7 @@ public final class CyclingNavigationEngine {
                 }
             }
             upcoming.append(p)
-            if (flattened[idx].cumulativeMeters - baseCum) > aheadLimitMeters || upcoming.count >= 72 {
+            if (flattened[idx].cumulativeMeters - baseCum) > aheadLimitMeters || upcoming.count >= 96 {
                 break
             }
             idx += 1
@@ -798,19 +804,21 @@ public final class CyclingNavigationEngine {
         cameraWorld: GeoCoordMath.MercatorPixel,
         effectiveScale: Double,
         tileAlignment: NavigationTileAlignment?
-    ) -> (hasTile: Bool, offX: Double, offY: Double, scale: Double, token: Int) {
+    ) -> (hasTile: Bool, offX: Double, offY: Double, scale: Double, tilePx: Double, token: Int) {
         guard let tile = tileAlignment else {
-            return (false, 0.0, 0.0, 1.0, 0)
+            return (false, 0.0, 0.0, 1.0, 512.0, 0)
         }
+        let safeTilePx = Double(max(256, tile.tileSizePx))
+        let halfTilePx = safeTilePx * 0.5
         let offX = cameraWorld.x - tile.centerWorldPx.x
         let offY = cameraWorld.y - tile.centerWorldPx.y
-        // Check rotated viewport reach (198 px max corner radius from rider anchor) against 256 px tile half-size
-        let maxReachSrcPx = 198.0 / max(0.65, effectiveScale)
-        let maxAllowedOffset = max(96.0, 256.0 - maxReachSrcPx * 0.55)
+        // Check rotated viewport reach from rider anchor against tile half-size (256 px for 512x512, 512 px for 1024x1024)
+        let maxReachSrcPx = (safeTilePx >= 900.0 ? 340.0 : 198.0) / max(0.65, effectiveScale)
+        let maxAllowedOffset = max(96.0, halfTilePx - maxReachSrcPx * 0.55)
         if abs(offX) > maxAllowedOffset || abs(offY) > maxAllowedOffset {
-            return (false, 0.0, 0.0, 1.0, 0)
+            return (false, 0.0, 0.0, 1.0, safeTilePx, 0)
         }
-        return (true, offX, offY, effectiveScale, tile.token)
+        return (true, offX, offY, effectiveScale, safeTilePx, tile.token)
     }
 
     private func makeIdleOrFreeRideHUDLocked(
@@ -829,7 +837,7 @@ public final class CyclingNavigationEngine {
         } else {
             smoothedMetersPerPx += (targetMpp - smoothedMetersPerPx) * (1.0 - exp(-dt / 0.45))
         }
-        let tileProj: (hasTile: Bool, offX: Double, offY: Double, scale: Double, token: Int)
+        let tileProj: (hasTile: Bool, offX: Double, offY: Double, scale: Double, tilePx: Double, token: Int)
         let effectiveMpp: Double
         if !simpleMode, let gcj = gcjPoint {
             let projZoom = tileAlignment?.zoom ?? 16
@@ -840,7 +848,7 @@ public final class CyclingNavigationEngine {
             tileProj = computeTileProjection(cameraWorld: camWorld, effectiveScale: effScale, tileAlignment: tileAlignment)
         } else {
             effectiveMpp = smoothedMetersPerPx
-            tileProj = (false, 0.0, 0.0, 1.0, 0)
+            tileProj = (false, 0.0, 0.0, 1.0, 512.0, 0)
         }
         return NavigationHUDState(
             status: overrideStatus,
@@ -858,6 +866,7 @@ public final class CyclingNavigationEngine {
             mapBackdropOffsetX: tileProj.offX,
             mapBackdropOffsetY: tileProj.offY,
             mapBackdropScale: tileProj.scale,
+            mapBackdropTilePx: tileProj.tilePx,
             mapBackdropToken: tileProj.token,
             mapHeadingDeg: smoothedHeadingDeg,
             mapScaleMetersPerPx: effectiveMpp,

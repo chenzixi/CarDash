@@ -32,36 +32,44 @@ enum class DashboardTheme(
     NAV_HUD("navhud", "战机导航", "自适应高德地图 · 对称战机HUD · 骑行转向指引", "对称地图导航", "战机平视座舱风格：专为高德骑行导航深度打造，采用无框暗角融合导航视口（巡航待机时自动展示电子罗盘与航向），居中大车速配双侧标尺与底部双向功率/G 值推进带，并支持简易大箭头模式。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     WARP_TUNNEL("warp", "曲速穿梭", "动态3D曲速隧道 · 随速星流穿梭 · 等离子能量翼", "动态科幻穿梭", "动态科幻穿梭风格：内置 3D 透视八角曲速隧道、56 道随速拉长星流光束、跑道脉冲与转向视差，居中大车速配双侧瞄准弧与宽幅等离子功率/G 值推进带，静止待机时亦保持柔顺动态漂移。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
     APEX_DIAL("apex", "钛曜巨盘", "纯白巨型座拱表盘 · 极简线性功率 · 单轴无框底栏", "超大主表盘", "克制原厂风巨型单表盘座舱：采用纯白与钛灰单色主视觉配高区朱红警示，超大座拱主车速盘占据大幅画面，右翼集成时间与线性功率/纵向 G 共用推进槽，底部单轴无框排布紧凑胎压、内联电量条与里程。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
+    AURORA_CHORD("aurorachord", "极光弦澜", "全屏丝绸光幕 · 随速天际流翼 · 潮汐峰脊负载", "极简天际光幕", "极简全动态丝绸天际座舱：两层柔滑流光帷幕与极夜呼吸天光在全屏无界漫游，留出纯粹深邃的读数视野；超大号雕塑车速配随速展开的天际光翼，中部以单峰潮汐光脊一体呈现整瓦功率与纵向 G 值。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", false),
+    PURE_MAP("puremap", "全屏地图", "高德原色街景基底 · 左上常驻车速 · 全屏路线导航", "原色全屏导航", "纯粹原色全屏地图动态主题：以高德日间浅色街景铺满整块屏幕基底（日常巡航与骑行导航全程实时跟随航向），左上主车速位常驻高反差大号时速，左中与左下方无框排布路口转向指引、整瓦功率/纵向 G 值、原厂胎压与电量里程，中央与右侧视野完整留给街道与骑行路线。", ThemeTier.OFFICIAL, "@Fancy", "https://github.com/zyfzsi", true),
     WINDLINE("windline", "风切线", "朱红骑手 · 赛道弯线 · 冲线旗", "弯线赛道", "骑手望向中央时速，靛蓝弯线接入双向负载条。底部并排显示本次极速、当前时间与单程里程，导航开启时骑手让位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     ORBITAL_POST("orbitalpost", "星轨邮局", "暗夜星河 · 月牙刻度 · 星兔邮差", "深夜星邮", "星兔沿深蓝夜空送信，月牙环抱实时车速与负载。左下显示当前时间，右侧依次显示本次极速和单程里程，导航开启时替换星兔。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
     MOON("moon", "月球", "矢量月面 · 随负荷变色光环 · 双向功率弧", "月面光环", "纯矢量月球居中承载大车速，月面外的光环在静止时偏冷蓝、输出功率时转暖橙红、动能回收时转绿，左侧弧线同步显示驱动与回收；下方整瓦功率/纵向 G 共用读数，底部无框排布时间、电压、里程、电量与续航，导航时地图自动让位。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
     LIGHT_DOTS("lightdots", "光点", "光点阵列 · 0.32 秒恒定脉冲 · 整瓦功率", "金色光点环", "黑底点阵画布上，始终居中的金色光点环以固定 0.32 秒节拍向外扩散全屏冲击波，静止待命显示 READY，起步后切换为居中放大车速；正下方中轴对齐整瓦功率/纵向 G 共用读数，开启导航时左侧挂载地图且车速保持居中，无导航时左侧留空。", ThemeTier.COMMUNITY, "@shaun071212-cell", "https://github.com/shaun071212-cell", false),
     POCKET_ARCADE("pocketarcade", "掌上街机", "街机时速 · 本次极速 · 24 小时时钟", "口袋骑手", "橙色街机显示实时时速，底栏两侧常驻本次极速与当前时间。骑手上方显示整瓦功率或纵向 G，开启导航后骑手切换为路线并避开原车浮窗。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
-    COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false);
+    COIN_OP("coinop", "投币乐园", "投币街机 · 像素道具 · 棋盘计分", "紫晶游乐厅", "亮紫棋盘中央的红橙街机显示时速与实时功率（仅手机测速时显示纵向 G 值），左右计分区常驻本次极速和当前时间，底部记录单程里程。导航出现时占用上方空位。", ThemeTier.COMMUNITY, "cixiangtao", "https://github.com/cixiangtao", false),
+    CHROMA_FLUX("chromaflux", "流光速域", "渐变斜刻度 · 双侧功率弧", "流光速域", "透视光轨环绕中央车速，顶部 26 根渐变斜刻度随车速逐格点亮。双侧功率弧随给油上升、松油回落，内沿显示回收或制动力度。车速下方显示整瓦功率或纵向 G，底栏汇集单程、均速和极速，并随数据来源显示天气、气温及电压。", ThemeTier.COMMUNITY, "@SilenceXSJ", "https://github.com/SilenceXSJ", false),
+    STUDIO_4580012345("studio4580012345", "Ferrari Giallo", "Adaptive instrument cluster", "Ferrari Giallo", "Live drive power sweeps a gold dial in 100 W marks with damped virtual gears every 1000 W, switching to longitudinal G in phone-only mode.", ThemeTier.COMMUNITY, "@chang797", "https://github.com/chang797", false);
 
     val isCommunity: Boolean
         get() = tier == ThemeTier.COMMUNITY
 
     val capabilities: ThemeCapabilities
         get() = when (this) {
-            CYBER_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            TRACK_PRO -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            DAYLIGHT_CLEAN -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            MOTO_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            HYPERDRIVE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            FIREFLY -> ThemeCapabilities(isReactiveLayout = false, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
-            BLADE_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            KINETIK_RACE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            VIRTUAL_COCKPIT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            NAV_HUD -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            WARP_TUNNEL -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
-            APEX_DIAL -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            WINDLINE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            ORBITAL_POST -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            MOON -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            LIGHT_DOTS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true)
-            POCKET_ARCADE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
-            COIN_OP -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false)
+            CYBER_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            TRACK_PRO -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            DAYLIGHT_CLEAN -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            MOTO_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            HYPERDRIVE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            FIREFLY -> ThemeCapabilities(isReactiveLayout = false, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false)
+            BLADE_SPORT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            KINETIK_RACE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            VIRTUAL_COCKPIT -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            NAV_HUD -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            WARP_TUNNEL -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false)
+            APEX_DIAL -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            AURORA_CHORD -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false)
+            PURE_MAP -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = true)
+            WINDLINE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            ORBITAL_POST -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            MOON -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            LIGHT_DOTS -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false)
+            POCKET_ARCADE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            COIN_OP -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
+            CHROMA_FLUX -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false)
+            STUDIO_4580012345 -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false)
         }
 
     val compatibility: ThemeCompatibility
@@ -78,12 +86,16 @@ enum class DashboardTheme(
             NAV_HUD -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             WARP_TUNNEL -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             APEX_DIAL -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            AURORA_CHORD -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            PURE_MAP -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             WINDLINE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             ORBITAL_POST -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             MOON -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             LIGHT_DOTS -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             POCKET_ARCADE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             COIN_OP -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            CHROMA_FLUX -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            STUDIO_4580012345 -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
         }
 
     val styleTags: List<ThemeStyleTag>
@@ -100,12 +112,16 @@ enum class DashboardTheme(
             NAV_HUD -> listOf(ThemeStyleTag.NAVIGATION, ThemeStyleTag.SCIFI)
             WARP_TUNNEL -> listOf(ThemeStyleTag.SCIFI)
             APEX_DIAL -> listOf(ThemeStyleTag.MECHANICAL, ThemeStyleTag.MINIMAL)
+            AURORA_CHORD -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
+            PURE_MAP -> listOf(ThemeStyleTag.NAVIGATION, ThemeStyleTag.MINIMAL)
             WINDLINE -> listOf(ThemeStyleTag.RACING)
             ORBITAL_POST -> listOf(ThemeStyleTag.SCIFI)
             MOON -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.SCIFI)
             LIGHT_DOTS -> listOf(ThemeStyleTag.MINIMAL, ThemeStyleTag.PIXEL)
             POCKET_ARCADE -> listOf(ThemeStyleTag.PIXEL)
             COIN_OP -> listOf(ThemeStyleTag.PIXEL)
+            CHROMA_FLUX -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.SCIFI)
+            STUDIO_4580012345 -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MECHANICAL)
         }
 
     val primaryStyleLabel: String
@@ -124,6 +140,7 @@ enum class DashboardTheme(
         fun fromRaw(raw: String?): DashboardTheme? {
             val key = raw?.trim()?.lowercase(Locale.US) ?: return null
             if (key == "bmw") return MOTO_SPORT
+            if (key == "chromafluxnitro") return CHROMA_FLUX
             return entries.firstOrNull { it.rawValue == key }
         }
     }

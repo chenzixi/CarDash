@@ -131,6 +131,8 @@ fun BleSettingsSheet(
     var voltRegHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.voltageReg.register)) }
     var nosBoardHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.nosReg.board)) }
     var nosRegHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.nosReg.register)) }
+    var gearBoardHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.gearReg.board)) }
+    var gearRegHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.gearReg.register)) }
     var autoProbeVoltage by remember(state.vehicleProfile) { mutableStateOf(state.vehicleProfile.autoProbeVoltageRegister) }
 
     ModalBottomSheet(
@@ -507,13 +509,13 @@ fun BleSettingsSheet(
                 }
             }
 
-            if (state.dashboardModel == NinebotDashboardModel.FIVE_INCH) {
+            if (state.dashboardModel.supportsTFTNaviTheme) {
                 val isStandardScreenBoard = (state.vehicleProfile.tftBoard and 0xFF) == 0x23
                 DashCard {
-                    Text("实验功能：5 寸仪表投屏字体颜色", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text("实验功能：仪表投屏字体颜色", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "调整九号 5 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及车辆控制。",
+                        "调整九号 5 寸 / 7 寸仪表投屏时顶部状态栏与悬浮卡片的文字颜色，解决黑底黑字或白底白字看不清的问题；退出投屏后不影响日常仪表显示，也不涉及车辆控制。",
                         color = DashColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -621,7 +623,7 @@ fun BleSettingsSheet(
                 OutlinedTextField(
                     value = credInput,
                     onValueChange = { credInput = it },
-                    label = { Text("离线蓝牙凭证（粘贴 32 位或 64 位十六进制离线凭证）") },
+                    label = { Text("离线蓝牙凭证（粘贴离线凭证文本或 32 / 64 位十六进制）") },
                     minLines = 3,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
@@ -635,8 +637,20 @@ fun BleSettingsSheet(
                     Button(
                         onClick = {
                             try {
-                                val parsed = NinebotBLECredentialParser.parseKeyInput(credInput)
-                                val validSn = NinebotBLECredentialParser.validateSN(snInput)
+                                val parsed = NinebotBLECredentialParser.parseManualCredentialInput(credInput)
+                                val trimmedSn = snInput.trim()
+                                val extractedSn = parsed.extractedSN
+                                val candidateSn = if (!extractedSn.isNullOrEmpty() &&
+                                    (trimmedSn.isEmpty() || trimmedSn.uppercase(Locale.US) == state.bleCredentials?.normalizedSN)
+                                ) {
+                                    extractedSn
+                                } else {
+                                    trimmedSn
+                                }
+                                val validSn = NinebotBLECredentialParser.validateSN(candidateSn)
+                                if (parsed.wasStructuredPayload && validSn.length < 8) {
+                                    throw com.zyfzsi.ninebotdash.core.ble.NinebotBLEConfigException.InvalidSN()
+                                }
                                 val inheritedMac = if (state.bleCredentials?.normalizedSN == validSn) {
                                     state.bleCredentials.preferredDeviceAddress
                                 } else {
@@ -647,20 +661,28 @@ fun BleSettingsSheet(
                                 } else {
                                     null
                                 }
+                                val inheritedAdvSnLen = if (state.bleCredentials?.normalizedSN == validSn) {
+                                    state.bleCredentials.advertisedSNLength
+                                } else {
+                                    null
+                                }
                                 val matchedSelectedName = selectedDeviceName?.takeIf {
                                     it.uppercase(Locale.US) == validSn
                                 }
-                                val creds = NinebotBLECredentials(
+                                val creds = NinebotBLECredentials.manualOffline(
                                     sn = validSn,
                                     bleKeyHex = parsed.bleKeyHex,
-                                    protocolKind = NinebotBLEProtocolKind.V2_AUTH,
                                     preferredDeviceAddress = selectedMac ?: inheritedMac,
-                                    preferredDeviceName = matchedSelectedName ?: inheritedDeviceName
+                                    preferredDeviceName = matchedSelectedName ?: inheritedDeviceName,
+                                    advertisedSNLength = inheritedAdvSnLen,
+                                    issuedAtEpochSec = parsed.issuedAtEpochSec,
+                                    validityDurationRaw = parsed.validityDurationRaw,
+                                    refreshWindowMinutes = parsed.refreshWindowMinutes
                                 )
                                 onSaveCredentials(creds)
                                 snInput = creds.normalizedSN
                                 credInput = ""
-                                feedback = "已加密保存离线蓝牙凭证（SN：${creds.normalizedSN}）"
+                                feedback = "已加密保存离线蓝牙凭证（SN：${creds.normalizedSN}，${creds.authorizationStatusSummary()}）"
                                 feedbackError = false
                             } catch (e: Exception) {
                                 feedback = e.message ?: "输入格式无效"
@@ -768,6 +790,14 @@ fun BleSettingsSheet(
                             OutlinedTextField(value = nosBoardHex, onValueChange = { nosBoardHex = it.uppercase() }, label = { Text("氮气模块 (01)") }, singleLine = true, modifier = Modifier.weight(1f))
                             OutlinedTextField(value = nosRegHex, onValueChange = { nosRegHex = it.uppercase() }, label = { Text("氮气项 (5E)") }, singleLine = true, modifier = Modifier.weight(1f))
                         }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(value = gearBoardHex, onValueChange = { gearBoardHex = it.uppercase() }, label = { Text("档位模块 (01)") }, singleLine = true, modifier = Modifier.weight(1f))
+                            OutlinedTextField(value = gearRegHex, onValueChange = { gearRegHex = it.uppercase() }, label = { Text("档位项 (09)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        }
+                        val liveGear = state.bleTelemetry.gearReading
+                        if (liveGear.hasData && liveGear.rawValue != null) {
+                            Text("当前读取档位：${liveGear.label}（原始值 ${liveGear.rawValue}）", color = DashColors.Cyan, fontSize = 11.5.sp)
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                             Text("自动匹配车辆电压读取方式", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
                             Switch(checked = autoProbeVoltage, onCheckedChange = { autoProbeVoltage = it })
@@ -784,19 +814,22 @@ fun BleSettingsSheet(
                             val vr = voltRegHex.trim().toIntOrNull(16)
                             val nb = nosBoardHex.trim().toIntOrNull(16)
                             val nr = nosRegHex.trim().toIntOrNull(16)
-                            if (b != null && d != null && v != null && t != null && vb != null && vr != null && nb != null && nr != null) {
+                            val gb = gearBoardHex.trim().toIntOrNull(16)
+                            val gr = gearRegHex.trim().toIntOrNull(16)
+                            if (b != null && d != null && v != null && t != null && vb != null && vr != null && nb != null && nr != null && gb != null && gr != null) {
                                 val nextProfile = state.vehicleProfile
                                     .withBoardOverrides(b, d, v, t)
                                     .copy(
                                         voltageReg = NinebotRegisterSpec(vb and 0xFF, vr and 0xFF, 2),
                                         nosReg = NinebotRegisterSpec(nb and 0xFF, nr and 0xFF, 2),
+                                        gearReg = NinebotRegisterSpec(gb and 0xFF, gr and 0xFF, 2),
                                         autoProbeVoltageRegister = autoProbeVoltage
                                     )
                                 onUpdateProfile(nextProfile)
                                 feedback = "自定义车型参数已保存"
                                 feedbackError = false
                             } else {
-                                feedback = "请输入 2 位有效参数（如 01、33、5E）"
+                                feedback = "请输入 2 位有效参数（如 01、09、33、5E）"
                                 feedbackError = true
                             }
                         }) {

@@ -663,3 +663,272 @@ class MockNinebotV2VehicleResponder(
         }
     }
 }
+
+/**
+ * Offline mock vehicle responder for short-frame (`0x60/0x05 -> 0x60/0x06`) + SN-bound session verification.
+ * Can be attached standalone or alongside [MockNinebotV2VehicleResponder] to simulate dual-stack firmware.
+ */
+class MockNinebotShortFrameVehicleResponder(sn: String, bleKeyHex: String) {
+    data class AuditedRequest(
+        val isShortHandshake: Boolean,
+        val board: Int,
+        val command: Int,
+        val register: Int,
+        val counter: Int,
+        val payload: ByteArray = ByteArray(0)
+    )
+
+    private val snData: ByteArray
+    private val keyData: ByteArray
+    private val lock = Any()
+    private var cipher: NinebotSNModeSessionCipher? = null
+
+    var keyStateToReturn: Int = 0
+    var authOKToReturn: Int = 1
+    var dropShortHandshakeCount: Int = 0
+    var dropAllShortHandshakes: Boolean = false
+    var includeTLV18InResponse: Boolean = true
+    var corruptTLV18InResponse: Boolean = false
+    var splitHandshakeIntoChunks: Int = 1
+    val dropRegisters = HashSet<Int>()
+    var dropAllRequests: Boolean = false
+    var dropTFTProjectionCommands: Boolean = false
+    var tftAckPayload: ByteArray = ByteArray(0)
+    var corruptNextMACCount: Int = 0
+    val registerValues = HashMap<Int, ByteArray>()
+
+    private val _auditedRequests = ArrayList<AuditedRequest>()
+    private val _seenCountersPerSession = ArrayList<MutableList<Int>>()
+
+    val auditedRequests: List<AuditedRequest>
+        get() = synchronized(lock) { _auditedRequests.toList() }
+
+    val seenCountersPerSession: List<List<Int>>
+        get() = synchronized(lock) { _seenCountersPerSession.map { it.toList() } }
+
+    init {
+        val snBytes = sn.toByteArray(Charsets.US_ASCII)
+        val keyBytes = NinebotHex.decodeOrNull(bleKeyHex.trim().lowercase(java.util.Locale.US))
+        if (snBytes.isEmpty() || keyBytes == null || keyBytes.size != 16) {
+            throw NinebotV2CryptoException.InvalidKeyLength(keyBytes?.size ?: 0)
+        }
+        this.snData = snBytes
+        this.keyData = keyBytes
+    }
+
+    fun setRegister(board: Int, register: Int, uint16LE: Int) {
+        val regKey = ((board and 0xFF) shl 8) or (register and 0xFF)
+        synchronized(lock) {
+            registerValues[regKey] = byteArrayOf((uint16LE and 0xFF).toByte(), ((uint16LE ushr 8) and 0xFF).toByte())
+        }
+    }
+
+    fun attach(toTransport: MockBLETransport, fallbackV2Responder: MockNinebotV2VehicleResponder? = null) {
+        val v2Bridge: MockBLETransport? = fallbackV2Responder?.let { v2 ->
+            MockBLETransport().also { bridge -> v2.attach(bridge) }
+        }
+        toTransport.onWriteHook = { wire ->
+            val handled = handleIncomingWire(wire, toTransport)
+            if (!handled && v2Bridge != null) {
+                v2Bridge.onNotification = { chunk -> toTransport.simulateNotification(chunk) }
+                v2Bridge.writeWithoutResponse(wire)
+            }
+        }
+    }
+
+    companion object {
+        fun buildMock6006(
+            sn: ByteArray,
+            key: ByteArray,
+            nonce8: ByteArray,
+            keyState: Int = 0,
+            authOK: Int = 1,
+            bleBoard: Int = 0x04,
+            includeTLV18: Boolean = true,
+            corruptTLV18: Boolean = false
+        ): ByteArray {
+            val parts = ArrayList<ByteArray>()
+            parts.add(byteArrayOf(0x0F, 0x01, (keyState and 0xFF).toByte()))
+            parts.add(byteArrayOf(0x01, 0x01, (authOK and 0xFF).toByte()))
+            parts.add(byteArrayOf(0x14, sn.size.toByte()) + sn)
+            if (includeTLV18) {
+                val tlv18 = NinebotShortFrameCCM.encrypt(
+                    key = key,
+                    nonce = nonce8,
+                    plaintext = sn,
+                    aad = sn,
+                    tagLength = 16
+                )
+                if (corruptTLV18 && tlv18.isNotEmpty()) {
+                    tlv18[tlv18.size - 1] = (tlv18[tlv18.size - 1].toInt() xor 0xFF).toByte()
+                }
+                parts.add(byteArrayOf(0x18, tlv18.size.toByte()) + tlv18)
+            }
+            parts.add(byteArrayOf(0x02, nonce8.size.toByte()) + nonce8)
+            parts.add(byteArrayOf(0x17, sn.size.toByte()) + sn)
+
+            val payloadLen = parts.sumOf { it.size }
+            val body = ByteArray(5 + payloadLen)
+            body[0] = (payloadLen and 0xFF).toByte()
+            body[1] = (bleBoard and 0xFF).toByte()
+            body[2] = 0x3E
+            body[3] = 0x60
+            body[4] = 0x06
+            var pos = 5
+            for (part in parts) {
+                System.arraycopy(part, 0, body, pos, part.size)
+                pos += part.size
+            }
+            val crc = NinebotShortFrameHandshake.checksum(body)
+            return byteArrayOf(0x5A, 0xA5.toByte()) + body + crc
+        }
+    }
+
+    private fun handleIncomingWire(wire: ByteArray, transport: MockBLETransport): Boolean {
+        if (wire.size < 9 || (wire[0].toInt() and 0xFF) != 0x5A || (wire[1].toInt() and 0xFF) != 0xA5) {
+            return false
+        }
+        val declaredShortLen = (wire[2].toInt() and 0xFF) + 9
+        if (wire.size == declaredShortLen && (wire[5].toInt() and 0xFF) == 0x60 && (wire[6].toInt() and 0xFF) == 0x05) {
+            val tlvs = try {
+                NinebotShortFrameHandshake.parseTLV(wire.copyOfRange(7, wire.size - 2))
+            } catch (_: Exception) {
+                return true
+            }
+            val nonce8 = tlvs[0x02] ?: return true
+            val tlv13 = tlvs[0x13] ?: return true
+            if (nonce8.size != 8) return true
+
+            val challengeKeyMatches = try {
+                val pt = NinebotShortFrameCCM.decrypt(keyData, nonce8, tlv13, ByteArray(0), 16)
+                pt != null && pt.size == 6 && (pt[0].toInt() and 0xFF) == 0x0C && (pt[1].toInt() and 0xFF) == 0x04
+            } catch (_: Exception) {
+                false
+            }
+
+            var shouldDrop = false
+            var ks = 0
+            var ok = 0
+            var inc18 = true
+            var bad18 = false
+            var chunks = 1
+            val bleBoard = wire[4].toInt() and 0xFF
+
+            synchronized(lock) {
+                _auditedRequests.add(AuditedRequest(true, bleBoard, 0x60, 0x05, 0))
+                if (dropAllShortHandshakes) {
+                    shouldDrop = true
+                } else if (dropShortHandshakeCount > 0) {
+                    dropShortHandshakeCount -= 1
+                    shouldDrop = true
+                } else {
+                    ks = keyStateToReturn
+                    ok = if (challengeKeyMatches) authOKToReturn else 0
+                    inc18 = includeTLV18InResponse
+                    bad18 = corruptTLV18InResponse
+                    chunks = max(1, splitHandshakeIntoChunks)
+                    if (challengeKeyMatches && ks <= 1 && ok == 1 && inc18 && !bad18) {
+                        _seenCountersPerSession.add(ArrayList())
+                        cipher = NinebotSNModeSessionCipher(snData, keyData)
+                    } else {
+                        cipher = null
+                    }
+                }
+            }
+            if (shouldDrop) return true
+
+            val resp6006 = buildMock6006(
+                sn = snData,
+                key = keyData,
+                nonce8 = nonce8,
+                keyState = ks,
+                authOK = ok,
+                bleBoard = bleBoard,
+                includeTLV18 = inc18,
+                corruptTLV18 = bad18
+            )
+            val step = max(1, resp6006.size / chunks)
+            var idx = 0
+            while (idx < resp6006.size) {
+                val end = if (idx + step >= resp6006.size || idx / step == chunks - 1) resp6006.size else idx + step
+                transport.simulateNotification(resp6006.copyOfRange(idx, end))
+                idx = end
+            }
+            return true
+        }
+
+        val activeCipher = synchronized(lock) { cipher } ?: return false
+        val decrypted = try {
+            activeCipher.decryptFrame(wire)
+        } catch (_: Exception) {
+            return false
+        }
+        val p = decrypted.plain
+        if (p.size < 7) return true
+        val lenByte = p[2].toInt() and 0xFF
+        if (7 + lenByte > p.size) return true
+        val reqPayload = p.copyOfRange(7, 7 + lenByte)
+        val board = p[4].toInt() and 0xFF
+        val cmd = p[5].toInt() and 0xFF
+        val reg = p[6].toInt() and 0xFF
+        val regKey = (board shl 8) or reg
+
+        if (cmd == 0x71) {
+            var reply = false
+            var ack = ByteArray(0)
+            var corrupt = false
+            synchronized(lock) {
+                _auditedRequests.add(AuditedRequest(false, board, cmd, reg, decrypted.counter, reqPayload))
+                if (_seenCountersPerSession.isNotEmpty()) _seenCountersPerSession.last().add(decrypted.counter)
+                if (reg == 0x00 && !dropAllRequests && !dropTFTProjectionCommands) {
+                    reply = true
+                    ack = tftAckPayload
+                    if (corruptNextMACCount > 0) {
+                        corruptNextMACCount -= 1
+                        corrupt = true
+                    }
+                }
+            }
+            if (!reply) return true
+            val respWire = activeCipher.encryptMockVehicleTFTFrame(board, reg, ack, decrypted.counter)
+            if (corrupt && respWire.size >= 6) {
+                respWire[respWire.size - 4] = (respWire[respWire.size - 4].toInt() xor 0xFF).toByte()
+            }
+            transport.simulateNotification(respWire)
+            return true
+        }
+
+        if (cmd == 0x06) {
+            synchronized(lock) {
+                _auditedRequests.add(AuditedRequest(false, board, cmd, reg, decrypted.counter, reqPayload))
+                if (_seenCountersPerSession.isNotEmpty()) _seenCountersPerSession.last().add(decrypted.counter)
+            }
+            return true
+        }
+
+        var drop = false
+        var corrupt = false
+        var payload = ByteArray(0)
+        synchronized(lock) {
+            _auditedRequests.add(AuditedRequest(false, board, cmd, reg, decrypted.counter, reqPayload))
+            if (_seenCountersPerSession.isNotEmpty()) _seenCountersPerSession.last().add(decrypted.counter)
+            if (dropAllRequests || dropRegisters.contains(regKey)) {
+                drop = true
+            } else {
+                if (corruptNextMACCount > 0) {
+                    corruptNextMACCount -= 1
+                    corrupt = true
+                }
+                val requestedLen = max(2, if (reqPayload.isNotEmpty()) reqPayload[0].toInt() and 0xFF else 2)
+                payload = registerValues[regKey] ?: ByteArray(requestedLen)
+            }
+        }
+        if (drop) return true
+        val respWire = activeCipher.encryptMockVehicleReadResponse(board, reg, payload, decrypted.counter)
+        if (corrupt && respWire.size >= 6) {
+            respWire[respWire.size - 4] = (respWire[respWire.size - 4].toInt() xor 0xFF).toByte()
+        }
+        transport.simulateNotification(respWire)
+        return true
+    }
+}

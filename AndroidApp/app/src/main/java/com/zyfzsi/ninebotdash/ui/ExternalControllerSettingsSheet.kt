@@ -163,7 +163,7 @@ fun ExternalControllerSettingsSheet(
                 if (!cfg.enabled) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "适用于加装或改装第三方控制器（如远驱、凌博、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。",
+                        "适用于加装或改装第三方控制器（如远驱、凌博、速牛、SPD、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。",
                         color = DashColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -208,6 +208,13 @@ fun ExternalControllerSettingsSheet(
                         Spacer(Modifier.height(4.dp))
                         Text(
                             "F300、F750 等销售型号可能只显示 APT。协议不明时请选择「APT 自动识别」，也可手动指定已知协议。",
+                            color = DashColors.TextSecondary,
+                            fontSize = 11.5.sp
+                        )
+                    } else if (cfg.kind == ExternalControllerKind.AUSI) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "部分早期或安沛代工的 AUSI 型号使用 APT 协议；若连接后无车速，可切换至「APT（AUSI 版）」尝试。",
                             color = DashColors.TextSecondary,
                             fontSize = 11.5.sp
                         )

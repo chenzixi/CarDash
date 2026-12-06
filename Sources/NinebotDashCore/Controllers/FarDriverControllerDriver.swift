@@ -11,12 +11,24 @@ public enum FarDriverBLEConstants {
 
     // Common fallback UUIDs observed on alternative / B10 / HM-10 / JDY BLE pass-through modules
     public static let fallbackServiceUUIDs = [
+        "0000FF00-0000-1000-8000-00805F9B34FB",
         "0000FFF0-0000-1000-8000-00805F9B34FB",
-        "0000FF00-0000-1000-8000-00805F9B34FB"
+        "0000FF01-0000-1000-8000-00805F9B34FB",
+        "0000FFB0-0000-1000-8000-00805F9B34FB",
+        "0000FFD0-0000-1000-8000-00805F9B34FB"
     ]
     public static let fallbackNotifyUUIDs = [
         "0000FFE1-0000-1000-8000-00805F9B34FB",
         "0000FF01-0000-1000-8000-00805F9B34FB",
+        "0000FFF1-0000-1000-8000-00805F9B34FB"
+    ]
+    public static let preferredWriteUUIDs = [
+        "0000FFE2-0000-1000-8000-00805F9B34FB",
+        "0000FF02-0000-1000-8000-00805F9B34FB",
+        "0000FFEC-0000-1000-8000-00805F9B34FB",
+        "0000FFE1-0000-1000-8000-00805F9B34FB",
+        "0000FF01-0000-1000-8000-00805F9B34FB",
+        "0000FFF2-0000-1000-8000-00805F9B34FB",
         "0000FFF1-0000-1000-8000-00805F9B34FB"
     ]
 
@@ -44,9 +56,9 @@ public enum FarDriverBLEConstants {
         "YUANQU", "FARDRIVER", "FD-", "ND72", "ND84", "ND96", "CONTROLDM", "HMSOFT", "BT05"
     ]
 
-    /// Known non-FarDriver devices that also advertise the generic FFE0 serial service (BMS, APT, LingBo, LEDs, other scooters).
+    /// Known non-FarDriver devices that also advertise the generic FFE0 serial service (BMS, AUSI, APT, LingBo, LEDs, other scooters).
     public static let excludedNameKeywords: [String] = [
-        "ANT@", "ANT-", "ANT_", "ANTBLE", "APT", "ANPEI", "LINGBO", "LBMC",
+        "ANT@", "ANT-", "ANT_", "ANTBLE", "AUSI", "APT", "ANPEI", "LINGBO", "LBMC", "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈",
         "JK-", "JK_", "JBD", "DALY",
         "HBB", "LEDDMX", "LEDLIKE", "NINEBOT", "SEGWAY", "AIMA", "YADEA", "YD_", "TCL_"
     ]
@@ -183,7 +195,7 @@ public final class FarDriverControllerDriver: ExternalControllerDriver {
         preferredServiceUUIDs: [FarDriverBLEConstants.serviceUUID],
         fallbackServiceUUIDs: FarDriverBLEConstants.fallbackServiceUUIDs,
         preferredNotifyUUIDs: [FarDriverBLEConstants.characteristicUUID] + FarDriverBLEConstants.fallbackNotifyUUIDs,
-        preferredWriteUUIDs: [FarDriverBLEConstants.characteristicUUID] + FarDriverBLEConstants.fallbackNotifyUUIDs,
+        preferredWriteUUIDs: FarDriverBLEConstants.preferredWriteUUIDs,
         nameHintPrefixes: FarDriverBLEConstants.knownNameKeywords,
         skipMtuRequest: true,
         usesRandomAddressPerBoot: true,

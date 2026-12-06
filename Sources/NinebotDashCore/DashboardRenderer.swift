@@ -106,7 +106,7 @@ public final class DashboardRenderer {
         )
 
         stepNitroOverlayFX(fx: nitroFX, s: snapshot, themeKey: theme.rawValue)
-        let nitroFullyOpaque = nitroFX.takeoverMix >= 0.998
+        let nitroFullyOpaque = nitroFX.takeoverMix >= 0.645
         if !nitroFullyOpaque {
             let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
             let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)

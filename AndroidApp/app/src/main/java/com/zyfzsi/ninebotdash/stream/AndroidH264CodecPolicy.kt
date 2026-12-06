@@ -5,6 +5,7 @@
 package com.zyfzsi.ninebotdash.stream
 
 import java.nio.ByteBuffer
+import kotlin.math.roundToInt
 
 /**
  * Pure-Kotlin codec selection & ARGB->YUV420 conversion utilities decoupled from Android's `MediaCodec`
@@ -18,6 +19,140 @@ object H264CodecSelectionPolicy {
     const val COLOR_FORMAT_YUV420_SEMIPLANAR = 21 // NV12
     const val COLOR_FORMAT_YUV420_PLANAR = 19 // I420
     const val DEFAULT_FALLBACK_CODEC = "<default-avc>"
+    const val MIN_STANDARD_CONFIGURED_BPS = 450_000
+    const val MIN_MTK_VBR_CONFIGURED_BPS = 320_000
+    val MTK_VBR_SCALE_STEPS = doubleArrayOf(0.78, 0.58, 0.44)
+
+    data class DrainedFrameDecision<T>(
+        val selectedFrame: T?,
+        val awaitingRecoveryIdr: Boolean
+    )
+
+    data class DrainedFramesDecision<T>(
+        val selectedFrames: List<T>,
+        val awaitingRecoveryIdr: Boolean
+    )
+
+    /**
+     * Computes the actual `KEY_BIT_RATE` passed to `MediaCodec` when MediaTek VBR hardware encoders
+     * are active (`isMediaTekHardware && !isCbrMode`).
+     *
+     * MediaTek `c2.mtk.avc.encoder` in VBR mode treats `KEY_BIT_RATE` as a baseline target and bursts
+     * 1.6x–2.0x higher on full-screen color transitions (`Warp` / `Nitro` / regen). Starting at `0.78x`
+     * with bounded session-sticky steps (`0.78 -> 0.58 -> 0.44`, `>=320 kbps` floor) keeps steady VBR
+     * output right inside the 2.4 GHz link budget while leaving CBR and non-MediaTek codecs 100% unscaled.
+     */
+    fun effectiveConfiguredBitrate(
+        targetBitrateBps: Int,
+        isMediaTekHardware: Boolean,
+        isCbrMode: Boolean,
+        mtkVbrScaleStep: Int
+    ): Int {
+        if (!isMediaTekHardware || isCbrMode) {
+            return targetBitrateBps.coerceAtLeast(MIN_STANDARD_CONFIGURED_BPS)
+        }
+        val clampedStep = mtkVbrScaleStep.coerceIn(0, MTK_VBR_SCALE_STEPS.lastIndex)
+        val scaled = (targetBitrateBps.toDouble() * MTK_VBR_SCALE_STEPS[clampedStep]).roundToInt()
+        return scaled.coerceAtLeast(MIN_MTK_VBR_CONFIGURED_BPS)
+    }
+
+    /**
+     * Selects up to 2 contiguous decodable frames from [preDrained] + [postDrained]:
+     * - Normal path (1 frame) or 1-frame catch-up (`[P_{k-1}, P_k]` when not awaiting IDR): emits all
+     *   contiguously with zero dropped frames and zero unnecessary IDR requests.
+     * - Multi-frame stall (`>=3` frames or [wasAwaitingRecoveryIdr]): snaps to the latest IDR (plus at
+     *   most 1 trailing contiguous P-frame), strictly preserving H.264 reference integrity.
+     */
+    fun <T> selectOutputFrames(
+        preDrained: List<T>,
+        postDrained: List<T>,
+        wasAwaitingRecoveryIdr: Boolean,
+        isKeyframe: (T) -> Boolean
+    ): DrainedFramesDecision<T> {
+        val all = when {
+            preDrained.isEmpty() -> postDrained
+            postDrained.isEmpty() -> preDrained
+            else -> preDrained + postDrained
+        }
+        if (all.isEmpty()) {
+            return DrainedFramesDecision(selectedFrames = emptyList(), awaitingRecoveryIdr = wasAwaitingRecoveryIdr)
+        }
+        if (all.size == 1) {
+            val only = all[0]
+            return when {
+                isKeyframe(only) -> DrainedFramesDecision(selectedFrames = listOf(only), awaitingRecoveryIdr = false)
+                wasAwaitingRecoveryIdr -> DrainedFramesDecision(selectedFrames = emptyList(), awaitingRecoveryIdr = true)
+                else -> DrainedFramesDecision(selectedFrames = listOf(only), awaitingRecoveryIdr = false)
+            }
+        }
+        if (all.size == 2 && !wasAwaitingRecoveryIdr) {
+            return DrainedFramesDecision(selectedFrames = all, awaitingRecoveryIdr = false)
+        }
+        val latestIdrIdx = all.indexOfLast { isKeyframe(it) }
+        if (latestIdrIdx >= 0) {
+            val trailingCount = all.lastIndex - latestIdrIdx
+            return when {
+                trailingCount == 0 -> DrainedFramesDecision(
+                    selectedFrames = listOf(all[latestIdrIdx]),
+                    awaitingRecoveryIdr = false
+                )
+                trailingCount == 1 -> DrainedFramesDecision(
+                    selectedFrames = listOf(all[latestIdrIdx], all.last()),
+                    awaitingRecoveryIdr = false
+                )
+                else -> DrainedFramesDecision(
+                    selectedFrames = listOf(all[latestIdrIdx]),
+                    awaitingRecoveryIdr = true
+                )
+            }
+        }
+        return if (!wasAwaitingRecoveryIdr) {
+            DrainedFramesDecision(selectedFrames = listOf(all[0]), awaitingRecoveryIdr = true)
+        } else {
+            DrainedFramesDecision(selectedFrames = emptyList(), awaitingRecoveryIdr = true)
+        }
+    }
+
+    /**
+     * Single-frame selector used by pull-mode callers (`ZeehoStreamer`), preserving H.264 P-frame
+     * reference integrity whenever multiple stale frames had to be collapsed.
+     */
+    fun <T> selectOutputFrame(
+        preDrained: List<T>,
+        postDrained: List<T>,
+        wasAwaitingRecoveryIdr: Boolean,
+        isKeyframe: (T) -> Boolean
+    ): DrainedFrameDecision<T> {
+        val all = when {
+            preDrained.isEmpty() -> postDrained
+            postDrained.isEmpty() -> preDrained
+            else -> preDrained + postDrained
+        }
+        if (all.isEmpty()) {
+            return DrainedFrameDecision(selectedFrame = null, awaitingRecoveryIdr = wasAwaitingRecoveryIdr)
+        }
+        if (all.size == 1) {
+            val only = all[0]
+            return when {
+                isKeyframe(only) -> DrainedFrameDecision(selectedFrame = only, awaitingRecoveryIdr = false)
+                wasAwaitingRecoveryIdr -> DrainedFrameDecision(selectedFrame = null, awaitingRecoveryIdr = true)
+                else -> DrainedFrameDecision(selectedFrame = only, awaitingRecoveryIdr = false)
+            }
+        }
+        val latestIdrIdx = all.indexOfLast { isKeyframe(it) }
+        if (latestIdrIdx >= 0) {
+            val discardedTrailingPFrames = latestIdrIdx < all.lastIndex
+            return DrainedFrameDecision(
+                selectedFrame = all[latestIdrIdx],
+                awaitingRecoveryIdr = discardedTrailingPFrames
+            )
+        }
+        return if (!wasAwaitingRecoveryIdr) {
+            DrainedFrameDecision(selectedFrame = all[0], awaitingRecoveryIdr = true)
+        } else {
+            DrainedFrameDecision(selectedFrame = null, awaitingRecoveryIdr = true)
+        }
+    }
 
     enum class InputMode(val tag: String) {
         SURFACE("surface"),

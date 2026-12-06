@@ -106,7 +106,8 @@ data class ThemeCapabilities(
     val isReactiveLayout: Boolean = false,
     val supportsNavigation: Boolean = false,
     val usesMapBackdrop: Boolean = false,
-    val isContinuousDynamic: Boolean = false
+    val isContinuousDynamic: Boolean = false,
+    val usesFullScreenMap: Boolean = false
 )
 
 // NOTE: `DashboardTheme` is auto-generated in `GeneratedThemeRegistry.kt` by `Tools/sync_themes.py`.
@@ -215,8 +216,103 @@ data class NitroReading(
     val levelPercent: Double = 0.0,
     val intensity: Double = 0.0,
     val isFactorySource: Boolean = false,
-    val colorId: String = "purple"
+    val colorId: String = "purple",
+    val strobeDelaySec: Double = 2.0
 )
+
+/** Origin of the active [VehicleGearReading] snapshot (exact twin of Swift `VehicleGearSource`). */
+enum class VehicleGearSource(val rawValue: String) {
+    NONE("none"),
+    NINEBOT_BLE("ninebot_ble"),
+    EXTERNAL_CONTROLLER("external_controller"),
+    DEMO("demo");
+
+    companion object {
+        fun fromRaw(raw: String?): VehicleGearSource =
+            entries.firstOrNull { it.rawValue == raw } ?: NONE
+    }
+}
+
+/**
+ * Unified live vehicle gear / riding-mode snapshot carried in [TelemetrySnapshot]
+ * (exact twin of Swift `VehicleGearReading`).
+ *
+ * Sources:
+ * - Ninebot BLE `DIS 0x01:0x09` (`set_gear`, verified on Mz330 / DIS_3.1.5 / DIS_v601).
+ * - External motor controllers (FarDriver / LingBo / Suniu / SPD / AUSI / APT `gear` field).
+ * - Built-in [DemoRideSimulator].
+ */
+data class VehicleGearReading(
+    val rawValue: Int? = null,
+    val label: String = "",
+    val source: VehicleGearSource = VehicleGearSource.NONE,
+    val isSamplePreview: Boolean = false
+) {
+    val hasData: Boolean
+        get() = rawValue != null && label.isNotEmpty() && source != VehicleGearSource.NONE
+
+    companion object {
+        val SAMPLE_PREVIEW = VehicleGearReading(
+            rawValue = 3,
+            label = "S",
+            source = VehicleGearSource.DEMO,
+            isSamplePreview = true
+        )
+
+        /**
+         * Maps Ninebot `DIS 0x01:0x09` (`set_gear`) raw byte to a compact gear label.
+         *
+         * Verified on real Mz330 + firmware (`MZ3_30_original`, `DIS_WMDLB25FKA0960`, `DIS_3.1.5`):
+         * - `0` -> `"A"` (Assist / walk mode; firmware auto-resets to default riding gear on power-off)
+         * - `1` -> `"E"` (Eco / Gear 1; skipped in enabled-gear bitmask on A/D/S/X1/X2 models)
+         * - `2` -> `"D"` (Drive / Gear 2; verified power-off default reset `0 -> 2` on Mz330)
+         * - `3` -> `"S"` (Sport / Gear 3; verified in live shift capture)
+         * - `5` -> `"X1"` (Custom 1; firmware remaps `set_gear 5 -> report_gear 4`)
+         * - `6` -> `"X2"` (Custom 2; firmware remaps `set_gear 6 -> report_gear 5`)
+         * - `4` -> `"4"` (Reserved / extended slot; firmware remaps `set_gear 4 -> report_gear 6`, pending full-sweep confirmation)
+         */
+        fun ninebotLabel(raw: Int): String? {
+            if (raw !in 0..15) return null
+            return when (raw) {
+                0 -> "A"
+                1 -> "E"
+                2 -> "D"
+                3 -> "S"
+                4 -> "4"
+                5 -> "X1"
+                6 -> "X2"
+                else -> "G$raw"
+            }
+        }
+
+        fun fromNinebotRaw(raw: Int): VehicleGearReading {
+            val label = ninebotLabel(raw) ?: return VehicleGearReading()
+            return VehicleGearReading(
+                rawValue = raw,
+                label = label,
+                source = VehicleGearSource.NINEBOT_BLE,
+                isSamplePreview = false
+            )
+        }
+
+        fun externalControllerLabel(raw: Int): String? {
+            if (raw == -1) return "R"
+            if (raw == 0) return "N"
+            if (raw !in 1..15) return null
+            return raw.toString()
+        }
+
+        fun fromExternalControllerRaw(raw: Int): VehicleGearReading {
+            val label = externalControllerLabel(raw) ?: return VehicleGearReading()
+            return VehicleGearReading(
+                rawValue = raw,
+                label = label,
+                source = VehicleGearSource.EXTERNAL_CONTROLLER,
+                isSamplePreview = false
+            )
+        }
+    }
+}
 
 /** Immutable telemetry frame consumed by the offscreen renderer. */
 data class TelemetrySnapshot(
@@ -257,7 +353,8 @@ data class TelemetrySnapshot(
     val vehicleTripDistanceKm: Double? = null,
     val vehicleRunningTimeSec: Double? = null,
     val weather: WeatherReading = WeatherReading(),
-    val nitro: NitroReading = NitroReading()
+    val nitro: NitroReading = NitroReading(),
+    val vehicleGear: VehicleGearReading = VehicleGearReading()
 ) {
     val displayedTripDistanceKm: Double
         get() = if (!isSimulated && vehicleTripDistanceKm != null) max(0.0, vehicleTripDistanceKm) else max(0.0, tripDistanceKm)
@@ -386,6 +483,17 @@ class DemoRideSimulator {
         } else {
             speed
         }
+        val demoGearRaw = when {
+            speed >= 58.0 -> 5
+            speed >= 32.0 -> 3
+            else -> 2
+        }
+        val demoGear = VehicleGearReading(
+            rawValue = demoGearRaw,
+            label = VehicleGearReading.ninebotLabel(demoGearRaw) ?: "D",
+            source = VehicleGearSource.DEMO,
+            isSamplePreview = true
+        )
 
         return TelemetrySnapshot(
             speedKmh = speed,
@@ -437,7 +545,8 @@ class DemoRideSimulator {
                 )
             } else {
                 TirePressureReading()
-            }
+            },
+            vehicleGear = demoGear
         )
     }
 

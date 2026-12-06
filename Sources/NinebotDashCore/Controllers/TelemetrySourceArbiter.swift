@@ -69,6 +69,18 @@ public enum TelemetrySourceArbiter {
             }
         }
 
+        // Gear priority: External Controller (when online and reporting a valid gear) > Ninebot BLE `DIS 0x01:0x09`.
+        let ctrlGear = activeControllerConnected
+            ? controllerTelemetry.gear.map { VehicleGearReading.fromExternalControllerRaw($0) }
+            : nil
+        if let ctrlGear, ctrlGear.hasData {
+            snap.vehicleGear = ctrlGear
+        } else if ninebotConnected, let nbGearRaw = freshNinebot.gearRaw {
+            snap.vehicleGear = VehicleGearReading.fromNinebotRaw(nbGearRaw)
+        } else {
+            snap.vehicleGear = VehicleGearReading()
+        }
+
         // Power priority: External Controller (accurate modified high-power & regen) > Ninebot BLE > Smart BMS fallback
         if activeControllerConnected, let ctrlWatts = controllerTelemetry.powerWatts {
             snap.vehiclePowerWatts = ctrlWatts

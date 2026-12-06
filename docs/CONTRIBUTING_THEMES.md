@@ -3,7 +3,7 @@
 欢迎为 **NinebotDash** 创作自定义仪表盘主题！  
 基于自研的 **FluxCluster（流光座舱引擎）**，你只需编写 **1 个纯矢量 Swift 主题文件**，经由 `Tools/sync_themes.py` 自动转译与注册后，即可原生运行在 **iOS / Android / macOS** 全平台，并在 App 内的 **「仪表主题画廊 → 社区主题」** 中展示你的署名、简介、适配范围与实时预览效果。
 
-> 阅读本指南前，请务必先通读核心设计规范：[仪表盘设计规范 v3.3](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高底线、车机无框铁律、原生遮挡红线与动态主题全屏扩散动效规范、胎压去 `bar` 适度放大优显及功率 ↔ 纵向 G 同组件契约）。
+> 阅读本指南前，请先通读核心设计规范：[仪表盘设计规范 v3.4](DASHBOARD_DESIGN_SPEC.md)（包含 5 寸实车人因字高建议、车机无框设计原则、原生遮挡避让与动态主题全屏扩散动效规范、胎压省略 `bar` 适度放大优显、实车档位与切档动效总线，以及功率 ↔ 纵向 G 同组件复用建议）。
 
 ---
 
@@ -13,9 +13,9 @@
 | :--- | :--- |
 | **收录与发布方式** | 通过 GitHub PR 提交源码与元数据，审核合并后随下一个 NinebotDash 正式版（iOS IPA / Android APK）内置发布 |
 | **源码隔离路径** | 必须放置在 `Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`（单文件，不得在主题 PR 中顺带修改蓝牙/推流/业务核心代码） |
-| **纯矢量渲染（v1）** | 仅允许使用 `DashCanvas` 矢量绘图原语，**禁止调用 `drawImage(...)`** 或引入位图贴图，保证任意屏幕分辨率锐利缩放且不膨胀安装包体积 |
+| **纯矢量渲染（v1）** | 社区主题 v1 仅使用 `DashCanvas` 矢量绘图原语，暂不支持调用 `drawImage(...)` 或引入位图贴图（由 `sync_themes.py` 自动校验），保证任意屏幕分辨率锐利缩放且不膨胀安装包体积 |
 | **开源协议** | 遵循项目 **[GPL-3.0-only](../LICENSE)** 协议与 **[NOTICE](../NOTICE)** 附加条款；作品须为创作者原创，不含第三方车企商标 Logo、未经授权的动漫/游戏 IP 或商业水印（详见下方「版权归属与开源共享须知」） |
-| **作者署名与链接** | App 主题画廊与 README 均自动展示创作者署名（`author`）；`authorUrl` 仅白名单允许 `https://github.com/<username>`，**严禁微信、QQ 群、二维码或商业/倒卖引流外链** |
+| **作者署名与链接** | App 主题画廊与 README 均自动展示创作者署名（`author`）；`authorUrl` 仅白名单允许 `https://github.com/<username>`，不得填写微信、QQ 群、二维码或商业/倒卖引流外链 |
 
 ### 版权归属与开源共享须知（投稿前请务必阅读）
 
@@ -32,7 +32,7 @@
    - [NOTICE](../NOTICE) 依据 **GPL-3.0 第 7(b)(c)(d) 条**明确要求：所有下游 Fork 与衍生分发必须保留社区主题创作者的 `author`、`authorUrl` 与文件头版权声明，禁止冒充官方版本，也禁止未经书面许可借创作者名义宣传或背书。
    - 在 NinebotDash 官方 iOS / Android「主题画廊 → 社区主题」与 README 展示表中，都会长期展示创作者署名与 GitHub 主页链接（强烈建议填写 `authorUrl` 以便车友直达你的主页）。
 4. **原创性与免责承诺**：
-   - 投稿作品必须 100% 由你原创（或是你本人拥有完整著作权、且有权以 GPL-3.0 对外开源的作品），**严禁包含未经授权的第三方角色/动漫/游戏 IP、车企注册商标图形、商用付费素材、或反编译/逆向自第三方闭源软件的代码与图层**，避免给创作者与社区带来版权纠纷。
+   - 投稿作品必须 100% 由你原创（或是你本人拥有完整著作权、且有权以 GPL-3.0 对外开源的作品），**不得包含未经授权的第三方角色/动漫/游戏 IP、车企注册商标图形、商用付费素材、或反编译/逆向自第三方闭源软件的代码与图层**，避免给创作者与社区带来版权纠纷。
 
 ---
 
@@ -102,7 +102,7 @@ import Foundation
 | `entry` | 是 | 顶层公开绘制函数名（必须匹配 `public func <entry>(canvas:powerFX:reactiveFX:s:)`） |
 | `reactive` | 是 | 声明 `brands: all`、`screens: all`、多尺寸或跨品牌时**强制为 `true`** |
 | `navigation` / `mapBackdrop` | 是 | 社区主题强制 `true`，支持高德无框导航热插拔 |
-| `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电，遮挡区保持纯净底色）；有连续/扩散动效时设为 `true`，且**背景动态效果应无视禁止显示区做到扩散全屏**（在 `clipOutKeepouts()` 之前绘制动效层，之后再裁剪绘制读数） |
+| `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电，遮挡区保持纯净底色）；有连续/扩散动效时设为 `true`，且**背景动态效果应无视原生遮挡区做到扩散全屏**（在 `clipOutKeepouts()` 之前绘制动效层，之后再裁剪绘制读数） |
 
 ---
 
@@ -112,16 +112,22 @@ NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapsh
 
 #### 关键适配要点
 
-1. **严禁写死 `848×480` 绝对坐标**：统一基于 `ctx.screen`、`stage.*Slot`（`workRect` / `upperHeroSlot` / `navSlot` / `midLoadSlot` / `lowerLeftSlot` / `lowerRightSlot`）以及缩放函数 `mPx`、`mWx`、`mHy`、`mSp`、`mLine` 排版。
+1. **尽量不要写死 `848×480` 绝对坐标**：推荐基于 `ctx.screen`、`stage.*Slot`（`workRect` / `upperHeroSlot` / `navSlot` / `midLoadSlot` / `lowerLeftSlot` / `lowerRightSlot`）以及缩放函数 `mPx`、`mWx`、`mHy`、`mSp`、`mLine` 做自适应排版（若仅面向单一尺寸，可在元数据中显式声明对应 `screens`）。
 2. **原生遮挡分层裁剪（静态 0 越界 vs 动态主题动效扩散全屏）**：
    - **常规静态主题（`continuousDynamic: false`）**：先用纯黑（浅色主题用浅底色）铺满 `ctx.screen`，再执行 `canvas.save()` + `canvas.clipOutKeepouts()` 后开始绘制全部内容，最后 `canvas.restore()`，保证遮挡区 0 像素越界。
-   - **动态主题（`continuousDynamic: true`）**：动态效果**无视禁止显示区，必须扩散至完整全屏（`0..sp.width × 0..sp.height`）**——先铺满底色并在 `clipOutKeepouts()` **之前**绘制全屏扩散冲击波、曲速隧道星流或粒子光晕（不在顶部状态栏或右悬浮框处挖出黑块或提前截断），随后再开启 `canvas.save()` + `canvas.clipOutKeepouts()` 绘制所有数字、文字、刻度与导航组件。
+   - **动态主题（`continuousDynamic: true`）**：动态效果**无视原生遮挡区，应扩散至完整全屏（`0..sp.width × 0..sp.height`）**——先铺满底色并在 `clipOutKeepouts()` **之前**绘制全屏扩散冲击波、曲速隧道星流或粒子光晕（尽量不要在顶部状态栏或右悬浮框处挖出黑块或提前截断），随后再开启 `canvas.save()` + `canvas.clipOutKeepouts()` 绘制所有数字、文字、刻度与导航组件。
 3. **跨车型遮挡自动镜像**：当未来车型（如极核或其他品牌）把原生悬浮框放在左上角时，`resolveResponsiveStage` 会自动将 `stage.navSlot` 镜像到右上角（`stage.navDockedLeft == false`），直接按 `stage` 槽位画即可零改动兼容。
 4. **4 类遥测状态优雅降级**（均会被单元测试自动校验）：
-   - **实车满血态（九号 BLE + TPMS）**：大车速 + 整瓦功率（严禁缩成 `kW`）+ 电量/续航 + 无框胎压（**去掉所有 `bar` 单位**，适度放大至 `16.5–18.5 pt`，上限 `<= 19 pt`）。
-   - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**严禁泄露手机电量（`99%`）充当车电**；无胎压时 0 像素隐藏（严禁出现 `--` 胎压占位，且全端胎压均不显示 `bar` 单位）。
-   - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**必须展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
-   - **必显与排除项**：必须显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；严禁渲染「骑行时长」「海拔」「档位标」与网页式卡片外框（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill`）。
+   - **实车满血态（九号 BLE + TPMS）**：大车速 + 整瓦功率（尽量直显整数 `W`，避免缩成 `kW`）+ 电量/续航 + 无框胎压（**省略 `bar` 单位**，推荐字号 `16.5–18.5 pt`，CI 审计区间 `16–19 pt`）+ 可选实车档位（`s.vehicleGear`）。
+   - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**不要把手机电量（`99%`）误标为车辆电量**；无胎压与无档位数据时建议 0 像素隐藏（尽量不要常驻 `--` 占位，且胎压数值省略 `bar` 单位）。
+   - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**推荐展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
+   - **推荐显示与精简建议**：推荐显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；尽量不要在仪表画面中堆砌「骑行时长」「海拔」以及无真实数据源的硬编码静态假档位占位，并尽量避免网页式卡片容器（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill` 目前由自动化门禁默认拦截）。
+   - **实车档位与切档动效（已适配，可选）**：当 `s.vehicleGear.hasData == true`（`ctx.signals.hasVehicleGear`）时，可直接读取实车档位（`s.vehicleGear.label` 如九号原厂 `A / E / D / S / 4 / X1 / X2` 或外接控制器 `R / N / 1..15`、`s.vehicleGear.rawValue`、`s.vehicleGear.source`）；`ctx.fx`（`ReactiveThemeState`）已内置跨端 dt 解耦的切档动效总线：
+     - `ctx.fx.gearMix`（`0.0...1.0` 出现/消失淡入淡出）与 `ctx.effectiveGear`（淡出期间保底显示上一有效档位）
+     - `ctx.fx.previousGearLabel` → `ctx.fx.activeGearLabel`（旧档位滑出 / 新档位滑入）
+     - `ctx.fx.gearShiftDirection`（`+1` 升档 / `-1` 降档 / `0` 静止）
+     - `ctx.fx.gearShiftProgress`（切档后 `0.55s` 线性推进 `0.0 → 1.0`）、`ctx.fx.gearShiftPulse`（`1.0 → 0.0` 指数爆发高光脉冲）与 `ctx.fx.gearShiftElapsedSec`（切档后精确经过秒数）
+     - 驻车 `0 km/h` 切档时，`DashboardFrameGate` 会自动维持 `0.90s` 全帧率（无需将主题设为 `continuousDynamic: true`），确保切档动效在等红灯/静止状态下同样丝滑；无实车档位数据时（`ctx.fx.gearMix < 0.01`）建议 0 像素平滑收起隐藏（若主题基于实时功率设计虚拟挡位玩法，如 `ctx.fx.virtualPowerGear`，建议在视觉上区分于原车物理档位）。
 
 #### 最小可编译响应式骨架参考
 
@@ -265,7 +271,7 @@ public func drawNeonPulseTheme(
 
 `Tools/sync_themes.py` 会将你的 Swift 主题确定性转译为 Android Kotlin。为保证双端编译零报错，请严格遵守以下跨平台 Swift 子集：
 
-| 场景 | 正确写法（双端兼容） | 禁止写法（会破坏转译或 Android 编译） |
+| 场景 | 正确写法（双端兼容） | 不兼容写法（会破坏转译或 Android 编译） |
 | :--- | :--- | :--- |
 | **模块导入** | 仅 `import Foundation` | `import UIKit` / `SwiftUI` / `CoreGraphics` / `Darwin` |
 | **数学函数** | `dMin`、`dMax`、`dClamp`、`dAbs`、`dSin`、`dCos`、`dExp`、`dRem`、`dLerp`、`smoothstep`、`iMin`、`iMax`、`iClamp` | 原生 `min()`、`max()`、`abs()`、`sin()`、`cos()`、`pow()` |
@@ -293,7 +299,7 @@ swift run NinebotDashPreview --theme neonpulse --fps 30
 # 3. （macOS）导出 9 张标准多尺寸/多态单图 + 3×3 评审总览拼图
 swift run NinebotDashPreview --dump-review ./review_out --theme neonpulse
 
-# 4. （macOS）运行离线自测与 Swift 全量单元测试（含静态遮挡避让 / 动态主题全屏动效 + Spec v3.3 审计）
+# 4. （macOS）运行离线自测与 Swift 全量单元测试（含静态遮挡避让 / 动态主题全屏动效 + Spec v3.4 审计）
 swift run NinebotDashPreview --self-test && swift test
 
 # 5. （Android / 全平台）运行 Android 双模块单元测试与 Debug APK 构建

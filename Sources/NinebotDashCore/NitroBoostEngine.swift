@@ -45,6 +45,7 @@ public enum NitroSensitivity: String, CaseIterable, Codable, Sendable, Identifia
     case conservative = "conservative"
     case standard = "standard"
     case aggressive = "aggressive"
+    case realtime = "realtime"
 
     public var id: String { rawValue }
 
@@ -53,6 +54,7 @@ public enum NitroSensitivity: String, CaseIterable, Codable, Sendable, Identifia
         case .conservative: return "轻度（满把触发）"
         case .standard: return "标准"
         case .aggressive: return "激进（灵敏）"
+        case .realtime: return "实时（只要加速即触发）"
         }
     }
 
@@ -61,6 +63,7 @@ public enum NitroSensitivity: String, CaseIterable, Codable, Sendable, Identifia
         case .conservative: return "轻度"
         case .standard: return "标准"
         case .aggressive: return "激进"
+        case .realtime: return "实时"
         }
     }
 
@@ -139,29 +142,36 @@ public enum NitroColorPreset: String, CaseIterable, Codable, Sendable, Identifia
 /// User-facing global configuration for Nitro Boost.
 public struct NitroBoostConfig: Equatable, Codable, Sendable {
     public static let `default` = NitroBoostConfig()
+    public static let minStrobeDelaySec: Double = 0.0
+    public static let maxStrobeDelaySec: Double = 3.0
+    public static let defaultStrobeDelaySec: Double = 2.0
 
     public var enabled: Bool
     public var mode: NitroTriggerMode
     public var sensitivity: NitroSensitivity
     /// When `true` (default), algorithmic Nitro uses an urban-tuned `0~100%` virtual NOS tank (~12.8s full cycle:
-    /// 2s pre-strobe + 0.72s warp + ~10.1s pure Nitro), sustains through top-speed throttle hold and brief (`1.6s`)
+    /// pre-strobe + 0.72s warp + pure Nitro), sustains through top-speed throttle hold and brief (`1.6s`)
     /// lane-weaving lifts, pauses `3.0s` before recharging, and enforces a `10.0s` cooldown + `60%` unlock threshold.
-    /// When `false`, algorithmic Nitro runs in unlimited mode (with a `3.0s` inter-burst gap).
+    /// When `false`, algorithmic Nitro runs in unlimited mode (with a `3.0s` inter-burst gap, or `0s` in `.realtime`).
     public var algorithmCooldownEnabled: Bool
     public var colorPreset: NitroColorPreset
+    /// Pre-entry left/right strobe hold duration (`0.0 ... 3.0` s). `0.0` enters Pure Nitro immediately on trigger.
+    public var strobeDelaySec: Double
 
     public init(
         enabled: Bool = false,
         mode: NitroTriggerMode = .auto,
         sensitivity: NitroSensitivity = .standard,
         algorithmCooldownEnabled: Bool = true,
-        colorPreset: NitroColorPreset = .purple
+        colorPreset: NitroColorPreset = .purple,
+        strobeDelaySec: Double = 2.0
     ) {
         self.enabled = enabled
         self.mode = mode
         self.sensitivity = sensitivity
         self.algorithmCooldownEnabled = algorithmCooldownEnabled
         self.colorPreset = colorPreset
+        self.strobeDelaySec = min(max(strobeDelaySec, Self.minStrobeDelaySec), Self.maxStrobeDelaySec)
     }
 }
 
@@ -265,12 +275,13 @@ public final class NitroBoostEngine {
         }
 
         let colorKey = config.colorPreset.rawValue
+        let strobeDelay = min(max(config.strobeDelaySec, NitroBoostConfig.minStrobeDelaySec), NitroBoostConfig.maxStrobeDelaySec)
         guard config.enabled else {
             factoryAccelerating = false
             algoActive = false
             triggerHoldSec = 0.0
             holdDropGraceSec = 0.0
-            return NitroReading(colorId: colorKey)
+            return NitroReading(colorId: colorKey, strobeDelaySec: strobeDelay)
         }
 
         let dt = min(max(rawDt, 0.001), 0.25)
@@ -314,7 +325,8 @@ public final class NitroBoostEngine {
                 levelPercent: 0.0,
                 intensity: 0.0,
                 isFactorySource: true,
-                colorId: colorKey
+                colorId: colorKey,
+                strobeDelaySec: strobeDelay
             )
         }
 
@@ -346,6 +358,7 @@ public final class NitroBoostEngine {
                 nosUpdatedUptime: factoryNosUpdatedUptime
             )
             factoryOut.colorId = colorKey
+            factoryOut.strobeDelaySec = strobeDelay
             return factoryOut
         }
 
@@ -359,6 +372,7 @@ public final class NitroBoostEngine {
             voltageVolts: batteryVoltageVolts
         )
         algoOut.colorId = colorKey
+        algoOut.strobeDelaySec = strobeDelay
         return algoOut
     }
 
@@ -474,19 +488,25 @@ public final class NitroBoostEngine {
         )
     }
 
-    private func exitAlgoBurst(depleted: Bool, cooldownEnabled: Bool) {
+    private func exitAlgoBurst(depleted: Bool, cooldownEnabled: Bool, isRealtime: Bool) {
         algoActive = false
         triggerHoldSec = 0.0
         holdDropGraceSec = 0.0
         if cooldownEnabled {
-            rechargeDelayRemainingSec = Self.rechargeDelaySec
-            reigniteCooldownRemainingSec = Self.postBurstCooldownSec
-            if depleted || virtualTankPercent < Self.unlockThresholdPercent {
+            let locked = depleted || virtualTankPercent < Self.unlockThresholdPercent
+            if isRealtime && !locked {
+                rechargeDelayRemainingSec = 0.5
+                reigniteCooldownRemainingSec = 0.35
+            } else {
+                rechargeDelayRemainingSec = Self.rechargeDelaySec
+                reigniteCooldownRemainingSec = Self.postBurstCooldownSec
+            }
+            if locked {
                 algoCooldownLocked = true
             }
         } else {
             rechargeDelayRemainingSec = 0.0
-            reigniteCooldownRemainingSec = Self.unlimitedRefractorySec
+            reigniteCooldownRemainingSec = isRealtime ? 0.0 : Self.unlimitedRefractorySec
             algoCooldownLocked = false
         }
     }
@@ -533,6 +553,7 @@ public final class NitroBoostEngine {
 
         let effectiveRefPower = max(voltageFloor, learnedPeakWatts)
 
+        let isRealtime = (config.sensitivity == .realtime)
         let entryPowerRatio: Double
         let holdPowerRatio: Double
         let entryMinAccelForPower: Double
@@ -540,6 +561,13 @@ public final class NitroBoostEngine {
         let entryAccel: Double
         let debounceSec: Double
         switch config.sensitivity {
+        case .realtime:
+            entryPowerRatio = 0.0
+            holdPowerRatio = 0.0
+            entryMinAccelForPower = 0.65
+            entryG = 0.06
+            entryAccel = 0.90
+            debounceSec = 0.0
         case .aggressive:
             entryPowerRatio = 0.74
             holdPowerRatio = 0.45
@@ -565,18 +593,19 @@ public final class NitroBoostEngine {
 
         // Power-aware braking & regen detection: immediate cutoff on real braking/regen or stopping,
         // while coasting/feathering throttle stays non-braking so urban riders get the 1.6s pump-throttle grace.
+        let minActiveSpeed = isRealtime ? 3.0 : 6.0
         let brakingOrStopped: Bool
         let isRegen: Bool
         if let watts = powerWatts {
             isRegen = watts < -40.0
-            brakingOrStopped = speed < 6.0
+            brakingOrStopped = speed < minActiveSpeed
                 || watts < -35.0
                 || (watts < 120.0 && longitudinalG < -0.18)
                 || (watts < 120.0 && smoothedAccelKmhPerSec < -4.5)
                 || smoothedAccelKmhPerSec < -7.0
         } else {
             isRegen = longitudinalG < -0.12
-            brakingOrStopped = speed < 6.0
+            brakingOrStopped = speed < minActiveSpeed
                 || smoothedAccelKmhPerSec < -4.2
                 || longitudinalG < -0.18
         }
@@ -585,7 +614,31 @@ public final class NitroBoostEngine {
         let rawHold: Bool
         let rawIntensity: Double
 
-        if let watts = powerWatts {
+        if isRealtime {
+            if let watts = powerWatts {
+                let ratio = watts / max(300.0, effectiveRefPower)
+                rawTrigger = !brakingOrStopped
+                    && speed >= 3.0
+                    && watts > 60.0
+                    && (smoothedAccelKmhPerSec >= entryMinAccelForPower
+                        || (dPowerDt >= 120.0 && watts >= 120.0)
+                        || (longitudinalG >= 0.05 && watts >= 120.0))
+                rawHold = !brakingOrStopped
+                    && speed >= 3.0
+                    && watts > 60.0
+                    && (smoothedAccelKmhPerSec >= 0.55 || dPowerDt >= 80.0 || longitudinalG >= 0.04)
+                rawIntensity = min(1.0, max(0.80, 0.80 + min(1.0, max(0.0, ratio)) * 0.20))
+            } else {
+                rawTrigger = !brakingOrStopped
+                    && speed >= 4.0
+                    && (smoothedAccelKmhPerSec >= entryAccel
+                        || (longitudinalG >= 0.07 && smoothedAccelKmhPerSec >= 0.30))
+                rawHold = !brakingOrStopped
+                    && speed >= 3.5
+                    && (smoothedAccelKmhPerSec >= 0.55 || longitudinalG >= 0.05)
+                rawIntensity = min(1.0, max(0.80, 0.80 + min(1.0, max(0.0, longitudinalG) / 0.25) * 0.20))
+            }
+        } else if let watts = powerWatts {
             let ratio = watts / max(300.0, effectiveRefPower)
             // Sustained hard pull commitment filters out short 0.2-0.5s urban traffic throttle blips.
             let highOutputTrigger = speed >= 12.0
@@ -625,6 +678,8 @@ public final class NitroBoostEngine {
             rawIntensity = min(1.0, max(0.78, longitudinalG / max(0.20, entryG * 1.6)))
         }
 
+        let graceLimitSec = isRealtime ? 0.25 : Self.holdDropGraceLimitSec
+
         if config.algorithmCooldownEnabled {
             if !algoActive {
                 reigniteCooldownRemainingSec = max(0.0, reigniteCooldownRemainingSec - dt)
@@ -662,13 +717,13 @@ public final class NitroBoostEngine {
                 virtualTankPercent = max(0.0, virtualTankPercent - Self.drainPercentPerSec * dt)
                 if virtualTankPercent <= 0.01 {
                     virtualTankPercent = 0.0
-                    exitAlgoBurst(depleted: true, cooldownEnabled: true)
+                    exitAlgoBurst(depleted: true, cooldownEnabled: true, isRealtime: isRealtime)
                 } else if brakingOrStopped {
-                    exitAlgoBurst(depleted: false, cooldownEnabled: true)
+                    exitAlgoBurst(depleted: false, cooldownEnabled: true, isRealtime: isRealtime)
                 } else if !rawHold {
                     holdDropGraceSec += dt
-                    if holdDropGraceSec >= Self.holdDropGraceLimitSec {
-                        exitAlgoBurst(depleted: false, cooldownEnabled: true)
+                    if holdDropGraceSec >= graceLimitSec {
+                        exitAlgoBurst(depleted: false, cooldownEnabled: true, isRealtime: isRealtime)
                     }
                 } else {
                     holdDropGraceSec = max(0.0, holdDropGraceSec - dt * 3.0)
@@ -690,7 +745,7 @@ public final class NitroBoostEngine {
                 isFactorySource: false
             )
         } else {
-            // Unlimited mode (still bridges 1.6s urban throttle feathering and keeps a 3.0s inter-burst gap)
+            // Unlimited mode (still bridges 1.6s urban throttle feathering and keeps a 3.0s inter-burst gap, or 0s in realtime)
             algoCooldownLocked = false
             rechargeDelayRemainingSec = 0.0
             virtualTankPercent = 100.0
@@ -707,11 +762,11 @@ public final class NitroBoostEngine {
                     triggerHoldSec = max(0.0, triggerHoldSec - dt * 1.8)
                 }
             } else if brakingOrStopped {
-                exitAlgoBurst(depleted: false, cooldownEnabled: false)
+                exitAlgoBurst(depleted: false, cooldownEnabled: false, isRealtime: isRealtime)
             } else if !rawHold {
                 holdDropGraceSec += dt
-                if holdDropGraceSec >= Self.holdDropGraceLimitSec {
-                    exitAlgoBurst(depleted: false, cooldownEnabled: false)
+                if holdDropGraceSec >= graceLimitSec {
+                    exitAlgoBurst(depleted: false, cooldownEnabled: false, isRealtime: isRealtime)
                 }
             } else {
                 holdDropGraceSec = max(0.0, holdDropGraceSec - dt * 3.0)

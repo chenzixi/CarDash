@@ -13,6 +13,8 @@ struct NavigationSheetView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @ObservedObject var controller: DashboardController
+    var embedsInNavigationStack: Bool = true
+    var onDone: (() -> Void)? = nil
 
     @State private var searchQuery: String = ""
     @State private var keyInput: String = ""
@@ -21,46 +23,62 @@ struct NavigationSheetView: View {
     @State private var searchDebounceTask: Task<Void, Never>?
 
     var body: some View {
-        NavigationStack {
-            Form {
-                if controller.isDemoMode {
-                    Section("离线动态插拔演示") {
-                        Toggle("模拟导航路线（预览地图展开与改布局）", isOn: $controller.demoNavigationEnabled)
-                    }
-                }
-
-                if controller.isNavigationActive {
-                    activeNavigationSection
-                }
-
-                destinationSearchSection
-
-                if !controller.navSearchResults.isEmpty {
-                    searchResultsSection
-                }
-
-                if !controller.navRecentDestinations.isEmpty && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    recentDestinationsSection
-                }
-
-                travelPreferencesSection
-                keyConfigurationSection
+        if embedsInNavigationStack {
+            NavigationStack {
+                formContent
             }
-            .navigationTitle("高德骑行导航")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
+        } else {
+            formContent
+        }
+    }
+
+    private var formContent: some View {
+        Form {
+            if controller.isDemoMode {
+                Section("离线动态插拔演示") {
+                    Toggle("模拟导航路线（预览地图展开与改布局）", isOn: $controller.demoNavigationEnabled)
                 }
             }
-            .onAppear {
-                showKeySection = !controller.amapKeyConfigured
-                controller.clearNavigationMessages()
+
+            if controller.isNavigationActive {
+                activeNavigationSection
             }
-            .onDisappear {
-                searchDebounceTask?.cancel()
-                controller.cancelNavigationSearch(clearResults: false)
+
+            destinationSearchSection
+
+            if !controller.navSearchResults.isEmpty {
+                searchResultsSection
             }
+
+            if !controller.navRecentDestinations.isEmpty && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                recentDestinationsSection
+            }
+
+            travelPreferencesSection
+            keyConfigurationSection
+        }
+        .navigationTitle("高德骑行导航")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") { closeView() }
+            }
+        }
+        .onAppear {
+            showKeySection = !controller.amapKeyConfigured
+            controller.clearNavigationMessages()
+        }
+        .onDisappear {
+            searchDebounceTask?.cancel()
+            controller.cancelNavigationSearch(clearResults: false)
+        }
+    }
+
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
         }
     }
 
@@ -88,7 +106,7 @@ struct NavigationSheetView: View {
                     if !controller.selectedTheme.capabilities.supportsNavigation {
                         Button {
                             controller.selectedTheme = .navHud
-                            dismiss()
+                            closeView()
                         } label: {
                             Label("切换到战机导航仪表", systemImage: "map")
                                 .font(.caption.weight(.bold))

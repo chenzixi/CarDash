@@ -34,6 +34,17 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         }
     }
 
+    /// Whether this dashboard hardware supports the whitelisted BLE `0x23:0x06 idx=0xF7` (`setDashNaviTheme`)
+    /// native projection overlay font color switch (verified on Ninebot 5-inch and 7-inch TFT dashboards).
+    public var supportsTFTNaviTheme: Bool {
+        switch self {
+        case .fiveInch, .sevenInch:
+            return true
+        case .fourThreeInch, .zeehoSixTwoInch, .zeehoAE3FiveInch:
+            return false
+        }
+    }
+
     public var screenSize: DashboardScreenSize {
         switch self {
         case .fiveInch: return .fiveInch

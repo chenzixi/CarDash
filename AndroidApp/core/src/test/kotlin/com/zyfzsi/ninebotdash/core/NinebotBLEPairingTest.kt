@@ -716,4 +716,273 @@ class NinebotBLEPairingTest {
         assertEquals(NinebotBLEPairingState.Idle, client.state)
         client.shutdown()
     }
+
+    @Test
+    fun manualOfflineShortFrameHandshakeAndSameLinkV2Fallback() {
+        val shortKeyHex = "11223344556677889900aabbccddeeff"
+        val v2KeyHex16 = "fedcba98765432100123456789abcdef"
+        val v2KeyHex32 = NinebotHex.encode(VEC_NEW_KEY_32)
+
+        // 1. Slot tagging: 32-HEX + standard SN -> SHORT_FRAME_AUTH; 64-HEX -> V2_AUTH; short SN -> V2_AUTH
+        val manual16 = NinebotBLECredentials.manualOffline(VEC_SN, shortKeyHex)
+        val manual32 = NinebotBLECredentials.manualOffline(VEC_SN, v2KeyHex32)
+        val shortSnManual = NinebotBLECredentials.manualOffline("NB01", shortKeyHex)
+        assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.SHORT_FRAME_AUTH, manual16.protocolKind)
+        assertTrue(manual16.isConfigured)
+        assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.V2_AUTH, manual32.protocolKind)
+        assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.V2_AUTH, shortSnManual.protocolKind)
+
+        val fastTelTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 0.15,
+            requestTimeoutSec = 0.20,
+            pollIntervalSec = 0.02,
+            reconnectBaseDelaySec = 0.05,
+            reconnectMaxDelaySec = 0.20
+        )
+
+        // 2. Direct short-frame (`0x60/0x05 -> 0x60/0x06`) connect + SN-bound reads + TFT 0x71 & 0x06/0xF7 + log sanitization
+        run {
+            val transport = MockBLETransport()
+            val responder = com.zyfzsi.ninebotdash.core.ble.MockNinebotShortFrameVehicleResponder(VEC_SN, shortKeyHex).apply {
+                splitHandshakeIntoChunks = 3
+                setRegister(0x01, 0x26, 368)
+            }
+            responder.attach(transport)
+
+            val client = NinebotBLETelemetryClient(transport, fastTelTiming)
+            client.configureTFTProjection(true, com.zyfzsi.ninebotdash.core.ble.NinebotTFTProjectionMode.SIMPLE_NAVI)
+            client.configureTFTNaviTheme(com.zyfzsi.ninebotdash.core.ble.NinebotTFTNaviThemeAppearance.NIGHT_WHITE)
+
+            val logs = CopyOnWriteArrayList<String>()
+            client.onLog = { logs.add(it) }
+            val speedLatch = CountDownLatch(1)
+            client.onTelemetryUpdated = { snap ->
+                val spd = snap.speedKmh
+                if (spd != null && kotlin.math.abs(spd - 36.8) < 0.05) {
+                    speedLatch.countDown()
+                }
+            }
+            client.connect(manual16, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue(speedLatch.await(3, TimeUnit.SECONDS))
+            client.requestTFTProjectionStart()
+            Thread.sleep(120)
+            client.syncBarrier()
+
+            assertEquals(1, transport.connectCount)
+            assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.SHORT_FRAME_AUTH, client.activeProtocolKind)
+            assertTrue(responder.auditedRequests.any { it.isShortHandshake && it.command == 0x60 && it.register == 0x05 })
+            assertTrue(responder.auditedRequests.any { !it.isShortHandshake && it.command == 0x71 && it.register == 0x00 })
+            assertTrue(responder.auditedRequests.any { !it.isShortHandshake && it.command == 0x06 && it.register == 0xF7 })
+            assertFalse(responder.auditedRequests.any { it.command == 0x5C })
+            assertFalse(logs.joinToString("\n").lowercase().contains(shortKeyHex))
+            client.shutdown()
+        }
+
+        // 3a. 32-HEX V2 key in manual slot on dual-stack firmware -> 0x60/0x06 rejects, same-link 0x5B/0x5D succeeds & resolves V2_AUTH
+        run {
+            val transport = MockBLETransport()
+            val shortResponder = com.zyfzsi.ninebotdash.core.ble.MockNinebotShortFrameVehicleResponder(VEC_SN, shortKeyHex)
+            val v2Responder = MockNinebotV2VehicleResponder(VEC_SN, v2KeyHex16).apply {
+                setRegisterUInt16LE(0x01, 0x26, 285)
+            }
+            shortResponder.attach(transport, v2Responder)
+
+            val manualV2As16 = NinebotBLECredentials.manualOffline(VEC_SN, v2KeyHex16)
+            val client = NinebotBLETelemetryClient(transport, fastTelTiming)
+            var resolved: Pair<NinebotBLECredentialSource, com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind>? = null
+            val connectedLatch = CountDownLatch(1)
+            client.onCredentialProtocolResolved = { src, kind -> resolved = src to kind }
+            client.onStateChanged = { st -> if (st.isConnected) connectedLatch.countDown() }
+            client.connect(manualV2As16, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue(connectedLatch.await(3, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertEquals(1, transport.connectCount)
+            assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.V2_AUTH, client.activeProtocolKind)
+            assertEquals(NinebotBLECredentialSource.MANUAL_OFFLINE to com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.V2_AUTH, resolved)
+            client.shutdown()
+        }
+
+        // 3b. 32-HEX V2 key in manual slot on V2-only firmware (drops 0x60/0x05) -> timeout falls back on same link
+        run {
+            val transport = MockBLETransport()
+            val v2Only = MockNinebotV2VehicleResponder(VEC_SN, v2KeyHex16).apply {
+                setRegisterUInt16LE(0x01, 0x26, 310)
+            }
+            v2Only.attach(transport)
+
+            val manualV2As16 = NinebotBLECredentials.manualOffline(VEC_SN, v2KeyHex16)
+            val client = NinebotBLETelemetryClient(transport, fastTelTiming)
+            var resolvedKind: com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind? = null
+            val connectedLatch = CountDownLatch(1)
+            client.onCredentialProtocolResolved = { _, kind -> resolvedKind = kind }
+            client.onStateChanged = { st -> if (st.isConnected) connectedLatch.countDown() }
+            client.connect(manualV2As16, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue(connectedLatch.await(3, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertEquals(1, transport.connectCount)
+            assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.V2_AUTH, resolvedKind)
+            client.shutdown()
+        }
+
+        // 4. Packet-loss immunity: single dropped 0x60/0x05 on unpaired vehicle retries cleanly without false KeyInvalid
+        run {
+            val transport = MockBLETransport()
+            val shortResponder = com.zyfzsi.ninebotdash.core.ble.MockNinebotShortFrameVehicleResponder(VEC_SN, shortKeyHex).apply {
+                dropShortHandshakeCount = 1
+            }
+            val unpairedV2 = MockNinebotV2VehicleResponder(VEC_SN, v2KeyHex16).apply {
+                preCommIndexToReturn = 0
+            }
+            shortResponder.attach(transport, unpairedV2)
+
+            val client = NinebotBLETelemetryClient(transport, fastTelTiming)
+            val sawInvalid = AtomicBoolean(false)
+            val connectedLatch = CountDownLatch(1)
+            client.onStateChanged = { st ->
+                if (st is NinebotBLEConnectionState.KeyInvalid) sawInvalid.set(true)
+                if (st.isConnected) connectedLatch.countDown()
+            }
+            client.connect(manual16, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue(connectedLatch.await(3, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertFalse(sawInvalid.get())
+            assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.SHORT_FRAME_AUTH, client.activeProtocolKind)
+            client.shutdown()
+        }
+
+        // 5. Expired manual short-frame key falls back to oneClickPaired; standalone halts with clean message
+        run {
+            val transport = MockBLETransport()
+            val expiredShort = com.zyfzsi.ninebotdash.core.ble.MockNinebotShortFrameVehicleResponder(VEC_SN, shortKeyHex).apply {
+                keyStateToReturn = 2
+            }
+            val pairedV2 = MockNinebotV2VehicleResponder(VEC_SN, v2KeyHex32)
+            expiredShort.attach(transport, pairedV2)
+
+            val pairedCreds = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = v2KeyHex32)
+            val candidates = NinebotBLECredentialPriorityResolver.orderedCandidates(manual16, pairedCreds)
+            val client = NinebotBLETelemetryClient(transport, fastTelTiming)
+            val connectedLatch = CountDownLatch(1)
+            client.onStateChanged = { st -> if (st.isConnected) connectedLatch.countDown() }
+            client.connect(candidates, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue(connectedLatch.await(3, TimeUnit.SECONDS))
+            client.syncBarrier()
+
+            assertEquals(NinebotBLECredentialSource.ONE_CLICK_PAIRED, client.activeCredentialSource)
+            assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.V2_AUTH, client.activeProtocolKind)
+            client.shutdown()
+
+            val soloTransport = MockBLETransport()
+            val soloShort = com.zyfzsi.ninebotdash.core.ble.MockNinebotShortFrameVehicleResponder(VEC_SN, shortKeyHex).apply {
+                keyStateToReturn = 2
+            }
+            val soloUnpaired = MockNinebotV2VehicleResponder(VEC_SN, v2KeyHex16).apply {
+                preCommIndexToReturn = 0
+            }
+            soloShort.attach(soloTransport, soloUnpaired)
+
+            val soloClient = NinebotBLETelemetryClient(soloTransport, fastTelTiming)
+            val invalidLatch = CountDownLatch(1)
+            soloClient.onStateChanged = { st -> if (st is NinebotBLEConnectionState.KeyInvalid) invalidLatch.countDown() }
+            soloClient.connect(manual16, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+            assertTrue(invalidLatch.await(3, TimeUnit.SECONDS))
+            soloClient.syncBarrier()
+
+            val st = soloClient.state
+            assertTrue("Expected KeyInvalid, got $st", st is NinebotBLEConnectionState.KeyInvalid)
+            val msg = (st as NinebotBLEConnectionState.KeyInvalid).message
+            assertTrue(msg.contains("过期"))
+            for (forbidden in FORBIDDEN_UI_TERMS) {
+                assertFalse(msg.contains(forbidden))
+            }
+            soloClient.shutdown()
+        }
+    }
+
+    @Test
+    fun structuredManualCredentialPayloadAndLocalExpiryFallback() {
+        val kKey = byteArrayOf(0x61, 0x70, 0x70, 0x45, 0x6E, 0x63).toString(Charsets.UTF_8)
+        val kIssued = byteArrayOf(0x65, 0x66, 0x54, 0x69, 0x6D, 0x65, 0x73, 0x74, 0x61, 0x6D, 0x70).toString(Charsets.UTF_8)
+        val kValidity = byteArrayOf(0x65, 0x78, 0x54, 0x69, 0x6D, 0x65).toString(Charsets.UTF_8)
+        val kRefresh = byteArrayOf(0x72, 0x65, 0x54, 0x69, 0x6D, 0x65).toString(Charsets.UTF_8)
+        val sampleHex = "11223344556677889900aabbccddeeff"
+
+        val nestedJson = """
+            {"code":0,"extra":[1,true,null],"data":{"$kKey":"${sampleHex.uppercase()}","$kIssued":1800000000000,"$kValidity":43200,"$kRefresh":1440,"sn":"n4gsd2412a0099"}}
+        """.trimIndent()
+        val parsed = com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialParser.parseManualCredentialInput(nestedJson)
+        assertTrue(parsed.wasStructuredPayload)
+        assertEquals(sampleHex, parsed.bleKeyHex)
+        assertEquals("N4GSD2412A0099", parsed.extractedSN)
+        assertEquals(1_800_000_000.0, parsed.issuedAtEpochSec ?: 0.0, 0.001)
+        assertEquals(43200.0, parsed.validityDurationRaw ?: 0.0, 0.001)
+        assertEquals(1440.0, parsed.refreshWindowMinutes ?: 0.0, 0.001)
+
+        val creds = NinebotBLECredentials.manualOffline(
+            sn = parsed.extractedSN.orEmpty(),
+            bleKeyHex = parsed.bleKeyHex,
+            issuedAtEpochSec = parsed.issuedAtEpochSec,
+            validityDurationRaw = parsed.validityDurationRaw,
+            refreshWindowMinutes = parsed.refreshWindowMinutes
+        )
+        assertEquals(com.zyfzsi.ninebotdash.core.ble.NinebotBLEProtocolKind.SHORT_FRAME_AUTH, creds.protocolKind)
+        val activeNow = 1_800_086_400.0
+        assertFalse(creds.isExpired(activeNow))
+        assertEquals(29, creds.daysUntilExpiry(activeNow))
+        assertTrue(creds.authorizationStatusSummary(activeNow).contains("29"))
+
+        val expiredNow = 1_803_000_000.0
+        assertTrue(creds.isExpired(expiredNow))
+        assertEquals("已过期", creds.authorizationStatusSummary(expiredNow))
+
+        try {
+            com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialParser.parseManualCredentialInput("""{"key":"11223344556677889900aabbccddeeff"}""")
+            org.junit.Assert.fail("Expected MissingKeyInPayload")
+        } catch (e: com.zyfzsi.ninebotdash.core.ble.NinebotBLEConfigException.MissingKeyInPayload) {
+            // expected
+        }
+
+        try {
+            com.zyfzsi.ninebotdash.core.ble.NinebotBLECredentialParser.parseManualCredentialInput("""{"data":{"broken"""")
+            org.junit.Assert.fail("Expected MalformedCredentialPayload")
+        } catch (e: com.zyfzsi.ninebotdash.core.ble.NinebotBLEConfigException.MalformedCredentialPayload) {
+            // expected
+        }
+
+        // Locally expired manual JSON credential skips radio when standalone, and falls back to oneClickPaired when present
+        val pastCreds = NinebotBLECredentials.manualOffline(
+            sn = VEC_SN,
+            bleKeyHex = sampleHex,
+            issuedAtEpochSec = 1_700_000_000.0,
+            validityDurationRaw = 60.0
+        )
+        val soloTransport = MockBLETransport()
+        val soloClient = NinebotBLETelemetryClient(soloTransport)
+        val invalidLatch = CountDownLatch(1)
+        soloClient.onStateChanged = { st -> if (st is NinebotBLEConnectionState.KeyInvalid) invalidLatch.countDown() }
+        soloClient.connect(pastCreds, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        assertTrue(invalidLatch.await(2, TimeUnit.SECONDS))
+        soloClient.syncBarrier()
+        assertEquals(0, soloTransport.connectCount)
+        soloClient.shutdown()
+
+        val fallbackTransport = MockBLETransport()
+        val v2KeyHex = NinebotHex.encode(VEC_NEW_KEY_32)
+        val pairedV2 = MockNinebotV2VehicleResponder(VEC_SN, v2KeyHex)
+        pairedV2.attach(fallbackTransport)
+        val pairedCreds = NinebotBLECredentials(sn = VEC_SN, bleKeyHex = v2KeyHex)
+        val candidates = NinebotBLECredentialPriorityResolver.orderedCandidates(pastCreds, pairedCreds)
+        val fallbackClient = NinebotBLETelemetryClient(fallbackTransport)
+        val connectedLatch = CountDownLatch(1)
+        fallbackClient.onStateChanged = { st -> if (st.isConnected) connectedLatch.countDown() }
+        fallbackClient.connect(candidates, NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+        assertTrue(connectedLatch.await(2, TimeUnit.SECONDS))
+        fallbackClient.syncBarrier()
+        assertEquals(1, fallbackTransport.connectCount)
+        assertEquals(NinebotBLECredentialSource.ONE_CLICK_PAIRED, fallbackClient.activeCredentialSource)
+        fallbackClient.shutdown()
+    }
 }

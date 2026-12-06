@@ -109,6 +109,12 @@ ENUM_CASE_MAP = {
         "vehicleBLE": "VEHICLE_BLE",
         "externalController": "EXTERNAL_CONTROLLER",
     },
+    "VehicleGearSource": {
+        "none": "NONE",
+        "ninebotBLE": "NINEBOT_BLE",
+        "externalController": "EXTERNAL_CONTROLLER",
+        "demo": "DEMO",
+    },
     "BatterySourceKind": {
         "none": "NONE",
         "demo": "DEMO",
@@ -392,6 +398,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
     reactive = parse_bool(kv.get("reactive", "true"), True)
     navigation = parse_bool(kv.get("navigation", "true"), True)
     map_backdrop = parse_bool(kv.get("mapBackdrop", "true"), True)
+    full_screen_map = parse_bool(kv.get("fullScreenMap", "false"), False)
     continuous_dynamic = parse_bool(kv.get("continuousDynamic", "false"), False)
 
     if (supports_all_brands or supports_all_screens or len(screens) > 1 or "zeeho" in brands) and not reactive:
@@ -430,6 +437,7 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
         "reactive": reactive,
         "navigation": navigation,
         "mapBackdrop": map_backdrop,
+        "fullScreenMap": full_screen_map,
         "continuousDynamic": continuous_dynamic,
         "legacyAliases": aliases,
     }
@@ -498,8 +506,9 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
         n_str = "true" if t["navigation"] else "false"
         m_str = "true" if t["mapBackdrop"] else "false"
         c_str = "true" if t["continuousDynamic"] else "false"
+        fs_str = "true" if t["fullScreenMap"] else "false"
         lines.append(
-            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str})'
+            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str}, usesFullScreenMap: {fs_str})'
         )
     lines.extend([
         "        }",
@@ -681,8 +690,9 @@ def render_kotlin_core_registry(themes: list[dict]) -> str:
         n_str = "true" if t["navigation"] else "false"
         m_str = "true" if t["mapBackdrop"] else "false"
         c_str = "true" if t["continuousDynamic"] else "false"
+        fs_str = "true" if t["fullScreenMap"] else "false"
         lines.append(
-            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str})'
+            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str}, usesFullScreenMap = {fs_str})'
         )
     lines.extend([
         "        }",
@@ -1266,6 +1276,8 @@ def transpile_swift_theme(source: str, filename: str) -> str:
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot",
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource",
         "import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading",
+        "import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading",
+        "import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource",
         "import com.zyfzsi.ninebotdash.renderer.*",
         "",
     ])

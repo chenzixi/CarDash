@@ -164,6 +164,12 @@ public enum ExternalControllerRegistry {
             return FarDriverControllerDriver()
         case .lingbo:
             return LingBoControllerDriver()
+        case .suniu:
+            return SuniuControllerDriver()
+        case .spd:
+            return SPDControllerDriver()
+        case .ausi:
+            return AUSIControllerDriver()
         case .aptAuto, .aptLegacy, .aptA8, .aptAusi:
             return APTControllerDriver(kind: kind)
         }
@@ -178,8 +184,8 @@ public enum ExternalControllerRegistry {
     }
 
     public static func matchedKind(for device: BLEDiscoveredDevice) -> ExternalControllerKind? {
-        // Check more specific APT sub-hints (AUSI / A8) before generic APT legacy fallback
-        let probeOrder: [ExternalControllerKind] = [.fardriver, .lingbo, .aptAusi, .aptA8, .aptLegacy]
+        // Check more specific APT sub-hints (AUSI / A8) before standalone AUSI and generic APT legacy fallback
+        let probeOrder: [ExternalControllerKind] = [.fardriver, .lingbo, .suniu, .spd, .aptAusi, .ausi, .aptA8, .aptLegacy]
         for kind in probeOrder {
             let driver = makeDriver(for: kind)
             if driver.matchesDiscoveredDevice(device) {

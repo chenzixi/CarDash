@@ -8,33 +8,42 @@ import Foundation
 
 public enum WhatsNewCatalog {
     public static let current = WhatsNewRelease(
-        version: "1.6.4",
-        releaseKey: "1.6.4",
+        version: "1.6.6",
+        releaseKey: "1.6.6",
         title: "版本更新",
-        subtitle: "来看看这次的新贡献和新功能",
+        subtitle: "来看看这次车友们带来的新帮助和新功能",
         authorWorks: [
             WhatsNewAuthorWork(
-                author: "deanwu333",
-                authorURL: "https://github.com/deanwu333",
-                thanks: "非常感谢 deanwu333 提供陆行电量计接入方案并参与实车验证！",
+                author: "FyuuuuYu",
+                authorURL: "https://github.com/FyuuuuYu",
+                thanks: "非常感谢 FyuuuuYu 提出并梳理磷酸铁锂电池连接电压型 BMS 时的电量估算方案！",
                 works: [
-                    WhatsNewWorkItem(title: "陆行电量计", summary: "支持蓝牙连接陆行 EM2APP / EM02 电量计，实时查看电量、电压与功率。", themeID: nil)
+                    WhatsNewWorkItem(title: "蓝牙 BMS 支持切换 App 估算电量", summary: "连上仅靠电压查表的 BMS 时，可开启 App 能量积分估算电量，骑行电量不再乱飘，同时保留电压电流明细。", themeID: nil)
                 ]
             ),
             WhatsNewAuthorWork(
-                author: "502134796",
-                authorURL: "https://github.com/502134796",
-                thanks: "感谢 502134796 贡献极核 AE3 5 寸仪表实车适配并完成陆行 EM02 实机测试！",
+                author: "Ninecentre",
+                authorURL: "https://github.com/Ninecentre",
+                thanks: "感谢 Ninecentre 提供 SPD 控制器实车型号与蓝牙广播信息！",
                 works: [
-                    WhatsNewWorkItem(title: "极核 AE3 5 寸仪表", summary: "新增极核 AE3 5 寸屏投屏支持，所有主题自动满屏适配。", themeID: nil)
+                    WhatsNewWorkItem(title: "支持 SPD（好盈）外接控制器", summary: "支持蓝牙直连只读获取 SPD 控制器实时车速、电压和功率。", themeID: nil)
+                ]
+            ),
+            WhatsNewAuthorWork(
+                author: "bit-tiger-RX",
+                authorURL: "https://github.com/bit-tiger-RX",
+                thanks: "感谢 bit-tiger-RX（以及 Superzhuxi、748781955 等车友）提供速牛与 APT 控制器实车信息及反馈！",
+                works: [
+                    WhatsNewWorkItem(title: "支持速牛控制器 & 修复 APT 连控", summary: "新增速牛控制器蓝牙只读支持，并修复部分 APT 控制器连上后收不到数据反复重连的问题。", themeID: nil)
                 ]
             )
         ],
         features: [
-            WhatsNewFeatureItem(icon: .bluetooth, title: "九号一键蓝牙配对", summary: "无需折腾提取凭证，车旁按一下 P 键即可完成配对，并自动打开「投屏时自动开启仪表画面」。"),
-            WhatsNewFeatureItem(icon: .sparkles, title: "离线优先与配对密钥管理", summary: "同时存在离线凭证和本机配对密钥时优先读取离线凭证，配对密钥支持左滑单独删除。"),
-            WhatsNewFeatureItem(icon: .bolt, title: "凌博 / APT 控制器支持", summary: "外接控制器新增凌博与 APT 协议直连，车速、功率和温度直接上屏。")
+            WhatsNewFeatureItem(icon: .navigation, title: "新增「全屏地图」动态主题", summary: "高德浅色原色街景铺满整块屏幕，不设目的地巡航也能实时跟车转，左上常驻大号车速。"),
+            WhatsNewFeatureItem(icon: .palette, title: "新增「极光弦澜」动态主题", summary: "全屏柔滑流光天幕配超大号车速与随速展开的天际光翼，静止和骑行都很丝滑。"),
+            WhatsNewFeatureItem(icon: .bluetooth, title: "新增 AUSI（玉铖）控制器支持", summary: "外接控制器新增 AUSI 蓝牙只读接入，连同速牛、SPD 一共已支持 6 类常见控制器。"),
+            WhatsNewFeatureItem(icon: .sun, title: "九号 7 寸屏支持顶栏字色切换", summary: "7 寸仪表也能设置投屏原厂叠加字色（白字 / 黑字 / 跟随主题自动切换），浅色主题不再糊字。")
         ],
-        bugfixSummary: "修复了若干 bug（笑），弹窗显示和蓝牙重连更稳了。"
+        bugfixSummary: "修复了若干 bug（笑），改善了部分机型长时间投屏掉帧卡顿问题，用起来更稳了。"
     )
 }

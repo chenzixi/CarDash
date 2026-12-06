@@ -144,6 +144,7 @@ data class NavigationHUDState(
     val mapBackdropOffsetX: Double = 0.0,
     val mapBackdropOffsetY: Double = 0.0,
     val mapBackdropScale: Double = 1.0,
+    val mapBackdropTilePx: Double = 512.0,
     val mapBackdropToken: Int = 0,
     val mapHeadingDeg: Double = 0.0,
     val mapScaleMetersPerPx: Double = 1.8,

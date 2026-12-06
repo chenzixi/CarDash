@@ -771,3 +771,314 @@ public final class MockNinebotV2VehicleResponder {
         }
     }
 }
+
+/// Offline mock vehicle responder for short-frame (`0x60/0x05 -> 0x60/0x06`) + SN-bound session verification.
+/// Can be attached standalone or alongside `MockNinebotV2VehicleResponder` to simulate dual-stack firmware.
+public final class MockNinebotShortFrameVehicleResponder {
+    public struct AuditedRequest: Sendable, Equatable {
+        public let isShortHandshake: Bool
+        public let board: UInt8
+        public let command: UInt8
+        public let register: UInt8
+        public let counter: UInt16
+        public let payload: Data
+
+        public init(
+            isShortHandshake: Bool,
+            board: UInt8,
+            command: UInt8,
+            register: UInt8,
+            counter: UInt16,
+            payload: Data = Data()
+        ) {
+            self.isShortHandshake = isShortHandshake
+            self.board = board
+            self.command = command
+            self.register = register
+            self.counter = counter
+            self.payload = payload
+        }
+    }
+
+    private let snData: Data
+    private let keyData: Data
+    private let lock = NSLock()
+    private var cipher: NinebotSNModeSessionCipher?
+    private var unsolicitedCounter: UInt16 = 5000
+
+    public var keyStateToReturn: UInt8 = 0
+    public var authOKToReturn: UInt8 = 1
+    public var dropShortHandshakeCount: Int = 0
+    public var dropAllShortHandshakes: Bool = false
+    public var includeTLV18InResponse: Bool = true
+    public var corruptTLV18InResponse: Bool = false
+    public var splitHandshakeIntoChunks: Int = 1
+    public var dropRegisters: Set<UInt16> = []
+    public var dropAllRequests: Bool = false
+    public var dropTFTProjectionCommands: Bool = false
+    public var tftAckPayload: Data = Data()
+    public var corruptNextMACCount: Int = 0
+    public var registerValues: [UInt16: Data] = [:]
+    public private(set) var auditedRequests: [AuditedRequest] = []
+    public private(set) var seenCountersPerSession: [[UInt16]] = []
+
+    public init(sn: String, bleKeyHex: String) throws {
+        guard let snBytes = sn.data(using: .ascii),
+              let keyBytes = Data(ninebotHexString: bleKeyHex),
+              keyBytes.count == 16 else {
+            throw NinebotV2CryptoError.invalidKeyLength(0)
+        }
+        self.snData = snBytes
+        self.keyData = keyBytes
+    }
+
+    public func setRegister(board: UInt8, register: UInt8, uint16LE value: UInt16) {
+        let regKey = (UInt16(board) << 8) | UInt16(register)
+        lock.withLock {
+            registerValues[regKey] = Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)])
+        }
+    }
+
+    public func setRegister(board: UInt8, register: UInt8, int16LE value: Int16) {
+        setRegister(board: board, register: register, uint16LE: UInt16(bitPattern: value))
+    }
+
+    public func attach(to transport: MockBLETransport, fallbackV2Responder: MockNinebotV2VehicleResponder? = nil) {
+        var v2BridgeTransport: MockBLETransport?
+        if let fallbackV2Responder {
+            let bridge = MockBLETransport()
+            fallbackV2Responder.attach(to: bridge)
+            v2BridgeTransport = bridge
+        }
+        transport.onWriteHook = { [weak self, weak transport] wire in
+            guard let self, let transport else { return }
+            let handled = self.handleIncomingWire(wire, transport: transport)
+            if !handled, let bridge = v2BridgeTransport {
+                bridge.clearRecordedWrites()
+                bridge.onNotification = { [weak transport] chunk in
+                    transport?.simulateNotification(chunk)
+                }
+                bridge.writeWithoutResponse(wire)
+            }
+        }
+    }
+
+    public static func buildMock6006(
+        sn: Data,
+        key: Data,
+        nonce8: Data,
+        keyState: UInt8 = 0,
+        authOK: UInt8 = 1,
+        bleBoard: UInt8 = 0x04,
+        includeTLV18: Bool = true,
+        corruptTLV18: Bool = false
+    ) throws -> Data {
+        var payload = Data()
+        payload.append(contentsOf: [0x0F, 0x01, keyState])
+        payload.append(contentsOf: [0x01, 0x01, authOK])
+        payload.append(contentsOf: [0x14, UInt8(sn.count)])
+        payload.append(sn)
+        if includeTLV18 {
+            var tlv18 = try NinebotShortFrameCCM.encrypt(
+                key: key,
+                nonce: nonce8,
+                plaintext: sn,
+                aad: sn,
+                tagLength: 16
+            )
+            if corruptTLV18, !tlv18.isEmpty {
+                tlv18[tlv18.count - 1] ^= 0xFF
+            }
+            payload.append(contentsOf: [0x18, UInt8(tlv18.count)])
+            payload.append(tlv18)
+        }
+        payload.append(contentsOf: [0x02, UInt8(nonce8.count)])
+        payload.append(nonce8)
+        payload.append(contentsOf: [0x17, UInt8(sn.count)])
+        payload.append(sn)
+
+        var body = Data([UInt8(payload.count), bleBoard, 0x3E, 0x60, 0x06])
+        body.append(payload)
+
+        var frame = Data([0x5A, 0xA5])
+        frame.append(body)
+        frame.append(NinebotShortFrameHandshake.checksum(body))
+        return frame
+    }
+
+    @discardableResult
+    private func handleIncomingWire(_ wire: Data, transport: MockBLETransport) -> Bool {
+        let bytes = [UInt8](wire)
+        guard bytes.count >= 9, bytes[0] == 0x5A, bytes[1] == 0xA5 else { return false }
+
+        // Short-frame `0x60/0x05` handshake (`LEN + 9` bytes)
+        let declaredShortLen = Int(bytes[2]) + 9
+        if bytes.count == declaredShortLen && bytes[5] == 0x60 && bytes[6] == 0x05 {
+            let tlvData = Data(bytes[7..<(bytes.count - 2)])
+            guard let tlvs = try? NinebotShortFrameHandshake.parseTLV(tlvData),
+                  let nonce8 = tlvs[0x02], nonce8.count == 8,
+                  let tlv13 = tlvs[0x13] else { return true }
+
+            let challengeKeyMatches: Bool = {
+                guard let pt = try? NinebotShortFrameCCM.decrypt(
+                    key: keyData,
+                    nonce: nonce8,
+                    ciphertextAndTag: tlv13,
+                    aad: Data(),
+                    tagLength: 16
+                ) else { return false }
+                return pt.count == 6 && pt[0] == 0x0C && pt[1] == 0x04
+            }()
+
+            let action: (drop: Bool, keyState: UInt8, authOK: UInt8, includeTLV18: Bool, corruptTLV18: Bool, chunks: Int) = lock.withLock {
+                auditedRequests.append(AuditedRequest(isShortHandshake: true, board: bytes[4], command: 0x60, register: 0x05, counter: 0))
+                if dropAllShortHandshakes {
+                    return (true, 0, 0, false, false, 1)
+                }
+                if dropShortHandshakeCount > 0 {
+                    dropShortHandshakeCount -= 1
+                    return (true, 0, 0, false, false, 1)
+                }
+                let effectiveAuthOK: UInt8 = challengeKeyMatches ? authOKToReturn : 0
+                if challengeKeyMatches && keyStateToReturn <= 1 && effectiveAuthOK == 1 && includeTLV18InResponse && !corruptTLV18InResponse {
+                    seenCountersPerSession.append([])
+                    cipher = try? NinebotSNModeSessionCipher(sn: snData, key: keyData)
+                } else {
+                    cipher = nil
+                }
+                return (false, keyStateToReturn, effectiveAuthOK, includeTLV18InResponse, corruptTLV18InResponse, max(1, splitHandshakeIntoChunks))
+            }
+            if action.drop { return true }
+
+            guard let resp6006 = try? Self.buildMock6006(
+                sn: snData,
+                key: keyData,
+                nonce8: nonce8,
+                keyState: action.keyState,
+                authOK: action.authOK,
+                bleBoard: bytes[4],
+                includeTLV18: action.includeTLV18,
+                corruptTLV18: action.corruptTLV18
+            ) else { return true }
+
+            let step = max(1, resp6006.count / action.chunks)
+            var idx = 0
+            while idx < resp6006.count {
+                let end = (idx + step >= resp6006.count || idx / step == action.chunks - 1) ? resp6006.count : (idx + step)
+                transport.simulateNotification(Data(resp6006[idx..<end]))
+                idx = end
+            }
+            return true
+        }
+
+        // Encrypted SN-mode session request (`LEN + 13` bytes)
+        let activeCipher: NinebotSNModeSessionCipher? = lock.withLock { cipher }
+        guard let activeCipher, let (plain, ctr) = try? activeCipher.decryptFrame(wire) else { return false }
+        let p = [UInt8](plain)
+        guard p.count >= 7 else { return true }
+        let lenByte = Int(p[2])
+        guard 7 + lenByte <= p.count else { return true }
+        let reqPayload = Data(p[7..<(7 + lenByte)])
+        let board = p[4]
+        let cmd = p[5]
+        let reg = p[6]
+        let regKey = (UInt16(board) << 8) | UInt16(reg)
+
+        if cmd == 0x71 {
+            let tftDecision: (reply: Bool, ackPayload: Data, corruptMAC: Bool) = lock.withLock {
+                auditedRequests.append(AuditedRequest(
+                    isShortHandshake: false,
+                    board: board,
+                    command: cmd,
+                    register: reg,
+                    counter: ctr,
+                    payload: reqPayload
+                ))
+                if !seenCountersPerSession.isEmpty {
+                    seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                }
+                guard reg == 0x00, !dropAllRequests, !dropTFTProjectionCommands else {
+                    return (false, Data(), false)
+                }
+                let corrupt: Bool
+                if corruptNextMACCount > 0 {
+                    corruptNextMACCount -= 1
+                    corrupt = true
+                } else {
+                    corrupt = false
+                }
+                return (true, tftAckPayload, corrupt)
+            }
+            guard tftDecision.reply,
+                  var respWire = try? activeCipher.encryptMockVehicleTFTFrame(
+                    sourceBoard: board,
+                    index: reg,
+                    payload: tftDecision.ackPayload,
+                    counter: ctr
+                  ) else { return true }
+            if tftDecision.corruptMAC && respWire.count >= 6 {
+                respWire[respWire.count - 4] ^= 0xFF
+            }
+            transport.simulateNotification(respWire)
+            return true
+        }
+
+        if cmd == 0x06 {
+            lock.withLock {
+                auditedRequests.append(AuditedRequest(
+                    isShortHandshake: false,
+                    board: board,
+                    command: cmd,
+                    register: reg,
+                    counter: ctr,
+                    payload: reqPayload
+                ))
+                if !seenCountersPerSession.isEmpty {
+                    seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+                }
+            }
+            return true
+        }
+
+        let decision: (drop: Bool, corruptMAC: Bool, payload: Data) = lock.withLock {
+            auditedRequests.append(AuditedRequest(
+                isShortHandshake: false,
+                board: board,
+                command: cmd,
+                register: reg,
+                counter: ctr,
+                payload: reqPayload
+            ))
+            if !seenCountersPerSession.isEmpty {
+                seenCountersPerSession[seenCountersPerSession.count - 1].append(ctr)
+            }
+            if dropAllRequests || dropRegisters.contains(regKey) {
+                return (true, false, Data())
+            }
+            let corrupt: Bool
+            if corruptNextMACCount > 0 {
+                corruptNextMACCount -= 1
+                corrupt = true
+            } else {
+                corrupt = false
+            }
+            let requestedLen = max(2, Int(reqPayload.first ?? 2))
+            let val = registerValues[regKey] ?? Data(repeating: 0x00, count: requestedLen)
+            return (false, corrupt, val)
+        }
+
+        if decision.drop { return true }
+        guard var respWire = try? activeCipher.encryptMockVehicleReadResponse(
+            sourceBoard: board,
+            register: reg,
+            payload: decision.payload,
+            counter: ctr
+        ) else { return true }
+
+        if decision.corruptMAC && respWire.count >= 6 {
+            respWire[respWire.count - 4] ^= 0xFF
+        }
+        transport.simulateNotification(respWire)
+        return true
+    }
+}

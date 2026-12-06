@@ -50,8 +50,8 @@ android {
         applicationId = "com.zyfzsi.ninebotdash"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.6.4"
+        versionCode = 29
+        versionName = "1.6.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
