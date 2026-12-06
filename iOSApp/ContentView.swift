@@ -247,7 +247,11 @@ struct ContentView: View {
                 Color.clear.frame(height: 66)
             }
             .overlay(alignment: .bottom) {
-                bottomTabBar
+                if #available(iOS 26.0, *) {
+                    nativeGlassTabBar
+                } else {
+                    bottomTabBar
+                }
             }
             .confirmationDialog("清零本次里程？", isPresented: $confirmResetTrip, titleVisibility: .visible) {
                 Button("清零", role: .destructive) { controller.resetTrip() }
@@ -360,13 +364,11 @@ struct ContentView: View {
             }
             .padding(4)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background {
-                LiquidGlassBarBackground(
-                    shape: RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous),
-                    accent: DS.accent,
-                    depth: 0.65
-                )
-            }
+            .adaptiveGlassSurface(
+                RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous),
+                accent: DS.accent,
+                depth: 0.65
+            )
 
             Button {
                 showSettings = true
@@ -375,13 +377,11 @@ struct ContentView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(DS.textPrimary)
                     .frame(width: 44, height: 44)
-                    .background {
-                        LiquidGlassBarBackground(
-                            shape: RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous),
-                            accent: DS.accent,
-                            depth: 0.65
-                        )
-                    }
+                    .adaptiveGlassSurface(
+                        RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous),
+                        accent: DS.accent,
+                        depth: 0.65
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableButtonStyle())
@@ -440,6 +440,52 @@ struct ContentView: View {
             LiquidGlassSheen(progress: tabSheenProgress)
                 .clipShape(Capsule(style: .continuous))
                 .allowsHitTesting(false)
+        }
+        .frame(maxWidth: 340)
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: activeTab)
+    }
+
+    /// iOS 26 原生 Liquid Glass 版 Tab 栏：材质、触摸高光、形状融合都交给系统。
+    @available(iOS 26.0, *)
+    private var nativeGlassTabBar: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 2) {
+                ForEach(AppTab.allCases) { tab in
+                    let selected = activeTab == tab
+                    Button {
+                        selectTab(tab)
+                    } label: {
+                        HStack(spacing: 7) {
+                            Image(systemName: tab.iconName)
+                                .font(.system(size: 17, weight: .semibold))
+                            if selected {
+                                Text(tab.title)
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .fixedSize()
+                                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                            }
+                        }
+                        .foregroundStyle(selected ? DS.onAccent : DS.textSecondary)
+                        .padding(.horizontal, selected ? 17 : 11)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .contentShape(Capsule(style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .glassEffect(
+                        selected
+                            ? .regular.tint(DS.accent).interactive()
+                            : .regular.interactive(),
+                        in: .capsule
+                    )
+                    .glassEffectID(tab.id, in: tabNamespace)
+                    .accessibilityLabel(tab.title)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+            .padding(5)
         }
         .frame(maxWidth: 340)
         .padding(.horizontal, 24)

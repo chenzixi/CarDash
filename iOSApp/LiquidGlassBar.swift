@@ -127,6 +127,37 @@ struct LiquidGlassPill<S: InsettableShape>: View {
     }
 }
 
+/// 优先用系统原生 Liquid Glass（iOS 26+），老系统回落到自绘复刻。
+///
+/// 原生版本由系统负责材质采样、触摸高光与形状融合，观感和动效都是官方的；
+/// 低版本走 `LiquidGlassBarBackground`，保证 iOS 16 上不塌。
+struct AdaptiveGlassBackground<S: InsettableShape>: ViewModifier {
+    var shape: S
+    var accent: Color
+    var depth: Double
+
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: shape)
+        } else {
+            content.background {
+                LiquidGlassBarBackground(shape: shape, accent: accent, depth: depth)
+            }
+        }
+    }
+}
+
+extension View {
+    /// 玻璃底板：iOS 26+ 用原生 `glassEffect`，否则用自绘近似。
+    func adaptiveGlassSurface<S: InsettableShape>(
+        _ shape: S,
+        accent: Color,
+        depth: Double = 1
+    ) -> some View {
+        modifier(AdaptiveGlassBackground(shape: shape, accent: accent, depth: depth))
+    }
+}
+
 /// 在玻璃上滑动的一束光，切换 Tab 时扫过，模拟液体的流动。
 struct LiquidGlassSheen: View {
     var progress: CGFloat

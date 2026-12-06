@@ -35,6 +35,21 @@ jobs:
           swift run NinebotDashPreview --self-test
           swift test
 
+      - name: Select Xcode 26 (iOS 26 SDK for native Liquid Glass)
+        run: |
+          for v in 26.3 26.2 26.1 26.0.1; do
+            if [ -d "/Applications/Xcode_${v}.app" ]; then
+              sudo xcode-select -s "/Applications/Xcode_${v}.app/Contents/Developer"
+              break
+            fi
+          done
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i "iphoneos" || true
+          if ! xcodebuild -version | head -n 1 | grep -q "Xcode 26"; then
+            echo "::error::Xcode 26 not found on runner"
+            exit 1
+          fi
+
       - name: Build Unsigned iOS App (Release / arm64)
         run: |
           set -o pipefail
