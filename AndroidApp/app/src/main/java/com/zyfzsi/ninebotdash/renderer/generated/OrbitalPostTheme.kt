@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -246,21 +248,21 @@ private fun orbitArrows(c: DashCanvas, ctx: DashThemeContext) {
     orbitLoad(c, ctx, 420.0, 349.0, 49.0, orbitLime)
 }
 
-// Compact wheel metrics share the same coordinate transform on every screen.
+// Compact wheel metrics share the same coordinate transform on every screen (Spec v3.3: no `bar` unit, enlarged legibility).
 private fun orbitWheel(c: DashCanvas, tag: String, pressure: Double?, temperature: Double?, x: Double, y: Double, alpha: Double) {
     val p = pressure ?: 2.4
     val t = temperature ?: 25.0
     val critical = p < 1.55 || p > 3.35 || t >= 62.0
     val warning = p < 1.85 || p > 3.10 || t >= 52.0
     val dot = if (critical) orbitPalette.accentDanger else (if (warning) orbitPalette.accentWarn else orbitPalette.accentRegen)
-    val bar = if (pressure == null) "--" else fmt1(p)
+    val pressureText = if (pressure == null) "--" else fmt1(p)
     val degrees = if (temperature == null) "--" else fmt0(t)
-    c.fillCircle(cx = x, cy = y, radius = 2.6, color = withAlpha(dot, alpha))
+    c.fillCircle(cx = x, cy = y, radius = 3.1, color = withAlpha(dot, alpha))
     val color = withAlpha(orbitLilac, alpha)
-    orbitType(c, tag, x + 8.0, y, 12.0, color, DashTextAlign.LEFT)
-    orbitType(c, bar, x + 47.0, y, 15.5, color, DashTextAlign.RIGHT)
-    orbitType(c, "bar", x + 54.0, y, 11.5, color, DashTextAlign.LEFT)
-    orbitType(c, "${degrees}°C", x + 82.0, y, 12.0, color, DashTextAlign.LEFT)
+    val numColor = withAlpha(if (critical) orbitPalette.accentDanger else (if (warning) orbitPalette.accentWarn else orbitCream), alpha)
+    orbitType(c, tag, x + 9.0, y, 14.0, color, DashTextAlign.LEFT)
+    orbitType(c, pressureText, x + 55.0, y, 18.0, numColor, DashTextAlign.RIGHT)
+    orbitType(c, "${degrees}°C", x + 63.0, y, 14.0, color, DashTextAlign.LEFT)
 }
 
 fun drawOrbitalPostTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {

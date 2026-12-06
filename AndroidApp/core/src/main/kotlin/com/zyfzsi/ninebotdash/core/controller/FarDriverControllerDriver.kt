@@ -16,12 +16,24 @@ object FarDriverBLEConstants {
     const val CHARACTERISTIC_UUID = "0000FFEC-0000-1000-8000-00805F9B34FB"
 
     val FALLBACK_SERVICE_UUIDS = listOf(
+        "0000FF00-0000-1000-8000-00805F9B34FB",
         "0000FFF0-0000-1000-8000-00805F9B34FB",
-        "0000FF00-0000-1000-8000-00805F9B34FB"
+        "0000FF01-0000-1000-8000-00805F9B34FB",
+        "0000FFB0-0000-1000-8000-00805F9B34FB",
+        "0000FFD0-0000-1000-8000-00805F9B34FB"
     )
     val FALLBACK_NOTIFY_UUIDS = listOf(
         "0000FFE1-0000-1000-8000-00805F9B34FB",
         "0000FF01-0000-1000-8000-00805F9B34FB",
+        "0000FFF1-0000-1000-8000-00805F9B34FB"
+    )
+    val PREFERRED_WRITE_UUIDS = listOf(
+        "0000FFE2-0000-1000-8000-00805F9B34FB",
+        "0000FF02-0000-1000-8000-00805F9B34FB",
+        "0000FFEC-0000-1000-8000-00805F9B34FB",
+        "0000FFE1-0000-1000-8000-00805F9B34FB",
+        "0000FF01-0000-1000-8000-00805F9B34FB",
+        "0000FFF2-0000-1000-8000-00805F9B34FB",
         "0000FFF1-0000-1000-8000-00805F9B34FB"
     )
 
@@ -49,7 +61,8 @@ object FarDriverBLEConstants {
     )
 
     val EXCLUDED_NAME_KEYWORDS = listOf(
-        "ANT@", "ANT-", "ANT_", "ANTBLE", "APT", "JK-", "JK_", "JBD", "DALY",
+        "ANT@", "ANT-", "ANT_", "ANTBLE", "AUSI", "APT", "ANPEI", "LINGBO", "LBMC", "SUNIU", "速牛", "HW_", "HOBBYWING", "好盈",
+        "JK-", "JK_", "JBD", "DALY",
         "HBB", "LEDDMX", "LEDLIKE", "NINEBOT", "SEGWAY", "AIMA", "YADEA", "YD_", "TCL_"
     )
 }
@@ -171,7 +184,7 @@ class FarDriverControllerDriver : ExternalControllerDriver {
             preferredServiceUUIDs = listOf(FarDriverBLEConstants.SERVICE_UUID),
             fallbackServiceUUIDs = FarDriverBLEConstants.FALLBACK_SERVICE_UUIDS,
             preferredNotifyUUIDs = listOf(FarDriverBLEConstants.CHARACTERISTIC_UUID) + FarDriverBLEConstants.FALLBACK_NOTIFY_UUIDS,
-            preferredWriteUUIDs = listOf(FarDriverBLEConstants.CHARACTERISTIC_UUID) + FarDriverBLEConstants.FALLBACK_NOTIFY_UUIDS,
+            preferredWriteUUIDs = FarDriverBLEConstants.PREFERRED_WRITE_UUIDS,
             nameHintPrefixes = FarDriverBLEConstants.KNOWN_NAME_KEYWORDS,
             skipMtuRequest = true,
             usesRandomAddressPerBoot = true,
@@ -218,7 +231,8 @@ class FarDriverControllerDriver : ExternalControllerDriver {
 
     override fun matchesDiscoveredDevice(device: BLEDiscoveredDevice): Boolean {
         if (device.advertisesNUS || device.looksLikeNinebotSN) return false
-        val upperName = device.name.trim().uppercase()
+        val rawName = if (device.nameSource == BLEDiscoveredDevice.NameSource.PLACEHOLDER) "" else device.name
+        val upperName = rawName.trim().uppercase()
         if (upperName.isNotEmpty()) {
             if (FarDriverBLEConstants.EXCLUDED_NAME_KEYWORDS.any { upperName.contains(it) }) {
                 return false

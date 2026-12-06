@@ -120,15 +120,18 @@ internal data class ZeehoAndroidIdentity(
 }
 
 /**
- * Single Android PXC / MotoPlay reverse-TCP session for ZEEHO 6.2-inch dashboards.
- * Announces `"phoneType": "Android"` on TCP 10930; instrument reverse-connects to 10922/10921/10920.
+ * Single Android PXC / MotoPlay reverse-TCP session for ZEEHO dashboards (6.2-inch & AE3 5-inch).
+ * Announces `"phoneType": "Android"` on TCP 10930; instrument reverse-connects to 10922/10921/10920
+ * (with best-effort alternate listeners on 10711/10710 for AE3 firmware compatibility).
  */
 internal class AndroidZeehoPxcConnection(
     private val appContext: Context,
     private val localIp: String,
     private val configuredTargetIp: String,
     private val network: Network?,
-    private val ports: ZeehoPxcPorts = ZeehoPxcPorts.ANDROID,
+    private val ports: ZeehoPxcPorts = ZeehoPxcPorts.ANDROID_AE3_AUTO,
+    private val displayWidth: Int = ZeehoFrameSize.STANDARD_62.width,
+    private val displayHeight: Int = ZeehoFrameSize.STANDARD_62.height,
     private val autoDiscoverOnSubnet: Boolean = true,
     private val onLog: (String) -> Unit
 ) : Closeable {
@@ -185,9 +188,11 @@ internal class AndroidZeehoPxcConnection(
         targetAddress = InetAddress.getByName(resolvedIp)
 
         // 2. Bind reverse-connect listeners BEFORE writing 0x70000010.
+        // Primary ports (10922/10921/10920) are mandatory; alternate AE3 ports (10711/10710) are best-effort
+        // so an unrelated process occupying 10710/10711 never aborts a healthy primary Android session.
         try {
-            val listeners = ArrayList<Pair<Int, ServerSocket>>(3)
-            for (port in intArrayOf(ports.control, ports.auxiliary, ports.video)) {
+            val listeners = ArrayList<Pair<Int, ServerSocket>>(5)
+            for (port in ports.primaryListenPorts()) {
                 val server = track(ServerSocket())
                 server.reuseAddress = true
                 try {
@@ -197,10 +202,22 @@ internal class AndroidZeehoPxcConnection(
                 }
                 listeners.add(port to server)
             }
+            for (port in ports.alternateListenPorts()) {
+                val server = ServerSocket()
+                server.reuseAddress = true
+                try {
+                    server.bind(InetSocketAddress(localAddr, port))
+                    listeners.add(port to track(server))
+                } catch (_: BindException) {
+                    runCatching { server.close() }
+                    onLog("极核备选 TCP $port 端口被占用，继续使用主端口 ${ports.primaryListenPorts().joinToString("/")}")
+                }
+            }
             for ((port, server) in listeners) {
                 threads.execute { acceptLoop(server, port) }
             }
-            onLog("极核 TCP 已监听 $localIp:${ports.control}/${ports.auxiliary}/${ports.video}，正在向 $resolvedIp:${ports.announcement} 协商")
+            val boundDesc = listeners.joinToString("/") { it.first.toString() }
+            onLog("极核 TCP 已监听 $localIp:$boundDesc，正在向 $resolvedIp:${ports.announcement} 协商")
 
             // 3. Announce Android client on TCP 10930.
             announcement.use { sock ->
@@ -421,7 +438,7 @@ internal class AndroidZeehoPxcConnection(
                 }
                 client.tcpNoDelay = true
                 onLog("极核 TCP $port 已回连")
-                if (port == ports.video) {
+                if (ports.isVideo(port)) {
                     if (videoSocket == null && !closed) {
                         videoSocket = client
                         videoArrived.countDown()
@@ -431,7 +448,7 @@ internal class AndroidZeehoPxcConnection(
                 } else {
                     threads.execute {
                         try {
-                            if (port == ports.auxiliary) {
+                            if (ports.isAuxiliary(port)) {
                                 handleAuxiliary(client)
                             } else {
                                 handleControl(client)
@@ -519,9 +536,16 @@ internal class AndroidZeehoPxcConnection(
             if (req.command == 0x20000 && !reverseStarted) {
                 reverseStarted = true
                 reverseControl = socket
-                sendControl(socket, 0x20590, "{\"control\":1}")
+                // Match iOS ZeehoPXCStreamer: send the full 6-command MotoPlay startup sequence unconditionally
+                // (AE3 5-inch requires all six before issuing 0x70 media start, and 6.2-inch accepts them cleanly).
+                sendControl(socket, 0x204c0, "{\"state\":0,\"msg\":\"\"}", identifier = 1)
+                sendControl(socket, 0x20020, ZeehoPxcProtocol.encodeDisplayJson(displayWidth, displayHeight, mode = 2), identifier = 2)
+                sendControl(socket, 0x20030, ZeehoPxcProtocol.encodeDisplayJson(displayWidth, displayHeight, mode = 1), identifier = 3)
+                sendControl(socket, 0x20050, null, identifier = 4)
+                sendControl(socket, 0x205a0, "{\"isMaskVisible\":false}", identifier = 5)
+                sendControl(socket, 0x20590, "{\"control\":1}", identifier = 6)
                 reverseControlReady.countDown()
-                onLog("极核已发送开始投屏通知 (0x20590 control=1)")
+                onLog("极核已发送开始投屏通知 (0x204c0..0x205a0 + 0x20590 control=1)")
                 threads.execute { keepaliveLoop(socket) }
             }
         }
@@ -529,7 +553,7 @@ internal class AndroidZeehoPxcConnection(
 
     private fun keepaliveLoop(socket: Socket) {
         try {
-            var id = 1
+            var id = 7
             while (!closed && !socket.isClosed) {
                 Thread.sleep(1000)
                 if (!closed) {
@@ -560,7 +584,7 @@ internal class AndroidZeehoPxcConnection(
                     val reportedH = bb.short.toInt() and 0xFFFF
                     val reported = ZeehoFrameSize(reportedW, reportedH)
                     val negotiated = ZeehoFrameSize.negotiateSixTwoInch(reported)
-                        ?: throw IOException("极核 6.2 寸不支持仪表上报尺寸：$reported")
+                        ?: throw IOException("极核仪表不支持上报尺寸：$reported")
                     if (!identified.await(5, TimeUnit.SECONDS)) {
                         throw IOException("媒体配置早于有效仪表身份")
                     }
@@ -658,37 +682,50 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     private var explicitLocalIp: String? = null
     private var preferP2pInterface: Boolean = false
     private var preferredInterfaceName: String? = null
+    private var allowP2pInterfaceFallback: Boolean = true
     private var activeConnection: AndroidZeehoPxcConnection? = null
 
     private var stagingBitmap: Bitmap? = null
     private var stagingCanvas: Canvas? = null
-    private var encodeBitmap: Bitmap? = null
-    private var encodeCanvas: Canvas? = null
     private var hasFrame = false
+    private var activeFrameOwnerGen: Long = 0L
+    private var frameSessionSeq: Long = 0L
+    private var activeFrameSessionGen: Long = 0L
+    private var latestFrameGen: Long = 0L
 
     private var currentStats = NinebotStreamStats(dashboardModel = NinebotDashboardModel.ZEEHO_SIX_TWO_INCH)
+    @Volatile private var acceptsFrames = false
 
     var onStats: ((NinebotStreamStats) -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
+    var onVideoDemandChanged: ((Boolean) -> Unit)? = null
 
     val stats: NinebotStreamStats
         get() = synchronized(stateLock) { currentStats }
+
+    val acceptsVideoFrames: Boolean
+        get() = acceptsFrames
 
     fun start(
         targetIP: String,
         localIP: String? = null,
         preferP2pInterface: Boolean = false,
         preferredInterfaceName: String? = null,
+        allowP2pInterfaceFallback: Boolean = true,
         model: NinebotDashboardModel = NinebotDashboardModel.ZEEHO_SIX_TWO_INCH,
         fps: Int = 25,
         bitrate: Int? = null
     ) {
         val clampedFps = fps.coerceIn(8, model.maxFps)
         val cleanedIp = targetIP.trim()
-        val gen = generationCounter.incrementAndGet()
+        val gen: Long
         val prevConn: AndroidZeehoPxcConnection?
+        val demandChanged: Boolean
         synchronized(stateLock) {
+            gen = generationCounter.incrementAndGet()
             active = true
+            demandChanged = acceptsFrames
+            acceptsFrames = false
             activeModel = model
             targetFps = clampedFps
             bitrateOverride = bitrate
@@ -697,13 +734,14 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             explicitLocalIp = localIP
             this.preferP2pInterface = preferP2pInterface
             this.preferredInterfaceName = preferredInterfaceName
+            this.allowP2pInterfaceFallback = allowP2pInterfaceFallback
             prevConn = activeConnection
             activeConnection = null
             val initBps = bitrate ?: model.recommendedBitrate(clampedFps)
             currentStats = NinebotStreamStats(
                 isRunning = true,
                 isConnected = false,
-                statusText = "正在连接极核 6.2 寸仪表…",
+                statusText = "正在连接${model.shortActionTitle}…",
                 dashboardModel = model,
                 activeBitrateKbps = initBps / 1000,
                 targetIP = cleanedIp.ifEmpty { "自动查找" },
@@ -711,7 +749,17 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
         }
         runCatching { prevConn?.close() }
+        synchronized(frameLock) {
+            if (gen > activeFrameOwnerGen) {
+                activeFrameOwnerGen = gen
+                activeFrameSessionGen = 0L
+                hasFrame = false
+                latestFrameGen = 0L
+            }
+            frameLock.notifyAll()
+        }
         wakeAll()
+        if (demandChanged) notifyVideoDemand(false)
         publishStats()
 
         Thread({ runSessionLoop(gen) }, "NinebotDash-Zeeho-$gen").apply {
@@ -723,20 +771,23 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     fun updateRoute(
         targetIP: String,
         preferP2pInterface: Boolean,
-        preferredInterfaceName: String?
+        preferredInterfaceName: String?,
+        allowP2pInterfaceFallback: Boolean = true
     ) {
         val cleaned = targetIP.trim()
         val connToRestart: AndroidZeehoPxcConnection? = synchronized(stateLock) {
             if (!active) return
             if (configuredTargetIp == cleaned &&
                 this.preferP2pInterface == preferP2pInterface &&
-                this.preferredInterfaceName == preferredInterfaceName
+                this.preferredInterfaceName == preferredInterfaceName &&
+                this.allowP2pInterfaceFallback == allowP2pInterfaceFallback
             ) {
                 return
             }
             configuredTargetIp = cleaned
             this.preferP2pInterface = preferP2pInterface
             this.preferredInterfaceName = preferredInterfaceName
+            this.allowP2pInterfaceFallback = allowP2pInterfaceFallback
             activeConnection
         }
         runCatching { connToRestart?.close() }
@@ -766,7 +817,8 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         val h = bitmap.height
         if (w <= 0 || h <= 0) return
         synchronized(frameLock) {
-            if (!active) return
+            val sessionGen = activeFrameSessionGen
+            if (sessionGen == 0L) return
             val sb = stagingBitmap?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also {
                     stagingBitmap = it
@@ -774,6 +826,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                 }
             stagingCanvas?.drawBitmap(bitmap, 0f, 0f, null)
             hasFrame = true
+            latestFrameGen = sessionGen
             frameLock.notifyAll()
         }
     }
@@ -785,12 +838,16 @@ class AndroidZeehoStreamer(private val appContext: Context) {
     }
 
     fun stop() {
-        generationCounter.incrementAndGet()
+        val stopGen: Long
         val conn: AndroidZeehoPxcConnection?
         val wasActive: Boolean
+        val demandChanged: Boolean
         synchronized(stateLock) {
+            stopGen = generationCounter.incrementAndGet()
             wasActive = active
             active = false
+            demandChanged = acceptsFrames
+            acceptsFrames = false
             conn = activeConnection
             activeConnection = null
             currentStats = currentStats.copy(
@@ -805,11 +862,17 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
         }
         synchronized(frameLock) {
-            hasFrame = false
+            if (stopGen > activeFrameOwnerGen) {
+                activeFrameOwnerGen = stopGen
+                activeFrameSessionGen = 0L
+                hasFrame = false
+                latestFrameGen = 0L
+            }
             frameLock.notifyAll()
         }
         runCatching { conn?.close() }
         wakeAll()
+        if (demandChanged) notifyVideoDemand(false)
         if (wasActive) publishStats()
     }
 
@@ -837,11 +900,24 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         var attempt = 0
         while (isCurrent(gen)) {
             attempt += 1
-            val (cfgTarget, expLocal, preferP2p, prefIface, model) = synchronized(stateLock) {
-                SessionParams(configuredTargetIp, explicitLocalIp, preferP2pInterface, preferredInterfaceName, activeModel)
+            val params = synchronized(stateLock) {
+                SessionParams(
+                    targetIp = configuredTargetIp,
+                    localIp = explicitLocalIp,
+                    preferP2p = preferP2pInterface,
+                    preferredIface = preferredInterfaceName,
+                    allowP2pFallback = allowP2pInterfaceFallback,
+                    model = activeModel
+                )
             }
+            val cfgTarget = params.targetIp
+            val expLocal = params.localIp
+            val preferP2p = params.preferP2p
+            val prefIface = params.preferredIface
+            val allowP2pFallback = params.allowP2pFallback
+            val model = params.model
 
-            val resolvedLocal = expLocal ?: resolveLocalIpForZeeho(cfgTarget, preferP2p, prefIface)
+            val resolvedLocal = expLocal ?: resolveLocalIpForZeeho(cfgTarget, preferP2p, prefIface, allowP2pFallback)
             if (resolvedLocal.isNullOrBlank()) {
                 updateStatus(
                     gen = gen,
@@ -852,19 +928,23 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                     portConflictMsg = null
                 )
                 if (attempt == 1 || attempt % 5 == 0) {
-                    emitLog("极核投屏等待 Wi-Fi 就绪：未找到活跃 Wi-Fi/P2P IPv4，请确认手机已连上极核仪表 Wi-Fi")
+                    emitLog("极核投屏等待 Wi-Fi 就绪：未找到活跃极核 Wi-Fi/P2P IPv4，请确认手机已连上极核仪表 Wi-Fi 或直连极核仪表")
                 }
                 waitRetry(2000L, gen)
                 continue
             }
 
+            val localIsP2p = preferP2p || AndroidNetworkAddress.allInterfaceIPv4().any {
+                it.ip == resolvedLocal && it.name.startsWith("p2p", ignoreCase = true)
+            }
             val network = if (!cfgTarget.startsWith("127.")) {
                 AndroidNetworkAddress.findNetworkForTarget(
                     context = appContext,
                     preferredInterfaceName = prefIface,
                     targetIp = cfgTarget.ifBlank { resolvedLocal },
-                    preferP2p = preferP2p
-                ) ?: AndroidNetworkAddress.findWifiNetwork(appContext)
+                    preferP2p = localIsP2p,
+                    resolvedLocalIp = resolvedLocal
+                ) ?: if (localIsP2p) null else AndroidNetworkAddress.findWifiNetwork(appContext)
             } else {
                 null
             }
@@ -872,7 +952,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             updateStatus(
                 gen = gen,
                 isConnected = false,
-                statusText = if (attempt == 1) "正在连接极核 6.2 寸仪表…" else "正在重新连接极核仪表（第 $attempt 次）…",
+                statusText = if (attempt == 1) "正在连接${model.shortActionTitle}…" else "正在重新连接极核仪表（第 $attempt 次）…",
                 localIp = resolvedLocal,
                 portConflict = false,
                 portConflictMsg = null
@@ -883,7 +963,9 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                 localIp = resolvedLocal,
                 configuredTargetIp = cfgTarget,
                 network = network,
-                ports = ZeehoPxcPorts.ANDROID,
+                ports = ZeehoPxcPorts.ANDROID_AE3_AUTO,
+                displayWidth = model.width,
+                displayHeight = model.height,
                 autoDiscoverOnSubnet = !cfgTarget.startsWith("127."),
                 onLog = { emitLog(it) }
             )
@@ -927,8 +1009,24 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         }
     }
 
-    private fun resolveLocalIpForZeeho(targetIp: String, preferP2p: Boolean, preferredIface: String?): String? {
+    private fun resolveLocalIpForZeeho(
+        targetIp: String,
+        preferP2p: Boolean,
+        preferredIface: String?,
+        allowP2pFallback: Boolean
+    ): String? {
         if (targetIp.startsWith("127.")) return "127.0.0.1"
+        if (!preferP2p && !allowP2pFallback) {
+            val nonP2p = AndroidNetworkAddress.allInterfaceIPv4()
+                .filterNot { it.name.startsWith("p2p", ignoreCase = true) }
+            val matched = AndroidNetworkAddress.selectLocalIPv4(
+                interfaces = nonP2p,
+                targetIp = targetIp.ifBlank { "192.168.0.1" },
+                preferP2p = false,
+                preferredInterfaceName = null
+            )
+            return matched ?: nonP2p.firstOrNull { it.name.startsWith("wlan", ignoreCase = true) }?.ip
+        }
         val resolved = AndroidNetworkAddress.resolveLocalIPv4(
             targetIp = targetIp.ifBlank { "192.168.0.1" },
             preferP2p = preferP2p,
@@ -936,7 +1034,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         )
         if (resolved != null) return resolved
         // Fallback to wlan0 when user switched to Zeeho while Wi-Fi AP is auto-connected.
-        return AndroidNetworkAddress.wifiIPv4() ?: AndroidNetworkAddress.p2pIPv4()
+        return AndroidNetworkAddress.wifiIPv4() ?: if (allowP2pFallback) AndroidNetworkAddress.p2pIPv4() else null
     }
 
     private fun streamFrames(
@@ -964,6 +1062,18 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         var lastKeyframeSec = Double.NEGATIVE_INFINITY
         var nextFrameDeadlineNs = sessionStartNs
         var sentFirstFrame = false
+        var hasPendingPullRequest = false
+        var pendingPullWaitMs = 0L
+        val sessionGen = synchronized(frameLock) {
+            // Never clear or clobber a newer start()'s frame ingress if this worker is already superseded.
+            if (activeFrameOwnerGen != gen) return@synchronized 0L
+            frameSessionSeq += 1L
+            activeFrameSessionGen = 0L
+            hasFrame = false
+            latestFrameGen = 0L
+            frameSessionSeq
+        }
+        if (sessionGen == 0L || !isCurrent(gen)) return
 
         synchronized(stateLock) {
             if (isCurrent(gen)) {
@@ -973,32 +1083,67 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                     localIP = localIp,
                     portConflictDetected = false,
                     portConflictMessage = null,
-                    statusText = "极核已连接 ($size) · 等待首帧…"
+                    statusText = "极核已连接 ($size) · 等待仪表拉帧…"
                 )
             }
         }
         publishStats()
 
+        var sessionEncodeBitmap: Bitmap? = null
+        var sessionEncodeCanvas: Canvas? = null
         try {
             while (isCurrent(gen)) {
                 conn.checkHealth()
-                if (!waitForAnyFrame(gen)) continue
-                if (!isCurrent(gen)) break
 
-                val remNs = nextFrameDeadlineNs - SystemClock.elapsedRealtimeNanos()
-                if (remNs > 500_000L) {
-                    val sleepNs = if (remNs > 3_000_000L) min(remNs - 1_000_000L, 25_000_000L) else remNs
-                    val sleepMs = sleepNs / 1_000_000L
-                    val extraNs = (sleepNs % 1_000_000L).toInt()
-                    Thread.sleep(sleepMs, extraNs)
-                    continue
+                if (sentFirstFrame && !hasPendingPullRequest) {
+                    val remNs = nextFrameDeadlineNs - SystemClock.elapsedRealtimeNanos()
+                    if (remNs > 500_000L) {
+                        val sleepNs = if (remNs > 3_000_000L) min(remNs - 1_000_000L, 25_000_000L) else remNs
+                        val sleepMs = sleepNs / 1_000_000L
+                        val extraNs = (sleepNs % 1_000_000L).toInt()
+                        Thread.sleep(sleepMs, extraNs)
+                        continue
+                    }
                 }
 
-                // Wait for the instrument's 0x0072 frame pull request.
-                val pullWaitMs = conn.waitForH264Request(timeoutMs = 5000)
-                if (!isCurrent(gen)) break
+                // Wait for the instrument's 0x0072 frame pull request BEFORE activating upstream rendering,
+                // so a dashboard that handshook without entering the projection screen incurs 0 render cost.
+                // Preserve a received pull request across waitAndSnapshotLatestBitmap timeouts so a slow
+                // wake-up never discards the dashboard's pending 0x0072 request.
+                if (!hasPendingPullRequest) {
+                    pendingPullWaitMs = conn.waitForH264Request(timeoutMs = 5000)
+                    if (!isCurrent(gen)) break
+                    hasPendingPullRequest = true
+                    synchronized(frameLock) {
+                        if (activeFrameOwnerGen == gen && isCurrent(gen)) {
+                            activeFrameSessionGen = sessionGen
+                        }
+                    }
+                    val demandActivated = synchronized(stateLock) {
+                        if (isCurrent(gen) && !acceptsFrames) {
+                            acceptsFrames = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (demandActivated) notifyVideoDemand(true)
+                }
+                val pullWaitMs = pendingPullWaitMs
 
-                val frameBitmap = snapshotLatestBitmap() ?: continue
+                val frameBitmap = waitAndSnapshotLatestBitmap(gen, sessionGen, conn) { w, h ->
+                    val existing = sessionEncodeBitmap
+                    if (existing != null && existing.width == w && existing.height == h) {
+                        existing to sessionEncodeCanvas!!
+                    } else {
+                        val created = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(created)
+                        sessionEncodeBitmap = created
+                        sessionEncodeCanvas = canvas
+                        created to canvas
+                    }
+                } ?: continue
+                if (!isCurrent(gen)) break
                 val nowNs = SystemClock.elapsedRealtimeNanos()
                 val nowSec = uptimeSec()
                 val (curFps, curOverride, needsRebuild) = synchronized(stateLock) {
@@ -1079,6 +1224,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
                 windowFrames += 1L
                 windowBytes += frameBytes
                 windowRttSumMs += (pullWaitMs + writeMs).toDouble()
+                hasPendingPullRequest = false
                 val elapsed = nowSec - statsWindowStartSec
                 val shouldPublish = elapsed >= 1.0 || windowFrames == 1L
                 var summaryLine: String? = null
@@ -1126,28 +1272,57 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             }
         } finally {
             runCatching { encoder?.release() }
-        }
-    }
-
-    private fun waitForAnyFrame(gen: Long): Boolean {
-        synchronized(frameLock) {
-            if (hasFrame && stagingBitmap != null) return true
-            runCatching { frameLock.wait(200L) }
-            return isCurrent(gen) && hasFrame && stagingBitmap != null
-        }
-    }
-
-    private fun snapshotLatestBitmap(): Bitmap? {
-        synchronized(frameLock) {
-            val sb = stagingBitmap ?: return null
-            val eb = encodeBitmap?.takeIf { it.width == sb.width && it.height == sb.height }
-                ?: Bitmap.createBitmap(sb.width, sb.height, Bitmap.Config.ARGB_8888).also {
-                    encodeBitmap = it
-                    encodeCanvas = Canvas(it)
+            // Atomically close frame ingress and clear buffered frame under frameLock BEFORE
+            // clearing acceptsFrames so no late submitFrame can leak across TCP reconnects.
+            synchronized(frameLock) {
+                if (activeFrameSessionGen == sessionGen) {
+                    activeFrameSessionGen = 0L
                 }
-            encodeCanvas?.drawBitmap(sb, 0f, 0f, null)
-            return eb
+                if (latestFrameGen == sessionGen) {
+                    hasFrame = false
+                    latestFrameGen = 0L
+                }
+                frameLock.notifyAll()
+            }
+            val demandCleared = synchronized(stateLock) {
+                if (generationCounter.get() == gen && acceptsFrames) {
+                    acceptsFrames = false
+                    true
+                } else {
+                    false
+                }
+            }
+            if (demandCleared) notifyVideoDemand(false)
         }
+    }
+
+    private fun waitAndSnapshotLatestBitmap(
+        gen: Long,
+        sessionGen: Long,
+        conn: AndroidZeehoPxcConnection,
+        acquireSessionBuffer: (width: Int, height: Int) -> Pair<Bitmap, Canvas>
+    ): Bitmap? {
+        val deadlineMs = SystemClock.elapsedRealtime() + 2_000L
+        while (isCurrent(gen) && SystemClock.elapsedRealtime() < deadlineMs) {
+            synchronized(frameLock) {
+                val sb = stagingBitmap
+                if (hasFrame && latestFrameGen == sessionGen && sb != null) {
+                    val (eb, canvas) = acquireSessionBuffer(sb.width, sb.height)
+                    canvas.drawBitmap(sb, 0f, 0f, null)
+                    return eb
+                }
+                val waitMs = min(200L, max(1L, deadlineMs - SystemClock.elapsedRealtime()))
+                runCatching { frameLock.wait(waitMs) }
+                val sbAfter = stagingBitmap
+                if (isCurrent(gen) && hasFrame && latestFrameGen == sessionGen && sbAfter != null) {
+                    val (eb, canvas) = acquireSessionBuffer(sbAfter.width, sbAfter.height)
+                    canvas.drawBitmap(sbAfter, 0f, 0f, null)
+                    return eb
+                }
+            }
+            runCatching { conn.checkHealth() }.onFailure { return null }
+        }
+        return null
     }
 
     private fun updateStatus(
@@ -1158,8 +1333,13 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         portConflict: Boolean,
         portConflictMsg: String?
     ) {
+        var demandCleared = false
         val changed = synchronized(stateLock) {
             if (!isCurrent(gen)) return@synchronized false
+            if (!isConnected && acceptsFrames) {
+                acceptsFrames = false
+                demandCleared = true
+            }
             currentStats = currentStats.copy(
                 isConnected = isConnected,
                 statusText = statusText,
@@ -1172,7 +1352,12 @@ class AndroidZeehoStreamer(private val appContext: Context) {
             )
             true
         }
+        if (demandCleared) notifyVideoDemand(false)
         if (changed) publishStats()
+    }
+
+    private fun notifyVideoDemand(accepts: Boolean) {
+        mainHandler.post { onVideoDemandChanged?.invoke(accepts) }
     }
 
     private fun publishStats() {
@@ -1191,6 +1376,7 @@ class AndroidZeehoStreamer(private val appContext: Context) {
         val localIp: String?,
         val preferP2p: Boolean,
         val preferredIface: String?,
+        val allowP2pFallback: Boolean,
         val model: NinebotDashboardModel
     )
 }

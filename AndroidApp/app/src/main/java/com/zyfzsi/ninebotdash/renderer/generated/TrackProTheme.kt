@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -279,7 +281,7 @@ private fun drawTrackBottomStrip(canvas: DashCanvas, stripRect: DashRect, ctx: D
         val tpZone = DashRect(x = tpX, y = stripRect.minY, width = tpW, height = stripRect.height)
         canvas.drawLine( x1 = tpZone.minX - gap * 0.5, y1 = tpZone.minY + mHy(m, 18.0), x2 = tpZone.minX - gap * 0.5, y2 = tpZone.maxY - mHy(m, 12.0), color = rgba(255.0, 255.0, 255.0, 0.10), width = mLine(m, 1.4) )
         canvas.drawText( text = "胎压胎温", x = tpZone.minX + mWx(m, 4.0), y = tpZone.minY + mHy(m, 24.0), size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.LEFT )
-        val innerTP = DashRect( x = tpZone.minX + mWx(m, 4.0), y = tpZone.minY + mHy(m, 42.0), width = dMax(60.0, tpZone.width - mWx(m, 8.0)), height = mHy(m, 34.0) )
+        val innerTP = DashRect( x = tpZone.minX + mWx(m, 4.0), y = tpZone.minY + mHy(m, 38.0), width = dMax(60.0, tpZone.width - mWx(m, 8.0)), height = dMax(mHy(m, 42.0), tpZone.height - mHy(m, 44.0)) )
         drawTirePressureWidget(canvas = canvas, rect = innerTP, ctx = ctx, pal = pal, showFrame = false)
     }
 }

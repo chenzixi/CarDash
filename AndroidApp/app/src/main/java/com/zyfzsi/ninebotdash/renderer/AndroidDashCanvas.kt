@@ -293,10 +293,15 @@ class AndroidDashCanvas(
         strokeWidthPercent: Double
     ) {
         if (text.isEmpty()) return
-        configureTextPaint(textPaint, size, weight, monoDigits, skew, kern)
+        val effectiveSize = if (glowColor != null && size >= 36.0) {
+            kotlin.math.round(size / 2.0) * 2.0
+        } else {
+            size
+        }
+        configureTextPaint(textPaint, effectiveSize, weight, monoDigits, skew, kern)
         val measured = measureLineWidth(textPaint, text, kern)
         val drawX = alignedX(x, measured, align)
-        val capH = measureCapHeight(textPaint, size)
+        val capH = measureCapHeight(textPaint, effectiveSize)
         val baselineY = y.toFloat() + capH * 0.5f
 
         val shadowRadius = if (kern != 0.0) 10f else 12f

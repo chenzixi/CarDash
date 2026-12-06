@@ -230,6 +230,7 @@ public final class DashboardFrameGate {
         var weatherKey: String
         var nitroActive: Bool
         var nitroBucket: Int
+        var gearKey: String
     }
 
     private var lastSentState: VisualState?
@@ -238,6 +239,8 @@ public final class DashboardFrameGate {
     private var lastNitroActiveUptime: Double = -.infinity
     private var lastNavSessionActive: Bool? = nil
     private var lastNavTransitionUptime: Double = -.infinity
+    private var lastGearKey: String? = nil
+    private var lastGearTransitionUptime: Double = -.infinity
 
     public init(idleKeepaliveInterval: Double = 0.5) {
         self.idleKeepaliveInterval = max(0.2, idleKeepaliveInterval)
@@ -250,6 +253,8 @@ public final class DashboardFrameGate {
         lastNitroActiveUptime = -.infinity
         lastNavSessionActive = nil
         lastNavTransitionUptime = -.infinity
+        lastGearKey = nil
+        lastGearTransitionUptime = -.infinity
     }
 
     /// Returns true if this frame should be encoded and sent to the Ninebot dashboard.
@@ -294,6 +299,14 @@ public final class DashboardFrameGate {
         lastNavSessionActive = navSessionActive
         let navTransitionActive = (now - lastNavTransitionUptime) < 0.65
 
+        let currentGearKey = "\(s.vehicleGear.source.rawValue)|\(s.vehicleGear.rawValue ?? -99)|\(s.vehicleGear.label)"
+        if let prevGear = lastGearKey, prevGear != currentGearKey {
+            lastGearTransitionUptime = now
+        }
+        lastGearKey = currentGearKey
+        let gearHoldWindow = theme.capabilities.requiresNinebotBLE ? 1.25 : 0.90
+        let gearTransitionActive = (now - lastGearTransitionUptime) < gearHoldWindow
+
         let current = VisualState(
             theme: theme,
             isSimulated: s.isSimulated,
@@ -324,7 +337,8 @@ public final class DashboardFrameGate {
             navSimpleMode: navSessionActive ? (s.navigation?.simpleMode ?? false) : false,
             weatherKey: "\(s.weather.rainAlert)|\(s.weather.alertText)",
             nitroActive: nitroActiveNow,
-            nitroBucket: s.nitro.isEnabled ? Int(s.nitro.levelPercent.rounded()) : -1
+            nitroBucket: s.nitro.isEnabled ? Int(s.nitro.levelPercent.rounded()) : -1,
+            gearKey: currentGearKey
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         let weatherBannerActive = s.weather.bannerActive(clockSec: s.timestamp.timeIntervalSinceReferenceDate)
@@ -335,6 +349,7 @@ public final class DashboardFrameGate {
             || powerDecayActive
             || nitroFXActive
             || navTransitionActive
+            || gearTransitionActive
             || redlineActive
             || maxPowerStrobe
             || significantG
@@ -366,12 +381,35 @@ public final class DashboardFrameGate {
 /// stuck in the dashboard's RX buffer forever under a rigid 1.0 Hz sender, locking measured RTT
 /// near 1050–2050 ms and pinning `NinebotCongestionGovernor` at L3.
 public final class NinebotHeartbeatPacer {
-    public struct ReplyDecision: Equatable, Sendable {
+    public struct ReplyDecision: Sendable, Equatable {
         public let feedCongestionGovernor: Bool
         public let snapSmoothedRtt: Bool
         public let startedDrainSkipTicks: Int
         public let lagPackets: Int
         public let finishedDrain: Bool
+        public let effectiveRttMs: Double
+        public let pinnedPipelineLag: Int
+        public let newlyPinnedPipelineLag: Bool
+
+        public init(
+            feedCongestionGovernor: Bool,
+            snapSmoothedRtt: Bool,
+            startedDrainSkipTicks: Int,
+            lagPackets: Int,
+            finishedDrain: Bool,
+            effectiveRttMs: Double = 0.0,
+            pinnedPipelineLag: Int = 0,
+            newlyPinnedPipelineLag: Bool = false
+        ) {
+            self.feedCongestionGovernor = feedCongestionGovernor
+            self.snapSmoothedRtt = snapSmoothedRtt
+            self.startedDrainSkipTicks = startedDrainSkipTicks
+            self.lagPackets = lagPackets
+            self.finishedDrain = finishedDrain
+            self.effectiveRttMs = effectiveRttMs
+            self.pinnedPipelineLag = pinnedPipelineLag
+            self.newlyPinnedPipelineLag = newlyPinnedPipelineLag
+        }
     }
 
     public let minSendIntervalSec: Double
@@ -382,12 +420,19 @@ public final class NinebotHeartbeatPacer {
     public let drainCooldownSec: Double
 
     private var lastSentAt: Double = -.infinity
+    private var sentTimestamps: [UInt32: Double] = [:]
     private var skipTicksRemaining: Int = 0
     private var consecutiveBacklogReplies: Int = 0
     private var lastDrainStartedAt: Double = -.infinity
     private var drainingUntil: Double = -.infinity
     private var drainingActive: Bool = false
+    private var lagAtDrainStart: Int = 0
+    private var repliesDuringSkip: Int = 0
+    private var resumedSendAfterSkip: Bool = false
+    private var unshrunkSilentDrainCount: Int = 0
+    private var lastUnshrunkLag: Int = 0
     private var awaitingDeepBacklogContinuation: Bool = false
+    public private(set) var pinnedPipelineLag: Int = 0
 
     public var isDraining: Bool {
         drainingActive || skipTicksRemaining > 0
@@ -411,16 +456,38 @@ public final class NinebotHeartbeatPacer {
 
     public func reset() {
         lastSentAt = -.infinity
+        clearInFlightHistory()
+    }
+
+    /// Clears counter-indexed history and active drain state across socket rebuilds while keeping
+    /// `lastSentAt` intact so the 0.85s minimum send-spacing guard still protects immediate recovery.
+    public func clearInFlightHistory() {
+        sentTimestamps.removeAll(keepingCapacity: true)
         skipTicksRemaining = 0
         consecutiveBacklogReplies = 0
         lastDrainStartedAt = -.infinity
         drainingUntil = -.infinity
         drainingActive = false
+        lagAtDrainStart = 0
+        repliesDuringSkip = 0
+        resumedSendAfterSkip = false
+        unshrunkSilentDrainCount = 0
+        lastUnshrunkLag = 0
         awaitingDeepBacklogContinuation = false
+        pinnedPipelineLag = 0
     }
 
-    public func recordSent(at now: Double) {
+    public func recordSent(at now: Double, counter: UInt32? = nil) {
         lastSentAt = now
+        if drainingActive && skipTicksRemaining == 0 {
+            resumedSendAfterSkip = true
+        }
+        if let counter {
+            sentTimestamps[counter] = now
+            if sentTimestamps.count > 20 {
+                sentTimestamps = sentTimestamps.filter { counter &- $0.key <= 16 }
+            }
+        }
     }
 
     /// Seconds remaining before the next heartbeat may safely be sent without double-queuing.
@@ -450,7 +517,28 @@ public final class NinebotHeartbeatPacer {
         return true
     }
 
-    /// Inspects an echoed 5013 heartbeat counter & RTT to detect and drain dashboard RX backlogs.
+    private func resolveEffectiveRtt(
+        rawRttMs: Double,
+        echoed: UInt32,
+        currentCounter: UInt32,
+        lagPackets: Int,
+        now: Double
+    ) -> Double {
+        guard pinnedPipelineLag > 0, echoed != 0, lagPackets > 0 else { return rawRttMs }
+        let offset = min(pinnedPipelineLag, lagPackets)
+        let triggerCounter = echoed &+ UInt32(offset)
+        if let triggerSentAt = sentTimestamps[triggerCounter] {
+            return max(0.0, (now - triggerSentAt) * 1000.0)
+        }
+        if triggerCounter == currentCounter && lastSentAt.isFinite && now >= lastSentAt {
+            return max(0.0, (now - lastSentAt) * 1000.0)
+        }
+        return max(0.0, rawRttMs - Double(offset) * 1000.0)
+    }
+
+    /// Inspects an echoed 5013 heartbeat counter & RTT to detect and drain dashboard RX backlogs,
+    /// while automatically recognizing edge-triggered (`EPOLLET`) fixed-depth dashboard pipelines
+    /// that only pop queued packets when woken by a newly arriving packet.
     public func recordReply(
         echoed: UInt32,
         currentCounter: UInt32,
@@ -460,45 +548,151 @@ public final class NinebotHeartbeatPacer {
         let delta = currentCounter &- echoed
         let lagPackets: Int = (echoed == 0 || delta >= 16) ? 0 : Int(delta)
 
+        if pinnedPipelineLag > 0 && lagPackets < pinnedPipelineLag {
+            pinnedPipelineLag = lagPackets
+            if lagPackets == 0 {
+                unshrunkSilentDrainCount = 0
+                lastUnshrunkLag = 0
+            }
+        }
+
         if drainingActive {
             if lagPackets == 0 && rttMs < cleanRttThresholdMs {
                 drainingActive = false
                 awaitingDeepBacklogContinuation = false
                 skipTicksRemaining = 0
                 consecutiveBacklogReplies = 0
+                lagAtDrainStart = 0
+                repliesDuringSkip = 0
+                resumedSendAfterSkip = false
+                unshrunkSilentDrainCount = 0
+                lastUnshrunkLag = 0
+                pinnedPipelineLag = 0
                 return ReplyDecision(
                     feedCongestionGovernor: true,
                     snapSmoothedRtt: true,
                     startedDrainSkipTicks: 0,
                     lagPackets: 0,
-                    finishedDrain: true
+                    finishedDrain: true,
+                    effectiveRttMs: rttMs,
+                    pinnedPipelineLag: 0,
+                    newlyPinnedPipelineLag: false
                 )
             }
-            if skipTicksRemaining > 0 || now < drainingUntil {
+            if !resumedSendAfterSkip && (skipTicksRemaining > 0 || now < drainingUntil) {
+                repliesDuringSkip += 1
+                let effRtt = resolveEffectiveRtt(
+                    rawRttMs: rttMs,
+                    echoed: echoed,
+                    currentCounter: currentCounter,
+                    lagPackets: lagPackets,
+                    now: now
+                )
                 return ReplyDecision(
                     feedCongestionGovernor: false,
                     snapSmoothedRtt: false,
                     startedDrainSkipTicks: 0,
                     lagPackets: lagPackets,
-                    finishedDrain: false
+                    finishedDrain: false,
+                    effectiveRttMs: effRtt,
+                    pinnedPipelineLag: pinnedPipelineLag,
+                    newlyPinnedPipelineLag: false
                 )
             }
             drainingActive = false
-            // If a single drain window ended with a deep backlog still queued (e.g. 7-inch 11-packet lag),
-            // allow rapid follow-up drain cycles instead of stalling for the full 12s cooldown.
-            if lagPackets >= 2 && rttMs >= backlogRttThresholdMs {
-                awaitingDeepBacklogContinuation = true
+            let startedLag = lagAtDrainStart
+            let didShrink = lagPackets < startedLag
+            let wasSilentDuringSkip = (repliesDuringSkip == 0)
+            lagAtDrainStart = 0
+            repliesDuringSkip = 0
+            resumedSendAfterSkip = false
+
+            let wakeTriggerCounter = echoed &+ UInt32(max(0, lagPackets))
+            let wakeTriggerRttMs: Double? = {
+                if let ts = sentTimestamps[wakeTriggerCounter] {
+                    return max(0.0, (now - ts) * 1000.0)
+                }
+                if wakeTriggerCounter == currentCounter && lastSentAt.isFinite && now >= lastSentAt {
+                    return max(0.0, (now - lastSentAt) * 1000.0)
+                }
+                return nil
+            }()
+
+            if !didShrink &&
+                wasSilentDuringSkip &&
+                lagPackets >= 1 &&
+                lagPackets == startedLag &&
+                (wakeTriggerRttMs != nil && wakeTriggerRttMs! < 180.0) {
+                if lastUnshrunkLag == lagPackets {
+                    unshrunkSilentDrainCount += 1
+                } else {
+                    lastUnshrunkLag = lagPackets
+                    unshrunkSilentDrainCount = 1
+                }
+                // Require 2 independent drain probes (spaced by the 12s cooldown) with identical
+                // invariant lag, 0 replies during silence, and <180ms wake-trigger RTT so transient
+                // Wi-Fi stalls can never falsely pin a pipeline offset.
+                awaitingDeepBacklogContinuation = false
+                consecutiveBacklogReplies = 0
+                if unshrunkSilentDrainCount >= 2 {
+                    pinnedPipelineLag = lagPackets
+                    let effRtt = resolveEffectiveRtt(
+                        rawRttMs: rttMs,
+                        echoed: echoed,
+                        currentCounter: currentCounter,
+                        lagPackets: lagPackets,
+                        now: now
+                    )
+                    return ReplyDecision(
+                        feedCongestionGovernor: true,
+                        snapSmoothedRtt: true,
+                        startedDrainSkipTicks: 0,
+                        lagPackets: lagPackets,
+                        finishedDrain: true,
+                        effectiveRttMs: effRtt,
+                        pinnedPipelineLag: pinnedPipelineLag,
+                        newlyPinnedPipelineLag: true
+                    )
+                }
+            } else {
+                unshrunkSilentDrainCount = 0
+                lastUnshrunkLag = 0
+                let effAfterDrain = resolveEffectiveRtt(
+                    rawRttMs: rttMs,
+                    echoed: echoed,
+                    currentCounter: currentCounter,
+                    lagPackets: lagPackets,
+                    now: now
+                )
+                // If a single drain window shrank a deep backlog (e.g. 7-inch 11 -> 8 packets),
+                // allow rapid follow-up drain cycles instead of stalling for the full 12s cooldown.
+                let excessAfterDrain = max(0, lagPackets - pinnedPipelineLag)
+                if didShrink && excessAfterDrain >= 2 && effAfterDrain >= backlogRttThresholdMs {
+                    awaitingDeepBacklogContinuation = true
+                }
             }
         }
 
-        if lagPackets >= 1 && rttMs >= backlogRttThresholdMs {
+        let effectiveRtt = resolveEffectiveRtt(
+            rawRttMs: rttMs,
+            echoed: echoed,
+            currentCounter: currentCounter,
+            lagPackets: lagPackets,
+            now: now
+        )
+        let excessLag = max(0, lagPackets - pinnedPipelineLag)
+
+        if excessLag >= 1 && effectiveRtt >= backlogRttThresholdMs {
             consecutiveBacklogReplies += 1
             let requiredTrigger = awaitingDeepBacklogContinuation ? min(2, drainTriggerCount) : drainTriggerCount
             let cooldownSatisfied = awaitingDeepBacklogContinuation || (now - lastDrainStartedAt) >= drainCooldownSec
             if consecutiveBacklogReplies >= requiredTrigger && cooldownSatisfied {
-                let skip = min(max(lagPackets, 1), maxDrainSkipTicks)
+                let skip = min(max(excessLag, 1), maxDrainSkipTicks)
                 skipTicksRemaining = skip
                 drainingActive = true
+                lagAtDrainStart = lagPackets
+                repliesDuringSkip = 0
+                resumedSendAfterSkip = false
                 lastDrainStartedAt = now
                 drainingUntil = now + Double(skip) + 1.5
                 consecutiveBacklogReplies = 0
@@ -507,19 +701,26 @@ public final class NinebotHeartbeatPacer {
                     snapSmoothedRtt: false,
                     startedDrainSkipTicks: skip,
                     lagPackets: lagPackets,
-                    finishedDrain: false
+                    finishedDrain: false,
+                    effectiveRttMs: effectiveRtt,
+                    pinnedPipelineLag: pinnedPipelineLag,
+                    newlyPinnedPipelineLag: false
                 )
             }
+            let suspectingFixedPipeline = (unshrunkSilentDrainCount >= 1 && lagPackets == lastUnshrunkLag)
             return ReplyDecision(
-                feedCongestionGovernor: !awaitingDeepBacklogContinuation,
+                feedCongestionGovernor: !awaitingDeepBacklogContinuation && !suspectingFixedPipeline,
                 snapSmoothedRtt: false,
                 startedDrainSkipTicks: 0,
                 lagPackets: lagPackets,
-                finishedDrain: false
+                finishedDrain: false,
+                effectiveRttMs: effectiveRtt,
+                pinnedPipelineLag: pinnedPipelineLag,
+                newlyPinnedPipelineLag: false
             )
         }
 
-        if lagPackets == 0 || rttMs < cleanRttThresholdMs {
+        if excessLag == 0 || effectiveRtt < cleanRttThresholdMs {
             let wasContinuing = awaitingDeepBacklogContinuation
             awaitingDeepBacklogContinuation = false
             consecutiveBacklogReplies = 0
@@ -529,7 +730,10 @@ public final class NinebotHeartbeatPacer {
                     snapSmoothedRtt: true,
                     startedDrainSkipTicks: 0,
                     lagPackets: lagPackets,
-                    finishedDrain: true
+                    finishedDrain: true,
+                    effectiveRttMs: effectiveRtt,
+                    pinnedPipelineLag: pinnedPipelineLag,
+                    newlyPinnedPipelineLag: false
                 )
             }
         }
@@ -538,7 +742,50 @@ public final class NinebotHeartbeatPacer {
             snapSmoothedRtt: false,
             startedDrainSkipTicks: 0,
             lagPackets: lagPackets,
-            finishedDrain: false
+            finishedDrain: false,
+            effectiveRttMs: effectiveRtt,
+            pinnedPipelineLag: pinnedPipelineLag,
+            newlyPinnedPipelineLag: false
         )
+    }
+}
+
+/// Centralized cross-platform background power & on-demand rendering policy.
+/// Ensures offscreen rendering, sensors, and BLE polling only run when an actual consumer needs them.
+public enum BackgroundPowerPolicy {
+    /// Returns true only when at least one consumer needs rendered frames right now:
+    /// - App UI is in the foreground, OR
+    /// - At least one LAN browser is actively reading `/stream`, OR
+    /// - Dashboard streaming is enabled AND the underlying streamer is ready to accept video frames.
+    public static func shouldRunRenderLoop(
+        appForeground: Bool,
+        isStreaming: Bool,
+        streamerAcceptsVideoFrames: Bool,
+        hasHTTPStreamClients: Bool
+    ) -> Bool {
+        appForeground || hasHTTPStreamClients || (isStreaming && streamerAcceptsVideoFrames)
+    }
+
+    /// Returns true when vehicle BLE should throttle down to low-power background standby
+    /// (0.5 Hz power/lock register polling, suppressing background active BLE connect scans).
+    public static func shouldUseBLEBackgroundStandby(
+        appForeground: Bool,
+        isStreaming: Bool,
+        hasHTTPStreamClients: Bool,
+        powerSavingEnabled: Bool
+    ) -> Bool {
+        powerSavingEnabled && !appForeground && !isStreaming && !hasHTTPStreamClients
+    }
+
+    /// Returns true when GPS + 50 Hz IMU sensors should pause in background.
+    /// Pauses only when Power Saving Mode is enabled, app is backgrounded, not streaming to a
+    /// dashboard, and no LAN HTTP `/stream` viewer is actively consuming live telemetry.
+    public static func shouldPauseSensorsInBackground(
+        appForeground: Bool,
+        isStreaming: Bool,
+        hasHTTPStreamClients: Bool = false,
+        powerSavingEnabled: Bool = true
+    ) -> Bool {
+        powerSavingEnabled && !appForeground && !isStreaming && !hasHTTPStreamClients
     }
 }

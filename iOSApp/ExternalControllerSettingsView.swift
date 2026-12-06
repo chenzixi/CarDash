@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import SwiftUI
@@ -13,9 +14,12 @@ import NinebotDashCore
 /// Independent from Ninebot vehicle BLE so both connections stay online simultaneously.
 struct ExternalControllerSettingsView: View {
     @ObservedObject var controller: DashboardController
+    var embedsInNavigationStack: Bool = true
+    var onDone: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var deviceNameDraft: String = ""
+    @State private var lingboPasswordDraft: String = ""
     @State private var wheelCircText: String = "1.42"
     @State private var tireSizeSelection: String = ""
     @State private var polePairsText: String = "20"
@@ -23,6 +27,8 @@ struct ExternalControllerSettingsView: View {
     @State private var calibrationPercent: Double = 100.0
     @State private var feedbackText: String?
     @State private var feedbackIsError: Bool = false
+    @State private var pinFeedbackText: String?
+    @State private var pinFeedbackIsError: Bool = false
     @State private var showScannerSheet = false
     @State private var showSpeedCalibration = false
     @State private var showGuide = false
@@ -32,38 +38,54 @@ struct ExternalControllerSettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                enableAndKindSection
-                if cfg.enabled {
-                    connectionSection
-                    deviceSelectionSection
-                    if cfg.kind != .aptLegacy {
-                        speedCalibrationSection
-                    }
-                    guideSection
-                }
+        if embedsInNavigationStack {
+            NavigationStack {
+                formContent
             }
-            .navigationTitle("外接控制器")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") { dismiss() }
-                }
+        } else {
+            formContent
+        }
+    }
+
+    private var formContent: some View {
+        Form {
+            enableAndKindSection
+            if cfg.enabled {
+                connectionSection
+                deviceSelectionSection
+                speedCalibrationSection
+                guideSection
             }
-            .onAppear { syncDraftsFromConfig() }
-            .onChange(of: controller.externalControllerConfig) { _ in
-                syncDraftsFromConfig()
+        }
+        .navigationTitle("外接控制器")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") { closeView() }
             }
-            .sheet(isPresented: $showScannerSheet) {
-                ExternalControllerScannerSheet(controller: controller) { device in
-                    controller.selectExternalControllerDevice(device)
-                    deviceNameDraft = device.name
-                    feedbackText = "已选择控制器：\(device.name)"
-                    feedbackIsError = false
-                    showScannerSheet = false
-                }
+        }
+        .onAppear { syncDraftsFromConfig() }
+        .onChange(of: controller.externalControllerConfig) { _ in
+            syncDraftsFromConfig()
+        }
+        .sheet(isPresented: $showScannerSheet) {
+            ExternalControllerScannerSheet(scan: controller.controllerDeviceScan,
+                                           start: controller.startExternalControllerScan,
+                                           stop: controller.stopExternalControllerScan) { device in
+                controller.selectExternalControllerDevice(device)
+                deviceNameDraft = device.nameSource == .placeholder ? "" : device.name
+                feedbackText = "已选择控制器：\(device.name)"
+                feedbackIsError = false
+                showScannerSheet = false
             }
+        }
+    }
+
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
         }
     }
 
@@ -101,12 +123,75 @@ struct ExternalControllerSettingsView: View {
                 Text(cfg.kind.subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                if cfg.kind.isAPTVariant {
+                    Text("F300、F750 等销售型号可能只显示 APT。协议不明时请选择「APT 自动识别」，也可手动指定已知协议。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if cfg.kind == .ausi {
+                    Text("部分早期或安沛代工的 AUSI 型号使用 APT 协议；若连接后无车速，可切换至「APT（AUSI 版）」尝试。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
+                if cfg.kind == .lingbo {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("连接密码（可选）")
+                            Text("6 位数字，无密码车型留空即可")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        SecureField("留空跳过", text: $lingboPasswordDraft)
+                            .multilineTextAlignment(.trailing)
+                            .keyboardType(.numberPad)
+                            .autocorrectionDisabled()
+                            .textContentType(.oneTimeCode)
+                            .frame(width: 96)
+                            .font(.body.monospacedDigit())
+                            .onChange(of: lingboPasswordDraft) { newVal in
+                                if newVal.count > 16 {
+                                    lingboPasswordDraft = String(newVal.prefix(16))
+                                }
+                            }
+                    }
+                    HStack {
+                        Button("保存密码") {
+                            let trimmed = lingboPasswordDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let isExactSixDigits = trimmed.count == 6 && trimmed.allSatisfy { $0 >= "0" && $0 <= "9" }
+                            guard trimmed.isEmpty || isExactSixDigits else {
+                                pinFeedbackText = "密码必须为精确 6 位数字（当前输入 \(trimmed.count) 位），或留空表示无密码"
+                                pinFeedbackIsError = true
+                                return
+                            }
+                            var next = cfg
+                            next.lingboBondPassword = trimmed
+                            controller.updateExternalControllerConfig(next)
+                            pinFeedbackText = trimmed.isEmpty ? "已清除凌博连接密码" : "已保存凌博连接密码"
+                            pinFeedbackIsError = false
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(DS.accentText)
+
+                        if !cfg.lingboBondPassword.isEmpty {
+                            Spacer()
+                            Text("已设置 6 位密码")
+                                .font(.caption)
+                                .foregroundStyle(DS.green)
+                        }
+                    }
+                    if let pinFb = pinFeedbackText {
+                        Text(pinFb)
+                            .font(.caption)
+                            .foregroundStyle(pinFeedbackIsError ? DS.red : DS.green)
+                    }
+                }
             }
         } header: {
             Text("基础开关")
         } footer: {
             if !cfg.enabled {
-                Text("适用于加装或改装第三方控制器（如远驱等）的车辆；关闭后不会扫描或占用蓝牙资源。")
+                Text("适用于加装或改装第三方控制器（如远驱、凌博、速牛、SPD、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。")
             }
         }
     }
@@ -129,14 +214,24 @@ struct ExternalControllerSettingsView: View {
                 .disabled(!cfg.isDeviceConfigured && !controller.isControllerActive)
             }
 
+            LabeledContent("仪表当前车速来源", value: speedSourceName)
+
             if controller.controllerState.isConnected {
                 let t = controller.controllerTelemetry
-                let spd = t.speedKmh.map { String(format: "%.1f km/h", $0) } ?? "--"
                 let pwr = TelemetrySnapshot.formatPower(t.powerWatts)
                 let volt = t.packVoltageVolts.map { String(format: "%.1fV", $0) } ?? "--"
-                Text("实时车速 \(spd) | 功率 \(pwr) | 电压 \(volt)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(DS.accentText)
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let speed = t.freshSpeedKmh(at: ProcessInfo.processInfo.systemUptime, now: context.date)
+                    let spd = speed.map { String(format: "%.1f km/h", $0) } ?? "等待车速"
+                    VStack(alignment: .leading) {
+                        Text("控制器 \(spd) | 功率 \(pwr) | 电压 \(volt)")
+                        if cfg.kind == .aptAuto, speed != nil, let label = t.detectedProtocolLabel {
+                            Text("实时协议 \(label)")
+                        }
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(DS.accentText)
             }
 
             if cfg.kind == .aptLegacy {
@@ -225,10 +320,17 @@ struct ExternalControllerSettingsView: View {
                         feedbackIsError = true
                         return
                     }
+                    if BLEDiscoveredDevice(id: "", name: trimmed, rssi: 0, advertisesNUS: false).looksLikeNinebotSN {
+                        feedbackText = "不可将九号车辆主蓝牙 SN 作为外接控制器设备"
+                        feedbackIsError = true
+                        return
+                    }
                     var next = cfg
                     if next.deviceNameHint.caseInsensitiveCompare(trimmed) != .orderedSame {
                         next.preferredDeviceID = nil
+                        next.lingboBondPassword = ""
                         next.lastAutoSyncedSummary = nil
+                        lingboPasswordDraft = ""
                     }
                     next.deviceNameHint = trimmed
                     controller.updateExternalControllerConfig(next)
@@ -247,9 +349,12 @@ struct ExternalControllerSettingsView: View {
                         var next = cfg
                         next.deviceNameHint = ""
                         next.preferredDeviceID = nil
+                        next.lingboBondPassword = ""
                         next.lastAutoSyncedSummary = nil
                         controller.updateExternalControllerConfig(next)
                         deviceNameDraft = ""
+                        lingboPasswordDraft = ""
+                        pinFeedbackText = nil
                         feedbackText = "已清除已保存的控制器设备"
                         feedbackIsError = false
                     }
@@ -354,14 +459,20 @@ struct ExternalControllerSettingsView: View {
                     .font(.body.monospacedDigit())
             }
 
-            HStack {
-                Text("电机极对数")
-                Spacer()
-                TextField("\(cfg.kind.defaultMotorPolePairs)", text: $polePairsText)
-                    .multilineTextAlignment(.trailing)
-                    .keyboardType(.numberPad)
-                    .frame(width: 80)
-                    .font(.body.monospacedDigit())
+            if cfg.kind.usesPolePairsForSpeed {
+                HStack {
+                    Text("电机极对数")
+                    Spacer()
+                    TextField("20", text: $polePairsText)
+                        .multilineTextAlignment(.trailing)
+                        .keyboardType(.numberPad)
+                        .frame(width: 80)
+                        .font(.body.monospacedDigit())
+                }
+            } else {
+                Text("当前控制器直接输出电机转速，车速按轮胎周长、传动比与微调比例换算，无需设置极对数。")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
 
             HStack {
@@ -451,6 +562,15 @@ struct ExternalControllerSettingsView: View {
         }
     }
 
+    private var speedSourceName: String {
+        switch controller.activeTelemetrySource {
+        case .externalController: return "外接控制器"
+        case .vehicleBLE: return "九号车辆蓝牙"
+        case .gpsIMU: return "手机 GPS / IMU"
+        case .demo: return "模拟骑行"
+        }
+    }
+
     private var statusColor: Color {
         switch controller.controllerState {
         case .connected: return DS.green
@@ -462,6 +582,7 @@ struct ExternalControllerSettingsView: View {
 
     private func syncDraftsFromConfig() {
         deviceNameDraft = cfg.deviceNameHint
+        lingboPasswordDraft = cfg.lingboBondPassword
         wheelCircText = String(format: "%.2f", cfg.wheelCircumferenceMeters)
         tireSizeSelection = cfg.tireSizeLabel ?? ""
         polePairsText = "\(cfg.motorPolePairs)"
@@ -499,11 +620,17 @@ struct ExternalControllerSettingsView: View {
             feedbackIsError = true
             return
         }
-        guard let poles = Int(polePairsText.trimmingCharacters(in: .whitespaces)),
-              poles >= 1 && poles <= 64 else {
-            feedbackText = "请输入 1 ~ 64 之间的有效电机极对数"
-            feedbackIsError = true
-            return
+        let poles: Int
+        if cfg.kind.usesPolePairsForSpeed {
+            guard let parsed = Int(polePairsText.trimmingCharacters(in: .whitespaces)),
+                  parsed >= 1 && parsed <= 64 else {
+                feedbackText = "请输入 1 ~ 64 之间的有效电机极对数"
+                feedbackIsError = true
+                return
+            }
+            poles = parsed
+        } else {
+            poles = cfg.motorPolePairs
         }
         guard let ratio = Double(gearRatioText.trimmingCharacters(in: .whitespaces)),
               ratio >= 0.2 && ratio <= 20.0 else {
@@ -532,24 +659,32 @@ struct ExternalControllerSettingsView: View {
 }
 
 private struct ExternalControllerScannerSheet: View {
-    @ObservedObject var controller: DashboardController
+    @ObservedObject var scan: AccessoryDeviceScan
+    let start: () -> Void
+    let stop: () -> Void
     let onSelect: (BLEDiscoveredDevice) -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var showAllDevices = false
+
+    private var visibleDevices: [BLEDiscoveredDevice] {
+        showAllDevices ? scan.snapshot.devices : scan.snapshot.matchingDevices
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if controller.discoveredControllerDevices.isEmpty {
+                Toggle("显示未识别的设备", isOn: $showAllDevices)
+                if visibleDevices.isEmpty {
                     HStack(spacing: 10) {
                         ProgressView()
-                        Text("正在扫描附近控制器…（请确保车辆已通电，并关闭官方控制器 App）")
+                        Text(scan.snapshot.devices.isEmpty ? "正在扫描附近控制器…（请确保车辆已通电，并关闭官方控制器 App）" : "尚未识别到控制器，可打开「显示未识别的设备」查看。")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 12)
                 } else {
-                    ForEach(controller.discoveredControllerDevices) { device in
-                        let matched = ExternalControllerRegistry.matchedKind(for: device)
+                    ForEach(visibleDevices) { device in
+                        let badgeText = ExternalControllerRegistry.scannerBadgeText(for: device)
                         Button {
                             onSelect(device)
                         } label: {
@@ -559,8 +694,8 @@ private struct ExternalControllerScannerSheet: View {
                                         Text(device.name)
                                             .font(.subheadline.weight(.bold).monospaced())
                                             .foregroundStyle(.primary)
-                                        if let kind = matched {
-                                            Text(kind.displayName)
+                                        if let badgeText {
+                                            Text(badgeText)
                                                 .font(.caption2.weight(.bold))
                                                 .padding(.horizontal, 6)
                                                 .padding(.vertical, 2)
@@ -576,7 +711,7 @@ private struct ExternalControllerScannerSheet: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(DS.accentText)
                                 } else {
-                                    Text(device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱"))
+                                    Text(device.rssi == 127 ? "—" : (device.rssi >= -65 ? "信号强" : (device.rssi >= -80 ? "信号中" : "信号弱")))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
@@ -592,8 +727,8 @@ private struct ExternalControllerScannerSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { controller.startExternalControllerScan() }
-            .onDisappear { controller.stopExternalControllerScan() }
+            .onAppear(perform: start)
+            .onDisappear(perform: stop)
         }
     }
 }

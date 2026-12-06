@@ -4,22 +4,31 @@
 
 import Foundation
 
-/// Supported Ninebot BLE read-only authentication protocol family.
-/// Uses the strictly read-only V2 (`0x5B PRE_COMM -> 0x5D AUTH -> 5A A5`) session protocol without `SET_PWD (0x5C)`.
+/// Supported Ninebot BLE read-only authentication protocol modes.
+/// Both modes operate strictly read-only (`cmd = 0x01` + whitelisted TFT frames) and never transmit `SET_PWD (0x5C)`.
 public enum NinebotBLEProtocolKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case v2Auth = "v2_5b5d"
+    case shortFrameAuth = "v2_short"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .v2Auth: return "标准模式（默认）"
+        case .shortFrameAuth: return "兼容离线模式"
+        }
+    }
+
+    public var shortLogTag: String {
+        switch self {
+        case .v2Auth: return "0x5B/0x5D"
+        case .shortFrameAuth: return "0x60/0x05"
         }
     }
 
     public var isImplemented: Bool {
         switch self {
-        case .v2Auth: return true
+        case .v2Auth, .shortFrameAuth: return true
         }
     }
 
@@ -161,7 +170,7 @@ public struct NinebotTFTProjectionStats: Equatable, Sendable {
     public init() {}
 }
 
-/// Compile-time closed whitelist of Ninebot 5-inch TFT projection overlay font appearances
+/// Compile-time closed whitelist of Ninebot 5-inch / 7-inch TFT projection overlay font appearances
 /// (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7`, official `setDashNaviTheme`).
 /// Payload is 16-bit LE mask (`0x0001`) + 16-bit LE value (`0x0001` night/white text, `0x0000` day/black text).
 /// Affects only the TFT projection/navigation overlay layer and never alters vehicle control or normal instrument appearance.
@@ -200,7 +209,7 @@ public enum NinebotTFTNaviThemeAppearance: String, CaseIterable, Codable, Sendab
     }
 }
 
-/// User-facing preference for Ninebot 5-inch TFT overlay font color control (`default = .off` -> 100% read-only BLE).
+/// User-facing preference for Ninebot 5-inch / 7-inch TFT overlay font color control (`default = .off` -> 100% read-only BLE).
 public enum NinebotTFTNaviThemeMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case off = "off"
     case followTheme = "follow_theme"
@@ -275,28 +284,176 @@ public struct NinebotRegisterResponse: Sendable, Equatable {
     }
 }
 
-/// Strictly read-only BLE protocol abstraction (`0x5B PRE_COMM -> 0x5D AUTH -> cmd = 0x01` reads + whitelisted `0x23:0x71`).
+/// Strictly read-only BLE protocol abstraction (`cmd = 0x01` reads + whitelisted `0x23:0x71` / `0x23:0x06`).
 /// Deliberately omits `SET_PWD (0x5C)` and all vehicle-control / parameter-write operations.
 public protocol NinebotReadOnlySessionProtocol: AnyObject {
     var kind: NinebotBLEProtocolKind { get }
     var isAuthenticated: Bool { get }
+    var usesEncryptedFramingDuringHandshake: Bool { get }
     var lastAuthDiagnosticSummary: String? { get }
 
     func reset()
     func makePreCommChallenge(bleBoard: UInt8) throws -> Data
     func handlePreCommResponse(_ frame: Data, bleBoard: UInt8) throws -> Data
     func handleAuthResponse(_ frame: Data, bleBoard: UInt8) throws -> NinebotV2HandshakeInfo
+    func makeShortHandshakeChallenge(bleBoard: UInt8) throws -> Data
+    func handleShortHandshakeResponse(_ frame: Data) throws -> NinebotShortHandshakeInfo
     /// Strictly read-only register read frame (`cmd = 0x01`). Write/control commands are intentionally omitted.
     func makeReadRegisterFrame(board: UInt8, register: UInt8, readLength: UInt8) throws -> (wire: Data, counter: UInt32)
     /// Strictly whitelisted TFT screen projection command (`dst = 0x23, cmd = 0x71` only).
     func makeTFTProjectionFrame(tftBoard: UInt8, command: NinebotTFTProjectionCommand) throws -> (wire: Data, counter: UInt32)
-    /// Strictly whitelisted 5-inch TFT overlay font color command (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7` only).
+    /// Strictly whitelisted 5-inch / 7-inch TFT overlay font color command (`dst = 0x23, cmd = 0x06 writeNR, idx = 0xF7` only).
     func makeTFTNaviThemeFrame(tftBoard: UInt8, appearance: NinebotTFTNaviThemeAppearance) throws -> (wire: Data, counter: UInt32)
     func parseEncryptedResponse(_ frame: Data) throws -> NinebotRegisterResponse
 }
 
 public extension NinebotReadOnlySessionProtocol {
+    var usesEncryptedFramingDuringHandshake: Bool { true }
     var lastAuthDiagnosticSummary: String? { nil }
+
+    func makeShortHandshakeChallenge(bleBoard: UInt8) throws -> Data {
+        throw NinebotV2CryptoError.invalidFrameHeader
+    }
+
+    func handleShortHandshakeResponse(_ frame: Data) throws -> NinebotShortHandshakeInfo {
+        throw NinebotV2CryptoError.invalidFrameHeader
+    }
+}
+
+/// Concrete short-frame (`0x60/0x05 -> 0x60/0x06 -> 5A A5` SN-bound session) strictly read-only implementation.
+public final class NinebotShortFrameReadOnlySession: NinebotReadOnlySessionProtocol {
+    public let kind: NinebotBLEProtocolKind = .shortFrameAuth
+    public let usesEncryptedFramingDuringHandshake: Bool = false
+    public private(set) var isAuthenticated: Bool = false
+    public private(set) var lastAuthDiagnosticSummary: String?
+
+    private let snData: Data
+    private let keyData: Data
+    private let nonceProvider: () -> Data
+    private let unixSecProvider: () -> UInt32
+
+    private var pendingNonce8: Data?
+    private var cipher: NinebotSNModeSessionCipher?
+
+    public init(
+        sn: Data,
+        key: Data,
+        nonceProvider: @escaping () -> Data = { NinebotShortFrameHandshake.randomNonce8() },
+        unixSecProvider: @escaping () -> UInt32 = { UInt32(truncatingIfNeeded: Int64(Date().timeIntervalSince1970)) }
+    ) throws {
+        guard !sn.isEmpty else { throw NinebotV2CryptoError.invalidSNLength(0) }
+        guard key.count == 16 else { throw NinebotV2CryptoError.invalidKeyLength(key.count) }
+        self.snData = sn
+        self.keyData = key
+        self.nonceProvider = nonceProvider
+        self.unixSecProvider = unixSecProvider
+    }
+
+    public func reset() {
+        isAuthenticated = false
+        lastAuthDiagnosticSummary = nil
+        pendingNonce8 = nil
+        cipher = nil
+    }
+
+    public func makePreCommChallenge(bleBoard: UInt8) throws -> Data {
+        throw NinebotV2CryptoError.invalidFrameHeader
+    }
+
+    public func handlePreCommResponse(_ frame: Data, bleBoard: UInt8) throws -> Data {
+        throw NinebotV2CryptoError.invalidFrameHeader
+    }
+
+    public func handleAuthResponse(_ frame: Data, bleBoard: UInt8) throws -> NinebotV2HandshakeInfo {
+        throw NinebotV2CryptoError.invalidFrameHeader
+    }
+
+    public func makeShortHandshakeChallenge(bleBoard: UInt8) throws -> Data {
+        reset()
+        let nonce8 = nonceProvider()
+        let (frame, usedNonce) = try NinebotShortFrameHandshake.buildChallenge(
+            key: keyData,
+            unixSec: unixSecProvider(),
+            nonce8: nonce8,
+            bleBoard: bleBoard
+        )
+        pendingNonce8 = usedNonce
+        return frame
+    }
+
+    public func handleShortHandshakeResponse(_ frame: Data) throws -> NinebotShortHandshakeInfo {
+        guard let nonce8 = pendingNonce8 else {
+            lastAuthDiagnosticSummary = nil
+            throw NinebotV2CryptoError.invalidFrameHeader
+        }
+        do {
+            let info = try NinebotShortFrameHandshake.verifyResponse(
+                frame: frame,
+                sn: snData,
+                key: keyData,
+                nonce8: nonce8
+            )
+            lastAuthDiagnosticSummary = info.diagnosticSummary
+            cipher = try NinebotSNModeSessionCipher(sn: snData, key: keyData)
+            isAuthenticated = true
+            return info
+        } catch {
+            lastAuthDiagnosticSummary = NinebotShortFrameHandshake.inspectDiagnostics(
+                frame: frame,
+                sn: snData,
+                key: keyData,
+                nonce8: nonce8
+            )
+            throw error
+        }
+    }
+
+    public func makeReadRegisterFrame(board: UInt8, register: UInt8, readLength: UInt8) throws -> (wire: Data, counter: UInt32) {
+        guard isAuthenticated, let cipher else {
+            throw NinebotV2CryptoError.notAuthenticated
+        }
+        let (wire, ctr) = try cipher.encryptRead(board: board, register: register, readLength: readLength)
+        return (wire, UInt32(ctr))
+    }
+
+    public func makeTFTProjectionFrame(tftBoard: UInt8, command: NinebotTFTProjectionCommand) throws -> (wire: Data, counter: UInt32) {
+        guard isAuthenticated, let cipher else {
+            throw NinebotV2CryptoError.notAuthenticated
+        }
+        let (wire, ctr) = try cipher.encryptTFTProjectionCommand(tftBoard: tftBoard, command: command)
+        return (wire, UInt32(ctr))
+    }
+
+    public func makeTFTNaviThemeFrame(tftBoard: UInt8, appearance: NinebotTFTNaviThemeAppearance) throws -> (wire: Data, counter: UInt32) {
+        guard isAuthenticated, let cipher else {
+            throw NinebotV2CryptoError.notAuthenticated
+        }
+        let (wire, ctr) = try cipher.encryptTFTNaviThemeCommand(tftBoard: tftBoard, appearance: appearance)
+        return (wire, UInt32(ctr))
+    }
+
+    public func parseEncryptedResponse(_ frame: Data) throws -> NinebotRegisterResponse {
+        guard isAuthenticated, let cipher else {
+            throw NinebotV2CryptoError.notAuthenticated
+        }
+        let (plain, ctr) = try cipher.decryptFrame(frame)
+        let bytes = [UInt8](plain)
+        guard bytes.count >= 7 else {
+            throw NinebotV2CryptoError.frameTooShort(bytes.count)
+        }
+        let payloadLen = Int(bytes[2])
+        guard 7 + payloadLen <= bytes.count else {
+            throw NinebotV2CryptoError.frameTooShort(bytes.count)
+        }
+        return NinebotRegisterResponse(
+            sourceBoard: bytes[3],
+            destinationBoard: bytes[4],
+            command: bytes[5],
+            register: bytes[6],
+            payload: Data(bytes[7..<(7 + payloadLen)]),
+            counter: UInt32(ctr)
+        )
+    }
 }
 
 /// Concrete V2 (`0x5B PRE_COMM -> 0x5D AUTH -> 5A A5` encrypted session) strictly read-only protocol implementation.
@@ -308,13 +465,14 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
     private let bleName: String
     private let fallbackSN: String
     private let bleKeyData: Data
+    private let advertisedSNLength: Int?
     private let cipher = NinebotV2SessionCipher()
 
     private var pendingPreCommIndex: UInt8 = 0
     private var pendingVehicleSN: Data?
     private var preCommCompleted: Bool = false
 
-    public init(bleName: String, sn: String, bleKey: Data) throws {
+    public init(bleName: String, sn: String, bleKey: Data, advertisedSNLength: Int? = nil) throws {
         let cleanedName = bleName.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanedSN = sn.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard !cleanedName.isEmpty, !cleanedSN.isEmpty else {
@@ -326,6 +484,7 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
         self.bleName = cleanedName
         self.fallbackSN = cleanedSN
         self.bleKeyData = bleKey
+        self.advertisedSNLength = advertisedSNLength.flatMap { (1...64).contains($0) ? $0 : nil }
     }
 
     public func reset() {
@@ -373,7 +532,14 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
         }
 
         let authParam = Data(payload.prefix(16))
-        let vehicleSN = Data(payload.dropFirst(16))
+        let remainingSN = payload.count - 16
+        let effectiveSNLen: Int
+        if let advLen = advertisedSNLength, (1...64).contains(advLen), remainingSN >= advLen {
+            effectiveSNLen = advLen
+        } else {
+            effectiveSNLen = remainingSN
+        }
+        let vehicleSN = Data(payload.dropFirst(16).prefix(effectiveSNLen))
         pendingPreCommIndex = idx
         pendingVehicleSN = vehicleSN
         preCommCompleted = true
@@ -467,18 +633,23 @@ public final class NinebotV2ReadOnlySession: NinebotReadOnlySessionProtocol {
     }
 }
 
-// MARK: - BLE Notification Stream Reassembler (Split / Coalesced V2 Frames)
+// MARK: - BLE Notification Stream Reassembler (Short-Frame LEN+9 <-> Encrypted LEN+13)
 
-/// Reassembles fragmented or coalesced `5A A5` V2 frames (`LEN + 13` bytes, `LEN <= 242`) from BLE NUS notifications.
+/// Reassembles fragmented or coalesced `5A A5` frames from BLE NUS notifications.
+/// Supports both short-frame handshake responses (`isEncryptedMode == false`, `LEN + 9` bytes)
+/// and encrypted session frames (`isEncryptedMode == true`, `LEN + 13` bytes, `LEN <= 242`).
 public final class NinebotFrameAccumulator {
+    public var isEncryptedMode: Bool
     private var buffer = Data()
     private let maxBufferBytes: Int
 
-    public init(maxBufferBytes: Int = 2048) {
+    public init(maxBufferBytes: Int = 2048, isEncryptedMode: Bool = true) {
         self.maxBufferBytes = maxBufferBytes
+        self.isEncryptedMode = isEncryptedMode
     }
 
-    public func reset() {
+    public func reset(isEncryptedMode: Bool = true) {
+        self.isEncryptedMode = isEncryptedMode
         buffer.removeAll(keepingCapacity: true)
     }
 
@@ -490,7 +661,7 @@ public final class NinebotFrameAccumulator {
         }
     }
 
-    /// Extracts at most one complete `5A A5` V2 wire frame (`LEN + 13` bytes).
+    /// Extracts at most one complete `5A A5` wire frame according to `isEncryptedMode`.
     public func extractNextFrame() -> Data? {
         while buffer.count >= 3 {
             guard let syncIndex = findSyncHeader(in: buffer) else {
@@ -507,12 +678,12 @@ public final class NinebotFrameAccumulator {
             }
             guard buffer.count >= 3 else { return nil }
             let lenByte = Int(buffer[buffer.startIndex + 2])
-            guard lenByte <= NinebotV2SessionCipher.maxPayloadLength else {
+            if isEncryptedMode && lenByte > NinebotV2SessionCipher.maxPayloadLength {
                 // False 0x5A 0xA5 sync inside noise -> advance past 0x5A and resync
                 buffer.removeFirst(1)
                 continue
             }
-            let totalLength = lenByte + 13
+            let totalLength = lenByte + (isEncryptedMode ? 13 : 9)
             guard buffer.count >= totalLength else {
                 return nil
             }

@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -295,53 +297,54 @@ private fun drawCompactWheelTireInline(canvas: DashCanvas, rect: DashRect, wheel
     val pStr = if (pressureBar != null) fmt1(pressureBar ?: 0.0) else "--"
     val tStr = if (tempC != null) "${roundInt(tempC ?: 0.0)}°C" else "--°C"
     val cy = rect.midY
-    val dotR = mPx(m, 2.7)
+    val dotR = mPx(m, 3.0)
     val x0 = rect.x
 
     canvas.fillCircle( cx = x0 + dotR + mWx(m, 1.0), cy = cy, radius = dotR, color = withAlpha(dotCol, (if (alertLv > 0) 1.0 else 0.88) * alpha) )
     val tagX = x0 + dotR * 2.0 + mWx(m, 4.5)
-    canvas.drawText( text = wheelTag, x = tagX, y = cy, size = mSp(m, 11.5), weight = DashFontWeight.HEAVY, color = withAlpha(if (alertLv > 0) dotCol else pal.textMuted, alpha), align = DashTextAlign.LEFT, monoDigits = true )
+    val isTight = !spreadFullRow && rect.width < mSp(m, 17.5) * 4.95
+    val tagSp = if (isTight) mSp(m, 12.2) else mSp(m, 13.5)
+    val pSp = if (isTight) mSp(m, 16.0) else mSp(m, 17.5)
+    val tSp = if (isTight) mSp(m, 12.0) else mSp(m, 13.5)
+
+    canvas.drawText( text = wheelTag, x = tagX, y = cy, size = tagSp, weight = DashFontWeight.HEAVY, color = withAlpha(if (alertLv > 0) dotCol else pal.textMuted, alpha), align = DashTextAlign.LEFT, monoDigits = true )
+
+    val pX = tagX + tagSp * 0.96
+    canvas.drawText( text = pStr, x = pX, y = cy, size = pSp, weight = DashFontWeight.HEAVY, color = withAlpha(numCol, alpha), align = DashTextAlign.LEFT, monoDigits = true )
 
     if (spreadFullRow) {
-        val pRight = tagX + mWx(m, 44.0)
-        canvas.drawText( text = pStr, x = pRight, y = cy, size = mSp(m, 14.5), weight = DashFontWeight.HEAVY, color = withAlpha(numCol, alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-        canvas.drawText( text = "bar", x = pRight + mWx(m, 3.5), y = cy + mHy(m, 1.0), size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, 0.90 * alpha), align = DashTextAlign.LEFT )
-        canvas.drawText( text = tStr, x = rect.maxX, y = cy, size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = withAlpha(if (alertLv > 0 && (tempC ?: 25.0) >= 52.0) dotCol else pal.textSecondary, 0.92 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-    } else if (rect.width >= mWx(m, 98.0)) {
-        val pRight = tagX + mWx(m, 35.0)
-        canvas.drawText( text = pStr, x = pRight, y = cy, size = mSp(m, 14.5), weight = DashFontWeight.HEAVY, color = withAlpha(numCol, alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-        canvas.drawText( text = "bar", x = pRight + mWx(m, 3.0), y = cy + mHy(m, 1.0), size = mSp(m, 10.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, 0.88 * alpha), align = DashTextAlign.LEFT )
-        canvas.drawText( text = tStr, x = pRight + mWx(m, 23.5), y = cy + mHy(m, 0.5), size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = withAlpha(if (alertLv > 0 && (tempC ?: 25.0) >= 52.0) dotCol else pal.textSecondary, 0.92 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
+        canvas.drawText( text = tStr, x = rect.maxX, y = cy, size = tSp, weight = DashFontWeight.BOLD, color = withAlpha(if (alertLv > 0 && (tempC ?: 25.0) >= 52.0) dotCol else pal.textSecondary, 0.92 * alpha), align = DashTextAlign.RIGHT, monoDigits = true )
     } else {
-        val pRight = tagX + mWx(m, 32.0)
-        canvas.drawText( text = pStr, x = pRight, y = cy, size = mSp(m, 13.5), weight = DashFontWeight.HEAVY, color = withAlpha(numCol, alpha), align = DashTextAlign.RIGHT, monoDigits = true )
-        canvas.drawText( text = tStr, x = pRight + mWx(m, 4.0), y = cy + mHy(m, 0.5), size = mSp(m, 10.8), weight = DashFontWeight.BOLD, color = withAlpha(pal.textSecondary, 0.90 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
+        val tX = pX + pSp * 2.02
+        canvas.drawText( text = tStr, x = tX, y = cy + mHy(m, 0.5), size = tSp, weight = DashFontWeight.BOLD, color = withAlpha(if (alertLv > 0 && (tempC ?: 25.0) >= 52.0) dotCol else pal.textSecondary, 0.92 * alpha), align = DashTextAlign.LEFT, monoDigits = true )
     }
 }
 
-/// Pluggable high-priority but compact, frameless Front & Rear Tire Pressure (`bar`) + Temperature (`°C`) widget (Spec v3.2).
-/// - Strictly frameless (never draws web-style outer card borders or wheel-tag boxes; `showFrame` is ignored per Spec v3.2).
-/// - Keeps typography intentionally subordinate (`~14.5pt` value, `~11pt` unit/temp) so speed & power stay dominant.
+/// Pluggable high-priority frameless Front & Rear Tire Pressure + Temperature (`°C`) widget (Spec v3.3).
+/// - Strictly frameless and omits the redundant `bar` unit string (`● F 2.4 25°C  ● R 2.6 30°C`).
+/// - Uses clearly legible yet subordinate typography (`~17.5pt` value, `~13.5pt` wheel/temp) so speed & power stay dominant.
 /// - Automatically hides with 0 pixels when the vehicle does not report TPMS (`ctx.fx.tireMix <= 0.02`).
 fun drawTirePressureWidget(canvas: DashCanvas, rect: DashRect, ctx: DashThemeContext, pal: DashThemePalette, showFrame: Boolean) {
     val alpha = dClamp(ctx.fx.tireMix, 0.0, 1.0)
-    if (!(alpha > 0.02 && rect.width > 56.0 && rect.height > 14.0)) { return }
+    if (!(alpha > 0.02 && rect.width > 42.0 && rect.height > 10.0)) { return }
     val m = ctx.metrics
     val tp = ctx.effectiveTires
 
     canvas.save()
     canvas.clipRect(rect = rect)
 
-    val canFitSingleRow = rect.width >= mWx(m, 204.0) || rect.height < mHy(m, 34.0)
+    val minWheelW = mPx(m, 6.0) + mWx(m, 4.5) + mSp(m, 12.2) * 0.96 + mSp(m, 16.0) * 2.02 + mSp(m, 12.0) * 2.55
+    val twoWheelMinW = minWheelW * 2.0 + mWx(m, 8.0)
+    val canFitSingleRow = rect.width >= twoWheelMinW || rect.height < mSp(m, 16.0) * 1.85
     if (canFitSingleRow) {
-        val gap = mWx(m, 10.0)
-        val halfW = dMax(28.0, (rect.width - gap) * 0.5)
+        val gap = if (rect.width >= twoWheelMinW + mWx(m, 12.0)) mWx(m, 10.0) else mWx(m, 6.0)
+        val halfW = dMax(24.0, (rect.width - gap) * 0.5)
         val frontRect = DashRect(x = rect.x, y = rect.y, width = halfW, height = rect.height)
         val rearRect = DashRect(x = rect.x + halfW + gap, y = rect.y, width = halfW, height = rect.height)
         drawCompactWheelTireInline( canvas = canvas, rect = frontRect, wheelTag = "F", pressureBar = tp.frontPressureBar, tempC = tp.frontTemperatureC, m = m, pal = pal, alpha = alpha, spreadFullRow = false )
         drawCompactWheelTireInline( canvas = canvas, rect = rearRect, wheelTag = "R", pressureBar = tp.rearPressureBar, tempC = tp.rearTemperatureC, m = m, pal = pal, alpha = alpha, spreadFullRow = false )
     } else {
-        val rowH = dMin(mHy(m, 18.0), rect.height * 0.48)
+        val rowH = dMin(mHy(m, 20.5), rect.height * 0.48)
         val rowGap = dClamp(rect.height * 0.08, mHy(m, 2.0), mHy(m, 6.0))
         val r1Y = rect.midY - rowH - rowGap * 0.5
         val r2Y = rect.midY + rowGap * 0.5

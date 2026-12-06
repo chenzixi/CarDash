@@ -25,7 +25,7 @@ enum class BMSKind(
         "auto",
         "自动识别（推荐）",
         "自动",
-        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝协议（改蓝牙名亦可识别）"
+        "建链后自动探测极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝 / 陆行协议（改蓝牙名亦可识别）"
     ),
     JIKONG(
         "jikong",
@@ -43,7 +43,7 @@ enum class BMSKind(
         "ant",
         "蚂蚁 BMS (ANT)",
         "蚂蚁",
-        "自动兼容新蚂蚁（7E A1）与老蚂蚁（AA 55 AA FF 140B）双代协议"
+        "自动读取新旧蚂蚁协议，支持 FFE0/FFE1、FFE2/FFE3 和 FFE4/FFE5 通道"
     ),
     DALY(
         "daly",
@@ -68,10 +68,16 @@ enum class BMSKind(
         "蓝宝计量板 (Lanbao)",
         "蓝宝",
         "支持蓝宝（BLUEBABE）FA50 双表蓝牙计量模块（兼容中继 BMS 单体/压差，支持自定义匹配码）"
+    ),
+    LUXING(
+        "luxing",
+        "陆行电量计 (LuXing)",
+        "陆行",
+        "支持陆行（EM2APP / EM02）蓝牙电量计（Modbus RTU 只读协议，兼容中继 BMS 单体与温度）"
     );
 
     companion object {
-        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG, LANBAO)
+        val concreteKinds: List<BMSKind> = listOf(JIKONG, JBD, ANT, DALY, TIANPOWER, YANYANG, LANBAO, LUXING)
 
         fun fromRaw(raw: String?): BMSKind =
             entries.firstOrNull { it.rawValue == raw } ?: AUTO
@@ -206,12 +212,17 @@ data class BMSTelemetry(
 
     /**
      * Returns a copy with [currentAmps] and [dischargePowerWatts] flipped when [invert] is true,
-     * without mutating raw driver telemetry (prevents double-inversion across multi-frame protocols).
+     * without mutating raw driver telemetry or clobbering driver-provided cell voltage extremes.
      */
     fun withCurrentPolarity(invert: Boolean): BMSTelemetry {
         val cur = currentAmps
         if (!invert || cur == null) return this
-        return copy(currentAmps = if (cur == 0.0) 0.0 else -cur).withRefreshedDerivedMetrics()
+        val flipped = if (cur == 0.0) 0.0 else -cur
+        val nextPower = packVoltageVolts?.let { v ->
+            val p = -(v * flipped)
+            if (abs(p) < 0.05) 0.0 else p
+        } ?: dischargePowerWatts
+        return copy(currentAmps = flipped, dischargePowerWatts = nextPower)
     }
 
     fun clearLiveReadings(): BMSTelemetry = copy(
@@ -241,6 +252,24 @@ data class BMSTelemetry(
     )
 }
 
+/** A request and notification endpoint belonging to a single GATT service. */
+data class BMSBLEChannel(
+    val service: String,
+    val write: String,
+    val notify: String
+)
+
+data class BMSBLECharacteristic(
+    val uuid: String,
+    val canWrite: Boolean,
+    val canNotify: Boolean
+)
+
+data class BMSBLEEndpoints(
+    val write: Int?,
+    val notify: Int
+)
+
 /** Declarative GATT profile used to discover and bind a BMS BLE peripheral. */
 data class BMSBLEProfile(
     val preferredServiceUUIDs: List<String>,
@@ -250,10 +279,72 @@ data class BMSBLEProfile(
     val nameHintPrefixes: List<String> = emptyList(),
     val manufacturerIds: List<Int> = emptyList(),
     val skipMtuRequest: Boolean = true,
-    val allowAnyNotifyCharacteristicFallback: Boolean = true
+    val allowAnyNotifyCharacteristicFallback: Boolean = true,
+    val additionalChannels: List<BMSBLEChannel> = emptyList()
 ) {
     val allCandidateServiceUUIDs: List<String>
-        get() = preferredServiceUUIDs + fallbackServiceUUIDs
+        get() {
+            val services = ArrayList(preferredServiceUUIDs + fallbackServiceUUIDs)
+            for (channel in additionalChannels) {
+                if (services.none { BMSChecksum.uuidMatches(it, channel.service) }) {
+                    services.add(channel.service)
+                }
+            }
+            return services
+        }
+
+    /** Keep characteristic handles distinct even when an adapter uses the same UUID twice. */
+    fun endpoints(service: String, characteristics: List<BMSBLECharacteristic>): List<BMSBLEEndpoints> {
+        fun indexOfWrite(uuid: String): Int? =
+            characteristics.indexOfFirst { it.canWrite && BMSChecksum.uuidMatches(it.uuid, uuid) }.takeIf { it >= 0 }
+
+        fun indexOfNotify(uuid: String): Int? =
+            characteristics.indexOfFirst { it.canNotify && BMSChecksum.uuidMatches(it.uuid, uuid) }.takeIf { it >= 0 }
+
+        val primaryService = (preferredServiceUUIDs + fallbackServiceUUIDs).any {
+            BMSChecksum.uuidMatches(service, it)
+        }
+        val preferredNotify = preferredNotifyUUIDs.firstNotNullOfOrNull { indexOfNotify(it) }
+        val preferredWrite = preferredWriteUUIDs.firstNotNullOfOrNull { indexOfWrite(it) }
+        val matches = ArrayList<BMSBLEEndpoints>()
+        if (primaryService && preferredNotify != null && preferredWrite != null) {
+            matches.add(BMSBLEEndpoints(write = preferredWrite, notify = preferredNotify))
+        }
+
+        val channels = additionalChannels.filter { BMSChecksum.uuidMatches(service, it.service) }
+        for (channel in channels) {
+            val write = indexOfWrite(channel.write)
+            val notify = indexOfNotify(channel.notify)
+            if (write != null && notify != null) {
+                val pair = BMSBLEEndpoints(write = write, notify = notify)
+                if (pair !in matches) matches.add(pair)
+            }
+        }
+        if (matches.isNotEmpty() || !primaryService) return matches
+
+        // Preserve existing generic fallback without borrowing an endpoint from a partial ANT pair
+        // or standard GATT infrastructure characteristics (2A05 Service Changed / 2B29 Client Features).
+        val legacyIndices = characteristics.indices.filter { i ->
+            channels.none {
+                BMSChecksum.uuidMatches(characteristics[i].uuid, it.write) ||
+                    BMSChecksum.uuidMatches(characteristics[i].uuid, it.notify)
+            }
+        }
+        val fallbackNotify = legacyIndices.firstOrNull {
+            characteristics[it].canNotify && !BMSChecksum.uuidMatches(characteristics[it].uuid, "2A05")
+        }
+        val duplexWrite = preferredWrite?.takeIf { characteristics[it].canNotify }
+        val notify = preferredNotify
+            ?: (if (allowAnyNotifyCharacteristicFallback) (fallbackNotify ?: duplexWrite) else null)
+            ?: return emptyList()
+        val write = preferredWrite ?: when {
+            characteristics[notify].canWrite -> notify
+            else -> legacyIndices.firstOrNull {
+                characteristics[it].canWrite && !BMSChecksum.uuidMatches(characteristics[it].uuid, "2B29")
+            }
+        }
+        return listOf(BMSBLEEndpoints(write = write, notify = notify))
+    }
 }
 
 /** Independent BLE transport channel dedicated to the smart BMS peripheral slot. */
@@ -270,6 +361,8 @@ interface BMSBLETransport {
     fun connect(deviceID: String?, nameHint: String, profile: BMSBLEProfile)
     fun disconnect()
     fun write(data: ByteArray, preferWithResponse: Boolean)
+    /** Starts the next endpoint on the same connection. Readiness is reported via [onConnected]. */
+    fun tryNextReadChannel(): Boolean = false
 }
 
 /** Deterministic offline mock transport for BMS driver/client unit testing and read-only auditing. */
@@ -298,6 +391,7 @@ class MockBMSBLETransport : BMSBLETransport {
     var simulatedDeviceID: String = "MOCK-BMS-01"
     var simulatedServiceUUID: String? = "FFE0"
     var onWriteHook: ((ByteArray, Boolean) -> Unit)? = null
+    var onTryNextReadChannel: (() -> Boolean)? = null
 
     override fun startScan() {}
     override fun stopScan() {}
@@ -335,6 +429,8 @@ class MockBMSBLETransport : BMSBLETransport {
         }
         onWriteHook?.invoke(data.copyOf(), preferWithResponse)
     }
+
+    override fun tryNextReadChannel(): Boolean = onTryNextReadChannel?.invoke() ?: false
 
     fun simulateNotification(chunk: ByteArray) {
         onNotification?.invoke(chunk.copyOf())

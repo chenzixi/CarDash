@@ -8,6 +8,7 @@ import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
 import com.zyfzsi.ninebotdash.core.stream.ZeehoFrameSize
 import com.zyfzsi.ninebotdash.core.stream.ZeehoPxcDiscovery
+import com.zyfzsi.ninebotdash.core.stream.ZeehoPxcPorts
 import com.zyfzsi.ninebotdash.core.stream.ZeehoPxcProtocol
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardScreenSize
@@ -54,8 +55,12 @@ class ZeehoPxcProtocolTest {
         }
 
         for (theme in DashboardTheme.entries) {
-            assertTrue("${theme.rawValue} should support ZEEHO 6.2\"", theme.compatibility.supports(model))
+            if (theme.capabilities.isReactiveLayout && theme.compatibility.supports(DashboardBrand.ZEEHO)) {
+                assertTrue("${theme.rawValue} should support ZEEHO 6.2\"", theme.compatibility.supports(model))
+            }
         }
+        assertFalse("gearshift must exclude ZEEHO 6.2\"", DashboardTheme.GEAR_SHIFT.compatibility.supports(model))
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
     }
 
     @Test
@@ -64,9 +69,110 @@ class ZeehoPxcProtocolTest {
         assertEquals(ZeehoFrameSize(1024, 480), ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(1024, 488)))
         assertEquals(ZeehoFrameSize(1024, 484), ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(1024, 484)))
         assertEquals(ZeehoFrameSize(2048, 968), ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(2048, 968)))
+        assertEquals(ZeehoFrameSize(1600, 770), ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(1600, 770)))
         assertNull(ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(1023, 480)))
         assertNull(ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(480, 1024)))
         assertNull(ZeehoFrameSize.negotiateSixTwoInch(ZeehoFrameSize(200, 100)))
+    }
+
+    @Test
+    fun ae3FiveInchSpecsPortsDisplayJsonAndStreamRouting() {
+        val model = NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH
+        assertEquals(DashboardBrand.ZEEHO, model.brand)
+        assertEquals(DashboardScreenSize.SIX_TWO_INCH, model.screenSize)
+        assertEquals(1600, model.width)
+        assertEquals(770, model.height)
+        assertEquals("192.168.49.1", model.defaultIp)
+        assertEquals(30, model.recommendedFps)
+        assertEquals(60, model.maxFps)
+        assertEquals(NinebotTransportCodec.H264_ZEEHO_TCP, model.codec)
+        assertEquals(listOf(12, 15, 20, 25, 30, 60), model.availableFpsOptions)
+        assertEquals(model, NinebotDashboardModel.fromRaw("zeehoae3"))
+        for (theme in DashboardTheme.entries) {
+            if (theme.capabilities.isReactiveLayout && theme.compatibility.supports(DashboardBrand.ZEEHO)) {
+                assertTrue("${theme.rawValue} should support ZEEHO AE3", theme.compatibility.supports(model))
+            }
+        }
+        assertFalse("gearshift must exclude ZEEHO AE3", DashboardTheme.GEAR_SHIFT.compatibility.supports(model))
+
+        val auto = ZeehoPxcPorts.ANDROID_AE3_AUTO
+        assertArrayEquals(intArrayOf(10922, 10921, 10920), auto.primaryListenPorts())
+        assertArrayEquals(intArrayOf(10711, 10710), auto.alternateListenPorts())
+        assertTrue(auto.listenPorts().toSet().containsAll(setOf(10922, 10921, 10920, 10711, 10710)))
+        assertTrue(auto.isVideo(10920) && auto.isVideo(10710) && !auto.isVideo(10921))
+        assertTrue(auto.isAuxiliary(10921) && auto.isAuxiliary(10711) && !auto.isAuxiliary(10920))
+
+        // Display geometry JSON matches iOS ZeehoPhoneInfo.displayObject(mode:)
+        val mode2 = ZeehoPxcProtocol.encodeDisplayJson(1600, 770, mode = 2)
+        assertTrue(mode2.contains("\"width\":770") && mode2.contains("\"height\":1600") && mode2.contains("\"mode\":2"))
+        val mode1 = ZeehoPxcProtocol.encodeDisplayJson(1600, 770, mode = 1)
+        assertTrue(mode1.contains("\"width\":1600") && mode1.contains("\"height\":770") && mode1.contains("\"mode\":1"))
+
+        // 1. Verified ZEEHO P2P GO in P2P mode routes onto p2p interface with GO IP
+        val verifiedP2p = ZeehoPxcDiscovery.resolveStreamRoute(
+            isP2pLinkMode = true,
+            isGroupFormed = true,
+            isGroupOwner = false,
+            isVerifiedDashboardGo = true,
+            groupOwnerAddress = "192.168.49.1",
+            p2pInterfaceName = "p2p-wlan0-0",
+            connectedPeerName = "ZEEHO-048755",
+            manualTargetIp = "192.168.0.1"
+        )
+        assertEquals("192.168.49.1", verifiedP2p.targetIp)
+        assertTrue(verifiedP2p.preferP2pInterface)
+        assertEquals("p2p-wlan0-0", verifiedP2p.preferredInterfaceName)
+        assertTrue(verifiedP2p.allowP2pInterfaceFallback)
+        assertNull(verifiedP2p.ignoredUnverifiedPeerName)
+
+        // 2. Unverified P2P peer (e.g. printer DIRECT-gT) is NEVER routed to P2P and blocks P2P fallback
+        val unverifiedP2p = ZeehoPxcDiscovery.resolveStreamRoute(
+            isP2pLinkMode = true,
+            isGroupFormed = true,
+            isGroupOwner = false,
+            isVerifiedDashboardGo = false,
+            groupOwnerAddress = "192.168.1.1",
+            p2pInterfaceName = "p2p-wlan0-0",
+            connectedPeerName = "DIRECT-gT",
+            manualTargetIp = "192.168.49.1"
+        )
+        assertEquals("192.168.49.1", unverifiedP2p.targetIp)
+        assertFalse(unverifiedP2p.preferP2pInterface)
+        assertNull(unverifiedP2p.preferredInterfaceName)
+        assertFalse(unverifiedP2p.allowP2pInterfaceFallback)
+        assertEquals("DIRECT-gT", unverifiedP2p.ignoredUnverifiedPeerName)
+
+        // 3. Unverified P2P group while in manual Wi-Fi AP mode silently stays on wlan without warning
+        val manualWithUnverifiedP2p = ZeehoPxcDiscovery.resolveStreamRoute(
+            isP2pLinkMode = false,
+            isGroupFormed = true,
+            isGroupOwner = false,
+            isVerifiedDashboardGo = false,
+            groupOwnerAddress = "192.168.1.1",
+            p2pInterfaceName = "p2p-wlan0-0",
+            connectedPeerName = "DIRECT-gT",
+            manualTargetIp = "192.168.0.1"
+        )
+        assertEquals("192.168.0.1", manualWithUnverifiedP2p.targetIp)
+        assertFalse(manualWithUnverifiedP2p.preferP2pInterface)
+        assertFalse(manualWithUnverifiedP2p.allowP2pInterfaceFallback)
+        assertNull(manualWithUnverifiedP2p.ignoredUnverifiedPeerName)
+
+        // 4. Standard Wi-Fi AP without P2P group preserves classic ZEEHO 6.2" behavior
+        val wifiAp = ZeehoPxcDiscovery.resolveStreamRoute(
+            isP2pLinkMode = true,
+            isGroupFormed = false,
+            isGroupOwner = false,
+            isVerifiedDashboardGo = false,
+            groupOwnerAddress = null,
+            p2pInterfaceName = null,
+            connectedPeerName = null,
+            manualTargetIp = "192.168.0.1"
+        )
+        assertEquals("192.168.0.1", wifiAp.targetIp)
+        assertFalse(wifiAp.preferP2pInterface)
+        assertTrue(wifiAp.allowP2pInterfaceFallback)
+        assertNull(wifiAp.ignoredUnverifiedPeerName)
     }
 
     @Test

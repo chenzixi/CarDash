@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -56,9 +58,11 @@ fun resolveBatteryPresentation(s: TelemetrySnapshot): BatteryPresentation {
         volt = null
     }
 
+    val estimated = s.batteryIsEstimated || s.batterySourceKind == BatterySourceKind.VOLTAGE_ESTIMATED
+
     val tag: String
     if (s.batterySourceKind == BatterySourceKind.SMART_BMS) {
-        tag = "BMS"
+        tag = if (estimated) "估算" else "BMS"
     } else if (s.batterySourceKind == BatterySourceKind.XIAOHA_BLE) {
         tag = "小哈"
     } else if (s.batterySourceKind == BatterySourceKind.VOLTAGE_ESTIMATED) {
@@ -73,7 +77,6 @@ fun resolveBatteryPresentation(s: TelemetrySnapshot): BatteryPresentation {
         tag = "电量"
     }
 
-    val estimated = s.batteryIsEstimated || s.batterySourceKind == BatterySourceKind.VOLTAGE_ESTIMATED
     val pctText: String
     val _opt3 = pct
     if (_opt3 != null) {

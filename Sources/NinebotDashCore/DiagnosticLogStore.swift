@@ -279,10 +279,30 @@ public enum DiagnosticLogSanitizer {
     }
 }
 
-/// Thread-safe diagnostic log store with structured header, default privacy redaction & `.txt` export support.
+/// Thread-safe diagnostic log store with structured header, lazy per-entry privacy redaction cache & `.txt` export support.
 public final class DiagnosticLogStore {
+    private final class StoredEntry {
+        let raw: String
+        private let cacheLock = NSLock()
+        private var redacted: String?
+
+        init(_ raw: String) {
+            self.raw = raw
+        }
+
+        func resolve(shouldRedact: Bool) -> String {
+            guard shouldRedact else { return raw }
+            if let cached = cacheLock.withLock({ redacted }) {
+                return cached
+            }
+            let computed = DiagnosticLogSanitizer.redact(raw)
+            cacheLock.withLock { redacted = computed }
+            return computed
+        }
+    }
+
     private let lock = NSLock()
-    private var entries: [String] = []
+    private var entries: [StoredEntry] = []
     private var _isRedactionEnabled: Bool = true
     private let maxEntries: Int
     private let entryTimeFormatter: DateFormatter
@@ -316,7 +336,7 @@ public final class DiagnosticLogStore {
         let now = Date()
         return lock.withLock {
             let line = "\(entryTimeFormatter.string(from: now)) [\(category)] \(message)"
-            entries.append(line)
+            entries.append(StoredEntry(line))
             if entries.count > maxEntries {
                 entries.removeFirst(entries.count - maxEntries)
             }
@@ -326,8 +346,8 @@ public final class DiagnosticLogStore {
 
     /// Returns stored log entries. Privacy redaction defaults to `isRedactionEnabled` (`true`).
     public func allEntries(redacted: Bool? = nil) -> [String] {
-        let (raw, shouldRedact) = lock.withLock { (entries, redacted ?? _isRedactionEnabled) }
-        return shouldRedact ? raw.map(DiagnosticLogSanitizer.redact) : raw
+        let (snapshot, shouldRedact) = lock.withLock { (entries, redacted ?? _isRedactionEnabled) }
+        return snapshot.map { $0.resolve(shouldRedact: shouldRedact) }
     }
 
     public var count: Int {
@@ -342,11 +362,13 @@ public final class DiagnosticLogStore {
     /// Redacts sensitive fields by default (`isRedactionEnabled == true`).
     public func buildExportText(metadata: [(String, String)], redacted: Bool? = nil) -> String {
         let now = Date()
-        let shouldRedact = redacted ?? isRedactionEnabled
-        let lines = allEntries(redacted: shouldRedact)
+        let (timeStr, snapshot, shouldRedact) = lock.withLock {
+            (exportTimeFormatter.string(from: now), entries, redacted ?? _isRedactionEnabled)
+        }
+        let lines = snapshot.map { $0.resolve(shouldRedact: shouldRedact) }
         var out: [String] = []
         out.append("================ NinebotDash 诊断日志 ================")
-        out.append("导出时间: \(exportTimeFormatter.string(from: now))")
+        out.append("导出时间: \(timeStr)")
         out.append(shouldRedact ? "隐私脱敏: 已开启（默认脱敏，可直接提交排查）" : "隐私脱敏: 未开启（含原始敏感信息，请勿公开分享）")
         for (k, v) in metadata {
             let value = shouldRedact ? DiagnosticLogSanitizer.redact(v) : v

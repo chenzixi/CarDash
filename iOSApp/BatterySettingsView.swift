@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import SwiftUI
@@ -11,11 +12,13 @@ import NinebotDashCore
 
 /// Dedicated battery source & voltage-simulation configuration sheet:
 /// - Live resolved battery status (no phone-battery fallback when disconnected)
-/// - Bluetooth Smart BMS & metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao, strictly read-only)
+/// - Bluetooth Smart BMS & metering module (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing, strictly read-only)
 /// - Xiaoha lithium battery periodic BLE broadcast scanner (`HBB...SOCxxx`) + optional binding
 /// - Voltage-based SOC simulation for vehicles without a metering module (auto 48V/72V + Ah input)
 struct BatterySettingsView: View {
     @ObservedObject var controller: DashboardController
+    var embedsInNavigationStack: Bool = true
+    var onDone: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     @State private var capacityDraft: String = ""
@@ -37,44 +40,68 @@ struct BatterySettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                liveStatusSection
-                rangeEstimateSection
-                smartBMSSection
-                xiaohaSection
-                voltageSimulationSection
+        if embedsInNavigationStack {
+            NavigationStack {
+                formContent
             }
-            .navigationTitle("电量源与 BMS / 计量模块")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("完成") {
-                        commitCapacityDraftIfValid()
-                        commitLanbaoMatchCodeIfChanged()
-                        commitFullRangeDraftIfValid()
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
-                lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
-                fullRangeDraft = controller.bmsConfig.fullRangeKm > 0 ? formatRange(controller.bmsConfig.fullRangeKm) : ""
-            }
-            .sheet(isPresented: $showBMSScanner) {
-                BMSScannerSheet(controller: controller) { device in
-                    controller.selectBMSDevice(device)
-                    showBMSScanner = false
-                }
-            }
-            .sheet(isPresented: $showXiaohaScanner) {
-                XiaohaScannerSheet(controller: controller) { reading in
-                    controller.bindXiaohaBattery(reading)
-                    showXiaohaScanner = false
+        } else {
+            formContent
+        }
+    }
+
+    private var formContent: some View {
+        Form {
+            liveStatusSection
+            rangeEstimateSection
+            smartBMSSection
+            xiaohaSection
+            voltageSimulationSection
+        }
+        .navigationTitle("电量源与 BMS / 计量模块")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") {
+                    commitPendingDrafts()
+                    closeView()
                 }
             }
         }
+        .onAppear {
+            capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
+            lanbaoMatchCodeDraft = controller.bmsConfig.lanbaoMatchCode
+            fullRangeDraft = controller.bmsConfig.fullRangeKm > 0 ? formatRange(controller.bmsConfig.fullRangeKm) : ""
+        }
+        .onDisappear {
+            commitPendingDrafts()
+        }
+        .sheet(isPresented: $showBMSScanner) {
+            BMSScannerSheet(scan: controller.bmsDeviceScan,
+                            start: controller.startBMSScan, stop: controller.stopBMSScan) { device in
+                controller.selectBMSDevice(device)
+                showBMSScanner = false
+            }
+        }
+        .sheet(isPresented: $showXiaohaScanner) {
+            XiaohaScannerSheet(controller: controller) { reading in
+                controller.bindXiaohaBattery(reading)
+                showXiaohaScanner = false
+            }
+        }
+    }
+
+    private func closeView() {
+        if let onDone {
+            onDone()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func commitPendingDrafts() {
+        commitCapacityDraftIfValid()
+        commitLanbaoMatchCodeIfChanged()
+        commitFullRangeDraftIfValid()
     }
 
     private var liveStatusSection: some View {
@@ -82,14 +109,31 @@ struct BatterySettingsView: View {
             let bat = controller.resolvedBattery
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(bat.summaryText)
-                        .font(.headline.monospacedDigit())
-                        .foregroundStyle(bat.hasAnyData ? DS.accentText : .secondary)
+                    HStack(spacing: 6) {
+                        Text(bat.summaryText)
+                            .font(.headline.monospacedDigit())
+                            .foregroundStyle(bat.hasAnyData ? DS.accentText : .secondary)
+                        if bat.isEstimated {
+                            Text("估算")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(DS.amber.opacity(0.18))
+                                .foregroundStyle(DS.amber)
+                                .clipShape(Capsule())
+                        }
+                    }
                     if bat.sourceKind == .smartBMS {
                         let proto = bat.bmsProtocolLabel ?? bmsCfg.kind.displayName
-                        Text("蓝牙 BMS / 计量模块直连真电量（\(proto)）")
-                            .font(.caption)
-                            .foregroundStyle(DS.green)
+                        if bat.isEstimated {
+                            Text("已改用 App 能量积分估算电量（\(proto)，保留 BMS 电压/电流/单体）")
+                                .font(.caption)
+                                .foregroundStyle(DS.amber)
+                        } else {
+                            Text("蓝牙 BMS / 计量模块直连真电量（\(proto)）")
+                                .font(.caption)
+                                .foregroundStyle(DS.green)
+                        }
                     } else if controller.bleTelemetry.activeVoltageSourceDesc != nil {
                         Text("已读取车机实时电压")
                             .font(.caption)
@@ -214,6 +258,10 @@ struct BatterySettingsView: View {
                             Text("目标设备：\(bmsCfg.deviceNameHint)")
                                 .font(.caption2.monospaced())
                                 .foregroundStyle(.secondary)
+                        } else if let id = bmsCfg.preferredDeviceID, !id.isEmpty {
+                            Text("目标设备：\(id.prefix(8))…")
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
@@ -306,6 +354,28 @@ struct BatterySettingsView: View {
                     )
                 )
 
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle(
+                        "用 App 能量积分估算电量",
+                        isOn: Binding(
+                            get: { controller.batterySettings.preferIntegratedSOC },
+                            set: { v in
+                                var next = controller.batterySettings
+                                next.preferIntegratedSOC = v
+                                controller.updateBatterySettings(next)
+                            }
+                        )
+                    )
+                    Text("仅适合 BMS 电量靠电压查表易跳变时开启（如铁锂平台区）；保留 BMS 电压、电流、单体压差与温度，按下方电池平台/类型/容量积分估算。库仑计型 BMS（极空、蚂蚁等）请保持关闭。")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    if controller.batterySettings.preferIntegratedSOC {
+                        let cfg = controller.batterySettings
+                        Text("当前估算参数：\(cfg.voltagePlatform.displayName) · \(cfg.batteryChemistry.displayName) · \(formatCapacity(cfg.batteryCapacityAh))Ah（可在下方调整）")
+                            .font(.caption2)
+                            .foregroundStyle(DS.amber)
+                    }
+                }
 
                 if controller.bmsState.isConnected && controller.bmsTelemetry.hasValidBatteryData {
                     bmsLiveDetailRows
@@ -314,7 +384,7 @@ struct BatterySettingsView: View {
         } header: {
             Text("蓝牙 BMS / 计量模块（独立通道 · 仅只读）")
         } footer: {
-            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板及蓝宝 (Lanbao FA50) 计量模块；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板或计量模块参数。")
+            Text("支持极空 (JK)、嘉佰达/小象 (JBD)、蚂蚁 (ANT 新旧双代)、达锂/百衡 (Daly 三代)、天邦达、彦阳 (YYBMS) 保护板及蓝宝 (Lanbao FA50) / 陆行 (LuXing EM02) 计量模块；与九号车机及远驱控制器蓝牙完全独立可同时在线，锁屏后台可持续刷新真实电量。全程仅发送只读状态查询帧，绝不修改保护板或计量模块参数。")
         }
     }
 
@@ -385,10 +455,11 @@ struct BatterySettingsView: View {
             }
             HStack {
                 let soc = t.socPercent.map { "\($0)%" } ?? "--"
+                let socLabel = (controller.batterySettings.preferIntegratedSOC && controller.resolvedBattery.isEstimated) ? "BMS原始" : "电量"
                 let volt = t.packVoltageVolts.map { String(format: "%.2fV", $0) } ?? "--"
                 let cur = t.currentAmps.map { String(format: "%+.1fA", $0) } ?? "--"
                 let pwr = TelemetrySnapshot.formatPower(t.dischargePowerWatts)
-                Text("电量 \(soc) | 总压 \(volt) | 电流 \(cur) | 功率 \(pwr)")
+                Text("\(socLabel) \(soc) | 总压 \(volt) | 电流 \(cur) | 功率 \(pwr)")
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(DS.green)
             }
@@ -428,7 +499,7 @@ struct BatterySettingsView: View {
         guard !t.temperaturesC.isEmpty || t.mosfetTempC != nil || t.faultSummary != nil else { return "" }
         var extra: [String] = []
         if let maxT = t.temperaturesC.max() {
-            let label = (t.detectedKind == .lanbao) ? "温度" : "电芯"
+            let label = (t.detectedKind == .lanbao || t.detectedKind == .luxing) ? "温度" : "电芯"
             extra.append(String(format: "%@ %.1f°C", label, maxT))
         }
         if let mos = t.mosfetTempC {
@@ -436,7 +507,7 @@ struct BatterySettingsView: View {
         }
         if let fault = t.faultSummary {
             extra.append("告警：\(fault)")
-        } else if t.detectedKind != .lanbao {
+        } else if t.detectedKind != .lanbao && t.detectedKind != .luxing {
             extra.append("保护状态正常")
         }
         return extra.joined(separator: " · ")
@@ -607,7 +678,7 @@ struct BatterySettingsView: View {
         } header: {
             Text("无原厂电量显示：实时电压估算电量")
         } footer: {
-            Text("连接车机蓝牙后，若车辆无原厂电量显示（始终为 0%），会自动读取电池实时电压并在仪表显示；同时支持自动识别 48V / 60V / 72V 平台（亦可手动指定），结合电池容量智能估算平滑电量。")
+            Text("连接车机蓝牙后，若车辆无原厂电量显示（始终为 0%），会自动读取电池实时电压并在仪表显示；同时支持自动识别 48V / 60V / 72V 平台（亦可手动指定），结合电池容量智能估算平滑电量。若在上方 BMS 中开启「用 App 能量积分估算电量」，也会使用这里的平台、类型与容量参数。")
         }
     }
 
@@ -628,7 +699,10 @@ struct BatterySettingsView: View {
     private func commitCapacityDraftIfValid() {
         let cleaned = capacityDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if let val = Double(cleaned), val >= 5.0, val <= 300.0 {
-            applyCapacity(val)
+            let clamped = min(max(val, 5.0), 300.0)
+            if abs(clamped - controller.batterySettings.batteryCapacityAh) >= 0.01 {
+                applyCapacity(clamped)
+            }
         } else {
             capacityDraft = formatCapacity(controller.batterySettings.batteryCapacityAh)
         }
@@ -675,26 +749,16 @@ struct BatterySettingsView: View {
 }
 
 private struct BMSScannerSheet: View {
-    @ObservedObject var controller: DashboardController
+    @ObservedObject var scan: AccessoryDeviceScan
+    let start: () -> Void
+    let stop: () -> Void
     let onSelect: (BLEDiscoveredDevice) -> Void
     @Environment(\.dismiss) private var dismiss
-    /// 默认展示全部扫描结果：蚂蚁等保护板改名 / 无广播服务，只按协议过滤会“搜不到”。
+    /// 默认列出全部扫描结果：蚂蚁等保护板改名 / 无广播服务名，只按协议过滤会「搜不到」。
     @State private var onlyMatched = false
 
-    private static let displayLimit = 60
-
-    private var matchedDevices: [BLEDiscoveredDevice] {
-        controller.discoveredBMSDevices.filter { BMSDriverRegistry.inferKind(for: $0) != nil }
-    }
-
     private var visibleDevices: [BLEDiscoveredDevice] {
-        let all = onlyMatched ? matchedDevices : controller.discoveredBMSDevices
-        return Array(all.prefix(Self.displayLimit))
-    }
-
-    private var hiddenCount: Int {
-        let total = onlyMatched ? matchedDevices.count : controller.discoveredBMSDevices.count
-        return max(0, total - Self.displayLimit)
+        onlyMatched ? scan.snapshot.matchingDevices : scan.snapshot.devices
     }
 
     var body: some View {
@@ -704,7 +768,7 @@ private struct BMSScannerSheet: View {
                     Toggle("只看已识别的保护板", isOn: $onlyMatched)
                         .font(.caption)
                 } footer: {
-                    Text("默认列出附近全部蓝牙设备，已识别的保护板排在最前。蚂蚁 / 极空等改过名或没有广播服务名的，直接点选即可，App 会自动探测协议。")
+                    Text("默认列出附近全部蓝牙设备，已识别的保护板自动带协议标签。蚂蚁 / 极空等改过名、或只在连接后才暴露服务的，直接点选即可，App 会依次探测协议。")
                         .font(.caption2)
                 }
 
@@ -712,7 +776,7 @@ private struct BMSScannerSheet: View {
                     if visibleDevices.isEmpty {
                         HStack(spacing: 10) {
                             ProgressView()
-                            Text("正在搜索附近蓝牙 BMS / 计量模块…")
+                            Text(scan.snapshot.devices.isEmpty ? "正在搜索附近蓝牙 BMS / 计量模块…" : "尚未识别到 BMS，可关闭「只看已识别的保护板」查看全部设备。")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -747,20 +811,15 @@ private struct BMSScannerSheet: View {
                                             .lineLimit(1)
                                     }
                                     Spacer()
-                                    Text(device.rssi == 0 ? "已连" : "\(device.rssi) dBm")
+                                    Text(device.rssi == 0 ? "已连" : (device.rssi == 127 ? "—" : "\(device.rssi) dBm"))
                                         .font(.caption.monospacedDigit())
                                         .foregroundStyle(.secondary)
                                 }
                             }
                         }
-                        if hiddenCount > 0 {
-                            Text("还有 \(hiddenCount) 个信号更弱的设备未显示")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
                     }
                 } header: {
-                    Text("发现的设备（\(controller.discoveredBMSDevices.count)）")
+                    Text("发现的设备（\(visibleDevices.count)）")
                 }
             }
             .navigationTitle("选择蓝牙 BMS / 计量模块")
@@ -770,8 +829,8 @@ private struct BMSScannerSheet: View {
                     Button("关闭") { dismiss() }
                 }
             }
-            .onAppear { controller.startBMSScan() }
-            .onDisappear { controller.stopBMSScan() }
+            .onAppear(perform: start)
+            .onDisappear(perform: stop)
         }
     }
 }

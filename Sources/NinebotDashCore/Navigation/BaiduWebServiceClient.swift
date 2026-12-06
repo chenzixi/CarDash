@@ -124,7 +124,9 @@ public final class BaiduWebServiceClient: MapRouteServicing {
             originGcj02: probeOrigin,
             destinationGcj02: probeDest,
             destinationName: "验证路线",
-            mode: .electrobike
+            mode: .electrobike,
+            avoidHighwayForMotorcycle: true,
+            allowLongDistanceFallback: true
         )
     }
 
@@ -192,7 +194,9 @@ public final class BaiduWebServiceClient: MapRouteServicing {
         originGcj02: NavigationGeoPoint,
         destinationGcj02: NavigationGeoPoint,
         destinationName: String,
-        mode: NavigationTravelMode
+        mode: NavigationTravelMode,
+        avoidHighwayForMotorcycle: Bool,
+        allowLongDistanceFallback: Bool
     ) async throws -> NavigationRoute {
         let key = Self.normalizedKey(rawKey)
         guard !key.isEmpty else { throw BaiduNavigationError.missingKey }

@@ -4,6 +4,7 @@
 
 package com.zyfzsi.ninebotdash
 
+import com.zyfzsi.ninebotdash.core.stream.NinebotTransportCodec
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress.InterfaceIPv4
 import com.zyfzsi.ninebotdash.stream.AndroidNetworkAddress.NetworkCandidate
@@ -314,5 +315,178 @@ class AndroidStreamRecoveryTest {
         assertFalse(AndroidNinebotStreamer.shouldSendFourThreeBye(null, 10.0))
         assertTrue(AndroidNinebotStreamer.shouldSendFourThreeBye(10.0, 12.5))
         assertFalse(AndroidNinebotStreamer.shouldSendFourThreeBye(10.0, 14.0))
+    }
+
+    @Test
+    fun testVideoDemandGateMatrix() {
+        // Stopped / awaitingLink / unsupportedDashboard always block
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = false, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 1.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = true,
+                unsupportedDashboardDetected = false, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 1.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = true, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 1.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+
+        // 5-inch H.264/UDP: 5.0s startup grace, then heartbeat-gated when powerSaving ON, open on portConflict or powerSaving OFF
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 4.9, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 5.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = true,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 10.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+
+        // 4.3-inch JPEG/UDP, 7-inch KCP, Zeeho TCP always require readiness even when powerSaving OFF
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.JPEG_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 0.5, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.JPEG_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_KCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 0.5, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_KCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = true, zeehoConnected = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_ZEEHO_TCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 0.5, hasKcpSession = false, zeehoConnected = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_ZEEHO_TCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = false, zeehoConnected = true
+            )
+        )
+
+        // Round-2 gates: missing videoSocket blocks UDP/KCP; explicit 5" grace overrides elapsed; 7" KCP unacked pauses at 2.0s
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 1.0, hasKcpSession = false,
+                zeehoConnected = false, hasVideoSocket = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.JPEG_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = true, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 1.0, hasKcpSession = false,
+                zeehoConnected = false, hasVideoSocket = false
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_KCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = false, elapsedSinceStartSec = 1.0, hasKcpSession = true,
+                zeehoConnected = false, hasVideoSocket = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 25.0, hasKcpSession = false,
+                zeehoConnected = false, hasVideoSocket = true, inFiveInchGraceWindow = true
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_UDP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 1.0, hasKcpSession = false,
+                zeehoConnected = false, hasVideoSocket = true, inFiveInchGraceWindow = false
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_KCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = true,
+                zeehoConnected = false, hasVideoSocket = true, kcpAcknowledged = false, kcpElapsedSec = 1.5
+            )
+        )
+        assertFalse(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_KCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = true,
+                zeehoConnected = false, hasVideoSocket = true, kcpAcknowledged = false, kcpElapsedSec = 2.0
+            )
+        )
+        assertTrue(
+            AndroidNinebotStreamer.shouldAcceptVideoFrame(
+                active = true, codec = NinebotTransportCodec.H264_KCP, awaitingLink = false,
+                unsupportedDashboardDetected = false, isConnected = false, portConflictDetected = false,
+                powerSavingEnabled = true, elapsedSinceStartSec = 10.0, hasKcpSession = true,
+                zeehoConnected = false, hasVideoSocket = true, kcpAcknowledged = true, kcpElapsedSec = 12.0
+            )
+        )
     }
 }

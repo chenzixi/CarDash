@@ -26,6 +26,9 @@ let package = Package(
         .target(
             name: "NinebotDashCore",
             path: "Sources/NinebotDashCore",
+            resources: [
+                .copy("Resources")
+            ],
             swiftSettings: [
                 .swiftLanguageMode(.v5)
             ]

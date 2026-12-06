@@ -206,10 +206,21 @@ object DiagnosticLogSanitizer {
     }
 }
 
-/** Thread-safe diagnostic log store with structured header, default privacy redaction & `.txt` export support. */
+/** Thread-safe diagnostic log store with structured header, lazy per-entry privacy redaction cache & `.txt` export support. */
 class DiagnosticLogStore(private val maxEntries: Int = 1500) {
+    private class StoredEntry(
+        val raw: String,
+        @Volatile var redacted: String? = null
+    ) {
+        fun resolve(shouldRedact: Boolean): String {
+            if (!shouldRedact) return raw
+            redacted?.let { return it }
+            return DiagnosticLogSanitizer.redact(raw).also { redacted = it }
+        }
+    }
+
     private val lock = Any()
-    private val entries = ArrayDeque<String>(maxEntries)
+    private val entries = ArrayDeque<StoredEntry>(maxEntries)
     private var _isRedactionEnabled: Boolean = true
 
     var isRedactionEnabled: Boolean
@@ -226,7 +237,7 @@ class DiagnosticLogStore(private val maxEntries: Int = 1500) {
         val now = Date()
         return synchronized(lock) {
             val line = "${entryTimeFormatter.format(now)} [$category] $message"
-            entries.addLast(line)
+            entries.addLast(StoredEntry(line))
             while (entries.size > maxEntries) {
                 entries.removeFirst()
             }
@@ -235,10 +246,10 @@ class DiagnosticLogStore(private val maxEntries: Int = 1500) {
     }
 
     fun allEntries(redacted: Boolean? = null): List<String> {
-        val (raw, shouldRedact) = synchronized(lock) {
+        val (snapshot, shouldRedact) = synchronized(lock) {
             entries.toList() to (redacted ?: _isRedactionEnabled)
         }
-        return if (shouldRedact) raw.map(DiagnosticLogSanitizer::redact) else raw
+        return snapshot.map { it.resolve(shouldRedact) }
     }
 
     val count: Int get() = synchronized(lock) { entries.size }
@@ -252,10 +263,10 @@ class DiagnosticLogStore(private val maxEntries: Int = 1500) {
         redacted: Boolean? = null
     ): String {
         val now = Date()
-        val (timeStr, rawLines, shouldRedact) = synchronized(lock) {
+        val (timeStr, snapshot, shouldRedact) = synchronized(lock) {
             Triple(exportTimeFormatter.format(now), entries.toList(), redacted ?: _isRedactionEnabled)
         }
-        val lines = if (shouldRedact) rawLines.map(DiagnosticLogSanitizer::redact) else rawLines
+        val lines = snapshot.map { it.resolve(shouldRedact) }
         val out = StringBuilder(lines.size * 64 + 512)
         out.appendLine("================ NinebotDash 诊断日志 ================")
         out.appendLine("导出时间: $timeStr")

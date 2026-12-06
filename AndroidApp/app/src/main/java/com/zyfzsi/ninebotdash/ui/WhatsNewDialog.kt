@@ -10,16 +10,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -46,12 +44,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewAuthorWork
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewFeatureIcon
@@ -66,61 +64,48 @@ internal fun WhatsNewDialog(
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    Dialog(
+    ModalCardDialog(
         onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false
-        )
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp),
-            color = DashColors.CardSurface,
-            shape = RoundedCornerShape(24.dp),
-            border = BorderStroke(1.dp, DashColors.CardBorder)
-        ) {
-            Column(
+        dismissOnBackPress = true,
+        dismissOnClickOutside = true,
+        footer = {
+            Button(
+                onClick = onDismiss,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = DashColors.Cyan,
+                    contentColor = DashColors.OnCyan
+                )
             ) {
-                WhatsNewHeader(release = release, onDismiss = onDismiss)
-
-                if (release.authorWorks.isNotEmpty()) {
-                    WhatsNewCommunityThanksCard(
-                        authorWorks = release.authorWorks,
-                        selectedTheme = selectedTheme,
-                        onSelectTheme = onSelectTheme,
-                        onOpenUrl = onOpenUrl
-                    )
-                }
-
-                if (release.features.isNotEmpty()) {
-                    WhatsNewFeaturesSection(release = release)
-                }
-
-                WhatsNewBugfixStrip(summary = release.bugfixSummary)
-
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = DashColors.Cyan,
-                        contentColor = DashColors.OnCyan
-                    )
-                ) {
-                    Text("我知道了", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                }
+                Text(
+                    "我知道了",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center
+                )
             }
         }
+    ) {
+        WhatsNewHeader(release = release, onDismiss = onDismiss)
+
+        if (release.authorWorks.isNotEmpty()) {
+            WhatsNewCommunityThanksCard(
+                authorWorks = release.authorWorks,
+                selectedTheme = selectedTheme,
+                onSelectTheme = onSelectTheme,
+                onOpenUrl = onOpenUrl
+            )
+        }
+
+        if (release.features.isNotEmpty()) {
+            WhatsNewFeaturesSection(release = release)
+        }
+
+        WhatsNewBugfixStrip(summary = release.bugfixSummary)
     }
 }
 
@@ -162,6 +147,8 @@ private fun WhatsNewHeader(
                         color = DashColors.Cyan,
                         fontWeight = FontWeight.Bold,
                         fontSize = 11.5.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                     )
                 }
@@ -176,17 +163,17 @@ private fun WhatsNewHeader(
 
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(32.dp)
                 .clip(CircleShape)
                 .background(DashColors.CardSurfaceHigh)
-                .clickable(onClick = onDismiss),
+                .clickable(role = Role.Button, onClick = onDismiss),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Default.Close,
                 contentDescription = "关闭",
                 tint = DashColors.TextSecondary,
-                modifier = Modifier.size(15.dp)
+                modifier = Modifier.size(16.dp)
             )
         }
     }
@@ -239,7 +226,8 @@ private fun WhatsNewCommunityThanksCard(
                             text = item.author,
                             color = DashColors.TextPrimary,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 14.5.sp
+                            fontSize = 14.5.sp,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         val safeUrl = item.sanitizedAuthorUrl
                         if (safeUrl != null) {
@@ -259,7 +247,9 @@ private fun WhatsNewCommunityThanksCard(
                                         text = "GitHub",
                                         color = DashColors.Purple,
                                         fontWeight = FontWeight.SemiBold,
-                                        fontSize = 11.sp
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.OpenInNew,
@@ -349,6 +339,8 @@ private fun WhatsNewWorkRow(
                             color = DashColors.Green,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
@@ -368,6 +360,8 @@ private fun WhatsNewWorkRow(
                             color = DashColors.Cyan,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }

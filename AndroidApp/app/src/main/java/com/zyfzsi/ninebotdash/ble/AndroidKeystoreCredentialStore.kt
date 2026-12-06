@@ -39,6 +39,7 @@ class AndroidKeystoreCredentialStore(
         private const val AMAP_KEY_ALIAS = "ninebotdash_amap_key_aes_gcm_v1"
         private const val DEFAULT_PREFS_NAME = "ninebotdash_secure_creds"
         private const val PREF_KEY_CREDS = "ble_v2_creds_enc_v1"
+        private const val PREF_KEY_PAIRED_CREDS = "ble_paired_creds_enc_v1"
         private const val PREF_KEY_PROFILE = "ble_profile_json_v1"
         private const val PREF_KEY_AMAP = "amap_web_key_enc_v1"
         private const val GCM_IV_LEN = 12
@@ -48,8 +49,28 @@ class AndroidKeystoreCredentialStore(
     private val keyLock = Any()
     private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
-    override fun loadCredentials(): NinebotBLECredentials? {
-        val encoded = prefs.getString(PREF_KEY_CREDS, null) ?: return null
+    override fun loadCredentials(): NinebotBLECredentials? = loadEncryptedCredentials(PREF_KEY_CREDS)
+
+    override fun saveCredentials(credentials: NinebotBLECredentials) {
+        saveEncryptedCredentials(PREF_KEY_CREDS, credentials)
+    }
+
+    override fun deleteCredentials() {
+        prefs.edit().remove(PREF_KEY_CREDS).apply()
+    }
+
+    override fun loadPairedCredentials(): NinebotBLECredentials? = loadEncryptedCredentials(PREF_KEY_PAIRED_CREDS)
+
+    override fun savePairedCredentials(credentials: NinebotBLECredentials) {
+        saveEncryptedCredentials(PREF_KEY_PAIRED_CREDS, credentials)
+    }
+
+    override fun deletePairedCredentials() {
+        prefs.edit().remove(PREF_KEY_PAIRED_CREDS).apply()
+    }
+
+    private fun loadEncryptedCredentials(prefKey: String): NinebotBLECredentials? {
+        val encoded = prefs.getString(prefKey, null) ?: return null
         return runCatching {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
             if (combined.size <= GCM_IV_LEN) return null
@@ -62,7 +83,7 @@ class AndroidKeystoreCredentialStore(
         }.getOrNull()
     }
 
-    override fun saveCredentials(credentials: NinebotBLECredentials) {
+    private fun saveEncryptedCredentials(prefKey: String, credentials: NinebotBLECredentials) {
         val json = encodeCredentialsJson(credentials).toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
@@ -71,11 +92,7 @@ class AndroidKeystoreCredentialStore(
         val combined = ByteArray(iv.size + ciphertext.size)
         System.arraycopy(iv, 0, combined, 0, iv.size)
         System.arraycopy(ciphertext, 0, combined, iv.size, ciphertext.size)
-        prefs.edit().putString(PREF_KEY_CREDS, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
-    }
-
-    override fun deleteCredentials() {
-        prefs.edit().remove(PREF_KEY_CREDS).apply()
+        prefs.edit().putString(prefKey, Base64.encodeToString(combined, Base64.NO_WRAP)).apply()
     }
 
     override fun loadProfile(): NinebotVehicleProfile? {
@@ -149,17 +166,33 @@ class AndroidKeystoreCredentialStore(
         put("protocolKind", c.protocolKind.rawValue)
         c.preferredDeviceAddress?.let { put("preferredDeviceAddress", it) }
         c.preferredDeviceName?.let { put("preferredDeviceName", it) }
+        c.advertisedSNLength?.takeIf { it in 1..64 }?.let { put("advertisedSNLength", it) }
+        c.issuedAtEpochSec?.let { put("issuedAtEpochSec", it) }
+        c.validityDurationRaw?.let { put("validityDurationRaw", it) }
+        c.refreshWindowMinutes?.let { put("refreshWindowMinutes", it) }
     }.toString()
 
     private fun decodeCredentialsJson(json: String): NinebotBLECredentials {
         val o = JSONObject(json)
         val proto = NinebotBLEProtocolKind.fromRaw(o.optString("protocolKind"))
+        val advSnLen = if (o.has("advertisedSNLength") && !o.isNull("advertisedSNLength")) {
+            o.optInt("advertisedSNLength", 0).takeIf { it in 1..64 }
+        } else {
+            null
+        }
+        fun optDoubleOrNull(key: String): Double? =
+            if (o.has(key) && !o.isNull(key)) o.optDouble(key).takeIf { !it.isNaN() } else null
+
         return NinebotBLECredentials(
             sn = o.getString("sn"),
             bleKeyHex = o.getString("bleKeyHex"),
             protocolKind = proto,
             preferredDeviceAddress = o.optString("preferredDeviceAddress").takeIf { it.isNotEmpty() },
-            preferredDeviceName = o.optString("preferredDeviceName").takeIf { it.isNotEmpty() }
+            preferredDeviceName = o.optString("preferredDeviceName").takeIf { it.isNotEmpty() },
+            advertisedSNLength = advSnLen,
+            issuedAtEpochSec = optDoubleOrNull("issuedAtEpochSec"),
+            validityDurationRaw = optDoubleOrNull("validityDurationRaw"),
+            refreshWindowMinutes = optDoubleOrNull("refreshWindowMinutes")
         )
     }
 
@@ -194,6 +227,7 @@ class AndroidKeystoreCredentialStore(
             put("disStatus", regJson(p.disStatusReg))
             put("mainPower", regJson(p.mainPowerReg))
             put("nos", regJson(p.nosReg))
+            put("gear", regJson(p.gearReg))
         }.toString()
     }
 
@@ -234,7 +268,8 @@ class AndroidKeystoreCredentialStore(
             tirePressureReg = readReg("tires", ble, 0x8A, com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading.PAYLOAD_LENGTH),
             disStatusReg = readReg("disStatus", dis, 0xB2),
             mainPowerReg = readReg("mainPower", vcu, 0x03),
-            nosReg = readReg("nos", dis, 0x5E)
+            nosReg = readReg("nos", dis, 0x5E),
+            gearReg = readReg("gear", dis, 0x09)
         )
     }
 }

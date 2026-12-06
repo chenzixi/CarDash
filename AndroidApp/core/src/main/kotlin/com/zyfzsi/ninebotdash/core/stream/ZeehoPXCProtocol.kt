@@ -49,17 +49,73 @@ data class ZeehoFrameSize(val width: Int, val height: Int) {
     }
 }
 
-/** TCP port layout for the Android PXC / MotoPlay reverse-connect protocol. */
+/**
+ * TCP port layout for the Android PXC / MotoPlay reverse-connect protocol.
+ *
+ * - Primary Android layout (`10922/10921/10920`) covers 6.2-inch dashboards and AE3 5-inch.
+ * - Optional alternate layout (`10711/10710`) provides best-effort compatibility for firmware revisions
+ *   that fall back to the iOS-style auxiliary/video port pair; binding failures on alternate ports are
+ *   non-fatal as long as the primary ports succeed.
+ */
 data class ZeehoPxcPorts(
     val control: Int = 10922,
     val auxiliary: Int = 10921,
     val video: Int = 10920,
-    val announcement: Int = 10930
+    val announcement: Int = 10930,
+    val auxiliaryAlt: Int? = null,
+    val videoAlt: Int? = null
 ) {
+    /** Mandatory primary reverse-connect ports. */
+    fun primaryListenPorts(): IntArray = intArrayOf(control, auxiliary, video)
+
+    /** Best-effort alternate reverse-connect ports deduplicated against primary ports. */
+    fun alternateListenPorts(): IntArray =
+        listOfNotNull(auxiliaryAlt, videoAlt)
+            .distinct()
+            .filter { it != control && it != auxiliary && it != video }
+            .toIntArray()
+
+    /** Full list of ports (primary first, then optional alternates). */
+    fun listenPorts(): IntArray = primaryListenPorts() + alternateListenPorts()
+
+    fun isVideo(port: Int): Boolean = port == video || port == videoAlt
+
+    fun isAuxiliary(port: Int): Boolean = port == auxiliary || port == auxiliaryAlt
+
+    fun describe(): String = listenPorts().joinToString("/")
+
     companion object {
         val ANDROID = ZeehoPxcPorts(control = 10922, auxiliary = 10921, video = 10920, announcement = 10930)
+
+        /** ZEEHO AE3 alternate auxiliary/video port pair (`10711/10710`). */
+        val ANDROID_AE3 = ZeehoPxcPorts(control = 10922, auxiliary = 10711, video = 10710, announcement = 10930)
+
+        /** Dual-layout compatibility: primary `10921/10920` + best-effort alternate `10711/10710`. */
+        val ANDROID_AE3_AUTO = ZeehoPxcPorts(
+            control = 10922,
+            auxiliary = 10921,
+            video = 10920,
+            announcement = 10930,
+            auxiliaryAlt = 10711,
+            videoAlt = 10710
+        )
     }
 }
+
+/**
+ * Pure JVM route decision for ZEEHO casting on Android, cleanly separating:
+ * 1) Verified Wi-Fi Direct P2P dashboard links (`ZEEHO-xxxxxx`, uses `groupOwnerAddress` + `p2p*`),
+ * 2) Unverified / unrelated P2P groups (e.g., wireless printers or Miracast TVs — never routed to P2P
+ *    and never allowed to fall back to `p2p*`, while still permitting regular `wlan*` AP casting), and
+ * 3) Standard Wi-Fi AP hotspot links (`wlan*` + subnet auto-discovery).
+ */
+data class ZeehoStreamRoute(
+    val targetIp: String,
+    val preferP2pInterface: Boolean,
+    val preferredInterfaceName: String?,
+    val allowP2pInterfaceFallback: Boolean,
+    val ignoredUnverifiedPeerName: String? = null
+)
 
 /**
  * Pure JVM wire-framing utilities for ZEEHO PXC / MotoPlay TCP control, auxiliary, and pull-mode H.264 channels.
@@ -143,6 +199,17 @@ object ZeehoPxcProtocol {
         return encodeControl(command, identifier, bytes)
     }
 
+    /**
+     * Builds the `0x20020` / `0x20030` MotoPlay display geometry JSON payload, aligned 1:1 with iOS
+     * `ZeehoPhoneInfo.displayObject(mode:)` so AE3 and 6.2-inch panels receive deterministic metadata.
+     */
+    fun encodeDisplayJson(width: Int, height: Int, mode: Int, rotation: Int = 0): String {
+        val w = if (mode == 2) minOf(width, height) else width
+        val h = if (mode == 2) maxOf(width, height) else height
+        val rot = if (mode == 2) 0 else rotation
+        return "{\"displayRotation\":$rot,\"width\":$w,\"height\":$h,\"enableAccessibility\":false,\"enableAOAHid\":false,\"mode\":$mode}"
+    }
+
     fun readControl(input: InputStream): ControlFrame {
         val head = readExact(input, 16)
         val bb = ByteBuffer.wrap(head).order(ByteOrder.LITTLE_ENDIAN)
@@ -224,8 +291,49 @@ object ZeehoPxcProtocol {
     }
 }
 
-/** Pure JVM IPv4 subnet candidate generator for ZEEHO TCP 10930 auto-discovery. */
+/** Pure JVM IPv4 subnet candidate generator & link routing policy for ZEEHO TCP 10930 casting. */
 object ZeehoPxcDiscovery {
+    /**
+     * Resolves the ZEEHO transport route for the current link mode and Wi-Fi Direct state:
+     * - Verified dashboard P2P group in P2P mode -> uses `groupOwnerAddress` and pins `p2p*`.
+     * - Unverified / unrelated P2P group (or wrong GO role) -> never routes onto `p2p*` and disables
+     *   `p2p*` fallback while still allowing normal `wlan*` AP casting without tearing down user groups.
+     * - Normal Wi-Fi AP / no P2P group -> uses `manualTargetIp` with subnet auto-discovery.
+     */
+    fun resolveStreamRoute(
+        isP2pLinkMode: Boolean,
+        isGroupFormed: Boolean,
+        isGroupOwner: Boolean,
+        isVerifiedDashboardGo: Boolean,
+        groupOwnerAddress: String?,
+        p2pInterfaceName: String?,
+        connectedPeerName: String?,
+        manualTargetIp: String
+    ): ZeehoStreamRoute {
+        val trimmedGoIp = groupOwnerAddress?.trim().orEmpty()
+        if (isP2pLinkMode && isGroupFormed && !isGroupOwner && isVerifiedDashboardGo && trimmedGoIp.isNotEmpty()) {
+            return ZeehoStreamRoute(
+                targetIp = trimmedGoIp,
+                preferP2pInterface = true,
+                preferredInterfaceName = p2pInterfaceName?.takeIf { it.isNotBlank() },
+                allowP2pInterfaceFallback = true,
+                ignoredUnverifiedPeerName = null
+            )
+        }
+        val unverifiedP2pActive = isGroupFormed && (!isVerifiedDashboardGo || isGroupOwner)
+        return ZeehoStreamRoute(
+            targetIp = manualTargetIp.trim(),
+            preferP2pInterface = false,
+            preferredInterfaceName = null,
+            allowP2pInterfaceFallback = !unverifiedP2pActive,
+            ignoredUnverifiedPeerName = if (isP2pLinkMode && unverifiedP2pActive) {
+                connectedPeerName?.trim()?.ifEmpty { "未知设备" } ?: "未知设备"
+            } else {
+                null
+            }
+        )
+    }
+
     fun candidates(
         localIp: String,
         prefixLength: Int = 24,

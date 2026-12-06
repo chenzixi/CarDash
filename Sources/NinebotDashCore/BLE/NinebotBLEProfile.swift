@@ -35,6 +35,7 @@ public enum NinebotTelemetryField: String, CaseIterable, Codable, Sendable, Iden
     case disStatus
     case mainPower
     case nos
+    case gear
 
     public var id: String { rawValue }
 
@@ -58,6 +59,7 @@ public enum NinebotTelemetryField: String, CaseIterable, Codable, Sendable, Iden
         case .disStatus: return "车辆状态"
         case .mainPower: return "主电源状态"
         case .nos: return "原厂氮气状态"
+        case .gear: return "当前档位"
         }
     }
 }
@@ -128,6 +130,7 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
     public var disStatusReg: NinebotRegisterSpec
     public var mainPowerReg: NinebotRegisterSpec
     public var nosReg: NinebotRegisterSpec
+    public var gearReg: NinebotRegisterSpec
 
     public static let defaultTwoWheeler = NinebotVehicleProfile(
         preset: .mainstreamTwoWheeler,
@@ -168,7 +171,8 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         tirePressureReg: NinebotRegisterSpec? = nil,
         disStatusReg: NinebotRegisterSpec? = nil,
         mainPowerReg: NinebotRegisterSpec? = nil,
-        nosReg: NinebotRegisterSpec? = nil
+        nosReg: NinebotRegisterSpec? = nil,
+        gearReg: NinebotRegisterSpec? = nil
     ) {
         self.preset = preset
         self.bleBoard = bleBoard
@@ -197,13 +201,15 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         self.mainPowerReg = mainPowerReg ?? NinebotRegisterSpec(board: vcuBoard, register: 0x03, length: 2)
         // Factory Ninebot NOS status (`rNos`, `DIS 0x01:0x5E`, 2 bytes: low=nos_value 0..100, high=nos_open 0/1).
         self.nosReg = nosReg ?? NinebotRegisterSpec(board: disBoard, register: 0x5E, length: 2)
+        // Verified on real Mz330 + DIS firmware: active gear (`set_gear`) lives at `DIS 0x01:0x09` (2B LE, low byte 0..6).
+        self.gearReg = gearReg ?? NinebotRegisterSpec(board: disBoard, register: 0x09, length: 2)
     }
 
     private enum CodingKeys: String, CodingKey {
         case preset, bleBoard, disBoard, vcuBoard, tftBoard
         case speedReg, powerReg, powerDecodingMode, batteryReg, voltageReg, voltageScale, autoProbeVoltageRegister
         case estimatedRangeReg, remainingRangeReg, rangeMode, tripMaxSpeedReg, tripAvgSpeedReg
-        case tripDistanceReg, tripDurationReg, tirePressureReg, disStatusReg, mainPowerReg, nosReg
+        case tripDistanceReg, tripDurationReg, tirePressureReg, disStatusReg, mainPowerReg, nosReg, gearReg
     }
 
     public init(from decoder: Decoder) throws {
@@ -236,7 +242,8 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
             tirePressureReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .tirePressureReg),
             disStatusReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .disStatusReg),
             mainPowerReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .mainPowerReg),
-            nosReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .nosReg)
+            nosReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .nosReg),
+            gearReg: try c.decodeIfPresent(NinebotRegisterSpec.self, forKey: .gearReg)
         )
     }
 
@@ -256,6 +263,7 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         case .disStatus: return disStatusReg
         case .mainPower: return mainPowerReg
         case .nos: return nosReg
+        case .gear: return gearReg
         }
     }
 
@@ -305,6 +313,7 @@ public struct NinebotVehicleProfile: Codable, Sendable, Equatable {
         if disStatusReg.board == oldDis { disStatusReg.board = dis }
         if mainPowerReg.board == oldVcu { mainPowerReg.board = vcu }
         if nosReg.board == oldDis { nosReg.board = dis }
+        if gearReg.board == oldDis { gearReg.board = dis }
     }
 }
 
@@ -330,6 +339,7 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
     public var mainPowerRaw: UInt16?
     public var nosPercent: Int?
     public var nosOpen: Bool?
+    public var gearRaw: Int?
     public var lastSpeedUpdatedAt: Date?
     public var lastSpeedUpdatedUptime: TimeInterval?
     public var lastPowerUpdatedUptime: TimeInterval?
@@ -340,9 +350,15 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
     public var lastTripDurationUpdatedUptime: TimeInterval?
     public var lastTireUpdatedUptime: TimeInterval?
     public var lastNosUpdatedUptime: TimeInterval?
+    public var lastGearUpdatedUptime: TimeInterval?
     public var lastUpdatedAt: Date?
 
     public init() {}
+
+    /// Resolved Ninebot gear reading decoded from `DIS 0x01:0x09` (`gearRaw`).
+    public var gearReading: VehicleGearReading {
+        gearRaw.map { VehicleGearReading.fromNinebotRaw($0) } ?? VehicleGearReading()
+    }
 
     /// Preferred display range: respects `mode` (`standard` 0x25 vs `precise` 0xAF) and falls back cleanly if nil.
     public func preferredRangeKm(mode: NinebotRangeMode) -> Double? {
@@ -379,6 +395,9 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
         if expired(lastNosUpdatedUptime, 6.0) {
             out.nosPercent = nil
             out.nosOpen = nil
+        }
+        if expired(lastGearUpdatedUptime, 15.0) {
+            out.gearRaw = nil
         }
         return out
     }
@@ -438,6 +457,9 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
             nosPercent = nil
             nosOpen = nil
             lastNosUpdatedUptime = nil
+        case .gear:
+            gearRaw = nil
+            lastGearUpdatedUptime = nil
         }
     }
 
@@ -460,6 +482,7 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
         mainPowerRaw = nil
         nosPercent = nil
         nosOpen = nil
+        gearRaw = nil
         lastSpeedUpdatedAt = nil
         lastSpeedUpdatedUptime = nil
         lastPowerUpdatedUptime = nil
@@ -470,6 +493,7 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
         lastTripDurationUpdatedUptime = nil
         lastTireUpdatedUptime = nil
         lastNosUpdatedUptime = nil
+        lastGearUpdatedUptime = nil
     }
 
     public mutating func clearPowerReadings() {
@@ -506,6 +530,22 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
             return true
         }
 
+        if field == .gear {
+            // Verified on real Mz330 + DIS firmware (`write_ble_reg(0x09, &set_gear, 1)`):
+            // 1B or 2B LE read (`0x0000`..`0x000F`); reject `0xFFFF` or non-zero high byte.
+            guard payload.count >= 1 && payload.count <= 2 else { return false }
+            let low = Int(payload[payload.startIndex])
+            if payload.count == 2 {
+                let high = Int(payload[payload.startIndex + 1])
+                guard high == 0 else { return false }
+            }
+            guard (0...15).contains(low) else { return false }
+            gearRaw = low
+            lastGearUpdatedUptime = uptime
+            lastUpdatedAt = now
+            return true
+        }
+
         guard payload.count >= 2 else { return false }
         let b0 = UInt16(payload[payload.startIndex])
         let b1 = UInt16(payload[payload.startIndex + 1])
@@ -527,7 +567,7 @@ public struct VehicleBLETelemetry: Sendable, Equatable {
             lastPowerUpdatedUptime = uptime
             if watts > peakPowerWatts { peakPowerWatts = watts }
             if watts < peakRegenWatts { peakRegenWatts = watts }
-        case .battery, .tirePressure:
+        case .battery, .tirePressure, .gear:
             return false
         case .voltage:
             let scale = voltageScale > 0 ? voltageScale : 0.01

@@ -31,16 +31,25 @@ import kotlin.math.min
  */
 class AndroidDarkMapTileManager(private val appContext: Context) {
 
+    enum class StyleMode(val keyPrefix: String) {
+        DARK_COCKPIT("dark"),
+        ORIGINAL_DAYLIGHT("day")
+    }
+
     data class CachedTile(
         val cell: GeoCoordMath.QuantizedTileCell,
         val bitmap: Bitmap,
-        val token: Int
+        val token: Int,
+        val tileSizePx: Int = TILE_SIZE_PX,
+        val styleMode: StyleMode = StyleMode.DARK_COCKPIT
     )
 
     companion object {
         const val TILE_ZOOM = 16
         const val TILE_SIZE_PX = 512
+        const val FULL_SCREEN_TILE_SIZE_PX = 1024
         const val GRID_STEP_PX = 128.0
+        const val FULL_SCREEN_GRID_STEP_PX = 192.0
         private const val MAX_CACHED_TILES = 24
         private const val MAX_FAILED_CELLS = 64
         private const val MAX_CONCURRENT_FETCHES = 2
@@ -73,6 +82,19 @@ class AndroidDarkMapTileManager(private val appContext: Context) {
                 }
             }
             return url.openConnection() as HttpURLConnection
+        }
+
+        /** Decodes Amap's original daylight static map PNG into an uncompressed ARGB_8888 Bitmap. */
+        fun decodeOriginalDaylight(bytes: ByteArray): Bitmap? {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+            if (bmp.width <= 0 || bmp.height <= 0) {
+                bmp.recycle()
+                return null
+            }
+            return bmp
         }
 
         /** Deterministic daylight-to-dark-cockpit pixel transform matching iOS `DarkMapTileProcessor`. */
@@ -172,15 +194,24 @@ class AndroidDarkMapTileManager(private val appContext: Context) {
         gcjPoint: NavigationGeoPoint,
         apiKey: String,
         enabled: Boolean,
-        uptimeSec: Double
+        uptimeSec: Double,
+        styleMode: StyleMode = StyleMode.DARK_COCKPIT,
+        fullScreenCoverage: Boolean = false
     ): CachedTile? {
         if (!enabled) return null
         val cleanKey = AmapWebServiceClient.normalizedKey(apiKey)
         if (cleanKey.isEmpty()) return null
 
-        val targetCell = GeoCoordMath.quantizedTileCell(gcjPoint, TILE_ZOOM, GRID_STEP_PX)
-        val key = targetCell.cacheKey
+        val reqSizePx = if (fullScreenCoverage) FULL_SCREEN_TILE_SIZE_PX else TILE_SIZE_PX
+        val reqGridStep = if (fullScreenCoverage) FULL_SCREEN_GRID_STEP_PX else GRID_STEP_PX
+        val targetCell = GeoCoordMath.quantizedTileCell(gcjPoint, TILE_ZOOM, reqGridStep)
+        val key = if (styleMode == StyleMode.DARK_COCKPIT && !fullScreenCoverage) {
+            targetCell.cacheKey
+        } else {
+            "${styleMode.keyPrefix}_${reqSizePx}_${targetCell.cacheKey}"
+        }
         val keyHash = cleanKey.hashCode()
+        val holdReachPx = if (fullScreenCoverage) 310.0 else 156.0
 
         var fetchGeneration: Long? = null
         var cancelledOld: List<Future<*>> = emptyList()
@@ -205,11 +236,11 @@ class AndroidDarkMapTileManager(private val appContext: Context) {
                 fetchGeneration = generation
             }
             val prev = activeTile
-            if (prev != null) {
+            if (prev != null && prev.styleMode == styleMode && prev.tileSizePx == reqSizePx) {
                 val riderWorld = GeoCoordMath.latLngToWorldPx(gcjPoint, prev.cell.zoom)
                 val dx = abs(riderWorld.x - prev.cell.centerWorldPx.x)
                 val dy = abs(riderWorld.y - prev.cell.centerWorldPx.y)
-                if (dx <= 156.0 && dy <= 156.0) {
+                if (dx <= holdReachPx && dy <= holdReachPx) {
                     return@synchronized prev
                 }
             }
@@ -220,7 +251,7 @@ class AndroidDarkMapTileManager(private val appContext: Context) {
 
         val gen = fetchGeneration
         if (gen != null) {
-            val future = executor.submit { fetchAndStyle(targetCell, cleanKey, gen) }
+            val future = executor.submit { fetchAndStyle(key, targetCell, reqSizePx, styleMode, cleanKey, gen) }
             val stale = synchronized(lock) {
                 if (generation != gen || inFlight.containsKey(key)) {
                     true
@@ -236,19 +267,27 @@ class AndroidDarkMapTileManager(private val appContext: Context) {
         return result
     }
 
-    private fun fetchAndStyle(cell: GeoCoordMath.QuantizedTileCell, apiKey: String, expectedGeneration: Long) {
-        val key = cell.cacheKey
+    private fun fetchAndStyle(
+        key: String,
+        cell: GeoCoordMath.QuantizedTileCell,
+        sizePx: Int,
+        styleMode: StyleMode,
+        apiKey: String,
+        expectedGeneration: Long
+    ) {
         try {
-            val bytes = client.fetchStaticMapBytes(apiKey, cell.center, cell.zoom, TILE_SIZE_PX)
+            val bytes = client.fetchStaticMapBytes(apiKey, cell.center, cell.zoom, sizePx)
             if (Thread.currentThread().isInterrupted) return
-            val bmp = decodeAndDarkStyle(bytes)
-                ?: throw AmapNavigationException("DECODE_ERROR", "地图服务返回格式异常，请稍后重试")
+            val bmp = when (styleMode) {
+                StyleMode.DARK_COCKPIT -> decodeAndDarkStyle(bytes)
+                StyleMode.ORIGINAL_DAYLIGHT -> decodeOriginalDaylight(bytes)
+            } ?: throw AmapNavigationException("DECODE_ERROR", "地图服务返回格式异常，请稍后重试")
             synchronized(lock) {
                 if (generation != expectedGeneration) return
                 inFlight.remove(key)
                 failedCooldownUntil.remove(key)
                 val tok = nextToken++
-                val entry = CachedTile(cell, bmp, tok)
+                val entry = CachedTile(cell, bmp, tok, sizePx, styleMode)
                 cache[key] = entry
                 while (cache.size > MAX_CACHED_TILES) {
                     val eldestKey = cache.entries.firstOrNull()?.key ?: break

@@ -119,6 +119,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
 import com.zyfzsi.ninebotdash.core.telemetry.ThemeStyleTag
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
 import java.util.Calendar
@@ -179,7 +180,8 @@ private enum class GalleryPreviewScenario(val label: String) {
             isSimulated = false,
             dashboardConnected = true,
             maxScaleKmh = 80.0,
-            tirePressure = TirePressureReading.SAMPLE_PREVIEW
+            tirePressure = TirePressureReading.SAMPLE_PREVIEW,
+            vehicleGear = VehicleGearReading.SAMPLE_PREVIEW
         )
         GPS_ONLY -> TelemetrySnapshot(
             speedKmh = 52.4,
@@ -259,7 +261,8 @@ private enum class GalleryPreviewScenario(val label: String) {
                 nextTurnY = -56.0,
                 simpleMode = false
             ),
-            tirePressure = TirePressureReading.SAMPLE_PREVIEW
+            tirePressure = TirePressureReading.SAMPLE_PREVIEW,
+            vehicleGear = VehicleGearReading.SAMPLE_PREVIEW
         )
     }
 
@@ -306,6 +309,7 @@ private enum class GalleryPreviewScreen(
     FOUR_THREE_INCH("九号 4.3\"", "4.3 寸仪表", DashScreenProfile.FOUR_THREE_INCH),
     SEVEN_INCH("九号 7\"", "7 寸仪表", DashScreenProfile.SEVEN_INCH),
     ZEEHO_SIX_TWO_INCH("极核 6.2\"", "极核 6.2 寸", DashScreenProfile.ZEEHO_SIX_TWO_INCH),
+    ZEEHO_AE3_FIVE_INCH("极核 AE3", "极核 AE3 5 寸", DashScreenProfile.ZEEHO_AE3_FIVE_INCH),
     ZEEHO_CLEAN("极核预适配", "极核预适配", DashScreenProfile.CLEAN_FULL_SCREEN);
 
     companion object {
@@ -314,6 +318,7 @@ private enum class GalleryPreviewScreen(
             NinebotDashboardModel.FOUR_THREE_INCH -> FOUR_THREE_INCH
             NinebotDashboardModel.SEVEN_INCH -> SEVEN_INCH
             NinebotDashboardModel.ZEEHO_SIX_TWO_INCH -> ZEEHO_SIX_TWO_INCH
+            NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH -> ZEEHO_AE3_FIVE_INCH
         }
     }
 }
@@ -358,7 +363,9 @@ fun ThemeGalleryPage(
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val liveRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext) }
-    val thumbRenderer = remember(context) { AndroidDashboardRenderer(context.applicationContext) }
+    val thumbRenderer = remember(context) {
+        AndroidDashboardRenderer(context.applicationContext, spriteCacheByteLimit = 12 * 1024 * 1024)
+    }
     val liveMutex = remember { Mutex() }
     val thumbMutex = remember { Mutex() }
     val simulator = remember { DemoRideSimulator() }
@@ -670,6 +677,7 @@ fun ThemeGalleryPage(
 
                 GalleryApplyBar(
                     inspectedTheme = inspectedTheme,
+                    currentModel = currentDashboardModel,
                     isAlreadyActive = inspectedTheme == selectedTheme,
                     onApply = {
                         if (inspectedTheme != selectedTheme) {
@@ -770,8 +778,14 @@ private fun GalleryPreviewStage(
                     }
 
                     if (!isScreenCovered) {
+                        val previewBrand = screen.profile.brand
+                        val unsupportedText = if (previewBrand != null && !theme.compatibility.supports(previewBrand)) {
+                            "不支持${previewBrand.displayName}"
+                        } else {
+                            "未声明适配此屏"
+                        }
                         GalleryOverlayTag(
-                            text = "未声明适配此屏",
+                            text = unsupportedText,
                             dotColor = DashColors.Amber,
                             modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
                         )
@@ -1186,9 +1200,13 @@ private fun GalleryThemeGridCard(
 @Composable
 private fun GalleryApplyBar(
     inspectedTheme: DashboardTheme,
+    currentModel: NinebotDashboardModel,
     isAlreadyActive: Boolean,
     onApply: () -> Unit
 ) {
+    val isBlockedByBrand = inspectedTheme.capabilities.requiresNinebotBLE &&
+        !inspectedTheme.compatibility.supports(currentModel.brand)
+    val isDisabled = isAlreadyActive || isBlockedByBrand
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -1198,15 +1216,29 @@ private fun GalleryApplyBar(
     ) {
         Button(
             onClick = onApply,
+            enabled = !isDisabled,
             modifier = Modifier.fillMaxWidth().height(54.dp),
             shape = RoundedCornerShape(18.dp),
-            border = if (isAlreadyActive) BorderStroke(1.dp, DashColors.CardBorder) else null,
+            border = when {
+                isBlockedByBrand -> BorderStroke(1.dp, DashColors.Amber.copy(alpha = 0.42f))
+                isAlreadyActive -> BorderStroke(1.dp, DashColors.CardBorder)
+                else -> null
+            },
             colors = ButtonDefaults.buttonColors(
-                containerColor = if (isAlreadyActive) DashColors.CardSurfaceHigh else DashColors.Cyan,
-                contentColor = if (isAlreadyActive) DashColors.TextSecondary else DashColors.OnCyan
+                containerColor = DashColors.Cyan,
+                contentColor = DashColors.OnCyan,
+                disabledContainerColor = DashColors.CardSurfaceHigh,
+                disabledContentColor = if (isBlockedByBrand) DashColors.Amber else DashColors.TextSecondary
             )
         ) {
-            if (isAlreadyActive) {
+            if (isBlockedByBrand) {
+                Icon(
+                    Icons.Default.Warning,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+            } else if (isAlreadyActive) {
                 Icon(
                     Icons.Default.CheckCircle,
                     contentDescription = null,
@@ -1215,8 +1247,11 @@ private fun GalleryApplyBar(
                 Spacer(Modifier.width(8.dp))
             }
             Text(
-                if (isAlreadyActive) "当前已使用「${inspectedTheme.displayName}」"
-                else "应用「${inspectedTheme.displayName}」",
+                when {
+                    isBlockedByBrand -> "仅支持九号蓝牙车型，不支持${currentModel.brand.displayName}"
+                    isAlreadyActive -> "当前已使用「${inspectedTheme.displayName}」"
+                    else -> "应用「${inspectedTheme.displayName}」"
+                },
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.5.sp,
                 maxLines = 1,
@@ -1360,10 +1395,18 @@ private fun ThemeDetailBottomSheet(
                     if (theme.isContinuousDynamic) {
                         Pill("常驻动效", DashColors.Purple)
                     }
+                    if (theme.capabilities.requiresNinebotBLE) {
+                        Pill("需九号蓝牙凭证", DashColors.Amber)
+                    }
                 }
             }
 
             if (!theme.compatibility.supports(currentModel)) {
+                val mismatchText = if (!theme.compatibility.supports(currentModel.brand)) {
+                    "当前设置为「${currentModel.displayName}」，该主题仅支持${theme.compatibility.compactBrandsSummary}，不支持${currentModel.brand.displayName}。"
+                } else {
+                    "当前设置为「${currentModel.displayName}」，该主题未声明适配此尺寸，切换后将使用兜底缩放。"
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1375,8 +1418,26 @@ private fun ThemeDetailBottomSheet(
                         modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        "当前设置为「${currentModel.displayName}」，该主题未声明适配此尺寸，切换后将使用兜底缩放。",
+                        mismatchText,
                         color = DashColors.Amber,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp
+                    )
+                }
+            } else if (theme.capabilities.requiresNinebotBLE) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = DashColors.Cyan,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        "此主题需配对九号原厂蓝牙凭证以读取实时档位，换挡瞬间触发居中巨字与全屏冲击波变色特效（未配对时可在模拟骑行预览）。",
+                        color = DashColors.TextSecondary,
                         fontSize = 12.sp,
                         lineHeight = 17.sp
                     )

@@ -118,4 +118,103 @@ class NinebotP2pMatcherTest {
             )
         )
     }
+
+    @Test
+    fun testStreamP2pAutoRecoveryPolicyAndBackoff() {
+        assertEquals(1_500L, NinebotP2pManager.streamRecoveryDelayMs(0))
+        assertEquals(3_000L, NinebotP2pManager.streamRecoveryDelayMs(1))
+        assertEquals(6_000L, NinebotP2pManager.streamRecoveryDelayMs(2))
+        assertEquals(12_000L, NinebotP2pManager.streamRecoveryDelayMs(3))
+        assertEquals(20_000L, NinebotP2pManager.streamRecoveryDelayMs(4))
+        assertEquals(20_000L, NinebotP2pManager.streamRecoveryDelayMs(25))
+
+        // Mid-stream P2P drop while vehicle is ON (or power unknown) MUST auto-recover
+        assertTrue(
+            NinebotP2pManager.shouldAutoRecoverDuringStream(
+                isNinebotBrand = true,
+                isStreamingToNinebot = true,
+                isP2pLinkMode = true,
+                isGroupFormed = false,
+                isStreamHeartbeatConnected = false,
+                isP2pConnecting = false,
+                hasSavedDashboard = true,
+                hasP2pPermissions = true,
+                vehiclePoweredOn = true,
+                userCancelledRecovery = false
+            )
+        )
+        assertTrue(
+            NinebotP2pManager.shouldAutoRecoverDuringStream(
+                isNinebotBrand = true,
+                isStreamingToNinebot = true,
+                isP2pLinkMode = true,
+                isGroupFormed = false,
+                isStreamHeartbeatConnected = false,
+                isP2pConnecting = false,
+                hasSavedDashboard = true,
+                hasP2pPermissions = true,
+                vehiclePoweredOn = null,
+                userCancelledRecovery = false
+            )
+        )
+        // Confirmed parked / powered OFF pauses auto-reconnect to save battery
+        assertFalse(
+            NinebotP2pManager.shouldAutoRecoverDuringStream(
+                isNinebotBrand = true,
+                isStreamingToNinebot = true,
+                isP2pLinkMode = true,
+                isGroupFormed = false,
+                isStreamHeartbeatConnected = false,
+                isP2pConnecting = false,
+                hasSavedDashboard = true,
+                hasP2pPermissions = true,
+                vehiclePoweredOn = false,
+                userCancelledRecovery = false
+            )
+        )
+        // Live S5 dashboard Wi-Fi hotspot heartbeat skips unnecessary P2P scan
+        assertFalse(
+            NinebotP2pManager.shouldAutoRecoverDuringStream(
+                isNinebotBrand = true,
+                isStreamingToNinebot = true,
+                isP2pLinkMode = true,
+                isGroupFormed = false,
+                isStreamHeartbeatConnected = true,
+                isP2pConnecting = false,
+                hasSavedDashboard = true,
+                hasP2pPermissions = true,
+                vehiclePoweredOn = true,
+                userCancelledRecovery = false
+            )
+        )
+        // User manual disconnect or non-P2P mode disables stream auto-recovery
+        assertFalse(
+            NinebotP2pManager.shouldAutoRecoverDuringStream(
+                isNinebotBrand = true,
+                isStreamingToNinebot = true,
+                isP2pLinkMode = true,
+                isGroupFormed = false,
+                isStreamHeartbeatConnected = false,
+                isP2pConnecting = false,
+                hasSavedDashboard = true,
+                hasP2pPermissions = true,
+                vehiclePoweredOn = true,
+                userCancelledRecovery = true
+            )
+        )
+        assertFalse(
+            NinebotP2pManager.shouldAutoRecoverDuringStream(
+                isNinebotBrand = true,
+                isStreamingToNinebot = true,
+                isP2pLinkMode = false,
+                isGroupFormed = false,
+                isStreamHeartbeatConnected = false,
+                isP2pConnecting = false,
+                hasSavedDashboard = true,
+                hasP2pPermissions = true,
+                vehiclePoweredOn = true,
+                userCancelledRecovery = false
+            )
+        )
+    }
 }

@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -396,27 +398,32 @@ private fun coinScores(c: DashCanvas, left: DashRect, right: DashRect, ctx: Dash
 }
 
 private fun coinBattery(c: DashCanvas, box: DashRect, ctx: DashThemeContext) {
-    val p = dMin(box.height / 17.5, box.width / 43.0)
-    val body = DashRect(x = box.minX + box.width * 0.045, y = box.midY - 3.0 * p, width = 15.0 * p, height = 6.0 * p)
-    c.fillRect(rect = body, color = coinInk)
-    c.fillRect(rect = DashRect(x = body.maxX, y = body.y + p, width = p, height = 4.0 * p), color = coinInk)
-    c.fillRect(rect = body.insetBy(dx = p, dy = p), color = coinWhite)
-    c.fillRect(rect = body.insetBy(dx = 1.5 * p, dy = 1.5 * p), color = coinInk)
-    val pct = ctx.battery.percent ?: 0
-    val color = if (pct <= 15) coinPalette.accentDanger else coinMint
-    for (i in 0 until 6) {
-        if (pct * 6 > i * 100) {
-            c.fillRect(rect = DashRect(x = body.x + (1.9 + toDouble(i) * 1.95) * p, y = body.y + 1.75 * p, width = 1.5 * p, height = 2.5 * p), color = color)
-        }
-    }
     val volts = ctx.battery.voltageText
     val center = box.x + box.width * 0.65
-    val y = if (volts == null) box.midY else box.y + box.height * 0.35
-    c.drawText(text = ctx.battery.percentText, x = center, y = y, size = dMin(box.height * 0.42, box.width * 0.19), weight = DashFontWeight.BOLD, color = coinSoftWhite, align = DashTextAlign.CENTER, monoDigits = true)
-    val _opt2 = volts
+    val _opt2 = ctx.battery.percent
     if (_opt2 != null) {
-        val label = _opt2
-        c.drawText(text = label, x = center, y = box.y + box.height * 0.74, size = dMin(mSp(ctx.metrics, 16.0), box.height * 0.25), weight = DashFontWeight.SEMIBOLD, color = coinSoftWhite, align = DashTextAlign.CENTER, monoDigits = true)
+        val pct = _opt2
+        val p = dMin(box.height / 17.5, box.width / 43.0)
+        val body = DashRect(x = box.minX + box.width * 0.045, y = box.midY - 3.0 * p, width = 15.0 * p, height = 6.0 * p)
+        c.fillRect(rect = body, color = coinInk)
+        c.fillRect(rect = DashRect(x = body.maxX, y = body.y + p, width = p, height = 4.0 * p), color = coinInk)
+        c.fillRect(rect = body.insetBy(dx = p, dy = p), color = coinWhite)
+        c.fillRect(rect = body.insetBy(dx = 1.5 * p, dy = 1.5 * p), color = coinInk)
+        val color = if (pct <= 15) coinPalette.accentDanger else coinMint
+        for (i in 0 until 6) {
+            if (pct * 6 > i * 100) {
+                c.fillRect(rect = DashRect(x = body.x + (1.9 + toDouble(i) * 1.95) * p, y = body.y + 1.75 * p, width = 1.5 * p, height = 2.5 * p), color = color)
+            }
+        }
+        val y = if (volts == null) box.midY else box.y + box.height * 0.35
+        c.drawText(text = ctx.battery.percentText, x = center, y = y, size = dMin(box.height * 0.42, box.width * 0.19), weight = DashFontWeight.BOLD, color = coinSoftWhite, align = DashTextAlign.CENTER, monoDigits = true)
+    }
+    val _opt3 = volts
+    if (_opt3 != null) {
+        val label = _opt3
+        val x = if (ctx.battery.percent == null) box.midX else center
+        val y = if (ctx.battery.percent == null) box.midY else box.y + box.height * 0.74
+        c.drawText(text = label, x = x, y = y, size = dMin(mSp(ctx.metrics, 16.0), box.height * 0.25), weight = DashFontWeight.SEMIBOLD, color = coinSoftWhite, align = DashTextAlign.CENTER, monoDigits = true)
     }
 }
 
@@ -449,8 +456,9 @@ fun drawCoinOpTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: React
     val tripSize = dMin(mSp(ctx.metrics, 34.0), safe.width * 0.55 / toDouble(strLen(distance)))
     canvas.drawText(text = distance, x = safe.midX, y = safe.midY, size = tripSize, weight = DashFontWeight.BOLD, color = coinWhite, align = DashTextAlign.CENTER, monoDigits = true)
     val range = s.vehicleRangeKm ?: -1.0
-    val rangeText = if (range >= 0.0 && range < 6553.5) "续航  ${fmt0(range)} km" else "续航  -- km"
-    canvas.drawText(text = rangeText, x = safe.maxX - safe.width * 0.005, y = safe.midY, size = dMin(mSp(ctx.metrics, 23.0), safe.width * 0.036), weight = DashFontWeight.SEMIBOLD, color = coinSoftWhite, align = DashTextAlign.RIGHT, monoDigits = true)
+    if (range >= 0.0 && range < 6553.5) {
+        canvas.drawText(text = "续航  ${fmt0(range)} km", x = safe.maxX - safe.width * 0.005, y = safe.midY, size = dMin(mSp(ctx.metrics, 23.0), safe.width * 0.036), weight = DashFontWeight.SEMIBOLD, color = coinSoftWhite, align = DashTextAlign.RIGHT, monoDigits = true)
+    }
 
     // A lower native window on the navigation side raises the score. Keep the
     // standard dock and animation, shortening the map to the free height above it.
