@@ -1,63 +1,110 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 import Foundation
 
 /// Supported external motor controller families (extensible registry).
-/// Adding a new controller (e.g. Votol, VESC, Lingbo) only requires registering a new
+/// Adding a new controller only requires registering a new
 /// `ExternalControllerDriver` implementation in `ExternalControllerRegistry`.
 public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Identifiable {
     case fardriver = "fardriver"
-    case aptLegacy = "apt-legacy"
-    case aptA8 = "apt-a8"
+    case lingbo = "lingbo"
+    case suniu = "suniu"
+    case spd = "spd"
+    case ausi = "ausi"
+    case aptAuto = "apt_auto"
+    case aptLegacy = "apt_legacy"
+    case aptA8 = "apt_a8"
+    case aptAusi = "apt_ausi"
 
     public var id: String { rawValue }
+
+    /// Lenient lookup that also accepts the pre-merge hyphenated raw values
+    /// (`apt-a8` / `apt-legacy`), so settings saved by 3.0.0 builds keep working.
+    public init?(tolerantRaw raw: String?) {
+        guard let raw, !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let exact = ExternalControllerKind(rawValue: trimmed) {
+            self = exact
+            return
+        }
+        let hyphenated = trimmed.lowercased().replacingOccurrences(of: "_", with: "-")
+        switch hyphenated {
+        case "apt-a8": self = .aptA8
+        case "apt-legacy": self = .aptLegacy
+        case "apt-ausi": self = .aptAusi
+        case "apt-auto": self = .aptAuto
+        default:
+            let underscored = hyphenated.replacingOccurrences(of: "-", with: "_")
+            guard let mapped = ExternalControllerKind(rawValue: underscored) else { return nil }
+            self = mapped
+        }
+    }
 
     public var displayName: String {
         switch self {
         case .fardriver: return "远驱控制器"
-        case .aptLegacy: return "APT 控制器（旧版）"
-        case .aptA8: return "APT NeoPolo（新版）"
+        case .lingbo: return "凌博控制器"
+        case .suniu: return "速牛控制器"
+        case .spd: return "SPD 控制器"
+        case .ausi: return "AUSI 控制器"
+        case .aptAuto: return "APT 自动识别"
+        case .aptLegacy: return "APT 旧版控制器"
+        case .aptA8: return "APT 新版控制器"
+        case .aptAusi: return "APT（AUSI 版）"
         }
     }
 
     public var shortBadge: String {
         switch self {
         case .fardriver: return "远驱蓝牙"
-        case .aptLegacy: return "APT 蓝牙"
-        case .aptA8: return "APT 新版蓝牙"
+        case .lingbo: return "凌博蓝牙"
+        case .suniu: return "速牛蓝牙"
+        case .spd: return "SPD蓝牙"
+        case .ausi: return "AUSI蓝牙"
+        case .aptAuto: return "APT自动"
+        case .aptLegacy: return "APT旧版"
+        case .aptA8: return "APT新版"
+        case .aptAusi: return "APT-AUSI"
         }
     }
 
     public var subtitle: String {
         switch self {
         case .fardriver: return "支持主流远驱型号实时车速、功率、电压与参数自动读取"
-        case .aptLegacy: return "支持 APT 旧版协议（T300 / T400 / T500 等直上款）实时电压、母线电流、功率与温度；只读不改参数"
-        case .aptA8: return "支持 APT NeoPolo 新版（A8 帧族）实时电压、母线电流、功率、温度、转速与档位；只读不改参数"
+        case .lingbo: return "支持凌博主流型号实时车速、功率、电压与温度读取（支持可选配对密码）"
+        case .suniu: return "支持速牛主流型号实时车速、功率、电压、温度与档位读取"
+        case .spd: return "支持 SPD（好盈方案）实时车速、功率、电压、温度、档位与型号读取"
+        case .ausi: return "支持 AUSI（玉铖科技）实时车速、功率、电压与温度读取"
+        case .aptAuto: return "连接后依次尝试新版 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议"
+        case .aptLegacy: return "支持 APT / 安沛旧版（自动兼容 V6.0 以下与 V6.0 以上）实时车速、功率与温度读取"
+        case .aptA8: return "支持 APT / 安沛新版实时车速、功率、电压与温度读取"
+        case .aptAusi: return "支持 APT（AUSI 定制版）实时车速、功率、电压与温度读取"
         }
     }
 
     public var supportsAutoReadParams: Bool {
         switch self {
         case .fardriver: return true
-        case .aptLegacy: return false
-        case .aptA8: return false
+        case .lingbo, .suniu, .spd, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
         }
     }
 
-    /// Pole-pair default that matches how this protocol family reports RPM.
-    ///
-    /// FarDriver reports electrical RPM for hub motors, so 20 (the usual hub motor
-    /// pole-pair count) drives the electrical-to-mechanical conversion. APT A8 already
-    /// reports mechanical motor RPM, so any value below 16 selects the "use raw RPM
-    /// as-is" branch; 4 is picked as a neutral placeholder that keeps that behaviour
-    /// regardless of the real pole count shown in the controller's own app.
-    public var defaultMotorPolePairs: Int {
+    /// True when the controller reports electrical/normalized RPM requiring pole-pair conversion.
+    /// LingBo, Suniu, AUSI, and APT directly emit mechanical RPM.
+    public var usesPolePairsForSpeed: Bool {
         switch self {
-        case .fardriver: return 20
-        case .aptLegacy: return 20
-        case .aptA8: return 4
+        case .fardriver: return true
+        case .lingbo, .suniu, .spd, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
+        }
+    }
+
+    public var isAPTVariant: Bool {
+        switch self {
+        case .aptAuto, .aptLegacy, .aptA8, .aptAusi: return true
+        case .fardriver, .lingbo, .suniu, .spd, .ausi: return false
         }
     }
 }
@@ -225,12 +272,14 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
     public var manualOverrideWheelCircumference: Bool
     public var manualOverrideGearRatio: Bool
     public var wheelCircumferenceMeters: Double
-    /// 用户填写的轮胎规格（如 `90/90-12`），仅用于回显；周长仍以 `wheelCircumferenceMeters` 为准。
-    public var tireSizeLabel: String?
     public var motorPolePairs: Int
     public var gearRatio: Double
     public var speedCalibrationFactor: Double
+    /// Selected tire size label (e.g. `90/90-12`); when set the circumference is derived from it.
+    public var tireSizeLabel: String?
     public var lastAutoSyncedSummary: String?
+    /// Optional 6-digit numeric bonding password for LingBo controllers (`AT+BOND=xxxxxx\r\n` on FFC0).
+    public var lingboBondPassword: String
 
     public static let `default` = ExternalControllerConfig()
 
@@ -247,11 +296,12 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         manualOverrideWheelCircumference: Bool = false,
         manualOverrideGearRatio: Bool = false,
         wheelCircumferenceMeters: Double = 1.42,
-        tireSizeLabel: String? = nil,
         motorPolePairs: Int = 20,
         gearRatio: Double = 1.0,
         speedCalibrationFactor: Double = 1.0,
-        lastAutoSyncedSummary: String? = nil
+        tireSizeLabel: String? = nil,
+        lastAutoSyncedSummary: String? = nil,
+        lingboBondPassword: String = ""
     ) {
         self.enabled = enabled
         self.kind = kind
@@ -266,28 +316,32 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         self.manualOverrideWheelCircumference = manualOverrideWheelCircumference
         self.manualOverrideGearRatio = manualOverrideGearRatio
         self.wheelCircumferenceMeters = min(max(wheelCircumferenceMeters, 0.50), 3.00)
-        let cleanedTire = tireSizeLabel?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        self.tireSizeLabel = (cleanedTire?.isEmpty == false) ? cleanedTire : nil
         self.motorPolePairs = min(max(motorPolePairs, 1), 64)
         self.gearRatio = min(max(gearRatio, 0.2), 20.0)
         self.speedCalibrationFactor = min(max(speedCalibrationFactor, 0.70), 1.30)
+        let cleanedTire = tireSizeLabel?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.tireSizeLabel = (cleanedTire?.isEmpty == false) ? cleanedTire : nil
         let cleanedSummary = lastAutoSyncedSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.lastAutoSyncedSummary = (cleanedSummary?.isEmpty == false) ? cleanedSummary : nil
+        let trimmedPin = lingboBondPassword.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isExactSixDigits = trimmedPin.count == 6 && trimmedPin.allSatisfy { $0 >= "0" && $0 <= "9" }
+        self.lingboBondPassword = isExactSixDigits ? trimmedPin : ""
     }
 
     private enum CodingKeys: String, CodingKey {
         case enabled, kind, deviceNameHint, preferredDeviceID, useControllerSpeed,
              imuLeadCompensationEnabled, autoConnectOnStream, autoSyncParamsOnConnect,
              manualOverridePolePairs, manualOverrideWheelCircumference, manualOverrideGearRatio,
-             wheelCircumferenceMeters, tireSizeLabel, motorPolePairs, gearRatio, speedCalibrationFactor,
-             lastAutoSyncedSummary
+             wheelCircumferenceMeters, motorPolePairs, gearRatio, speedCalibrationFactor,
+             tireSizeLabel,
+             lastAutoSyncedSummary, lingboBondPassword
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(
             enabled: try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false,
-            kind: try c.decodeIfPresent(ExternalControllerKind.self, forKey: .kind) ?? .fardriver,
+            kind: ExternalControllerKind(tolerantRaw: try c.decodeIfPresent(String.self, forKey: .kind)) ?? .fardriver,
             deviceNameHint: try c.decodeIfPresent(String.self, forKey: .deviceNameHint) ?? "",
             preferredDeviceID: try c.decodeIfPresent(String.self, forKey: .preferredDeviceID),
             useControllerSpeed: try c.decodeIfPresent(Bool.self, forKey: .useControllerSpeed) ?? true,
@@ -298,11 +352,12 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
             manualOverrideWheelCircumference: try c.decodeIfPresent(Bool.self, forKey: .manualOverrideWheelCircumference) ?? false,
             manualOverrideGearRatio: try c.decodeIfPresent(Bool.self, forKey: .manualOverrideGearRatio) ?? false,
             wheelCircumferenceMeters: try c.decodeIfPresent(Double.self, forKey: .wheelCircumferenceMeters) ?? 1.42,
-            tireSizeLabel: try c.decodeIfPresent(String.self, forKey: .tireSizeLabel),
             motorPolePairs: try c.decodeIfPresent(Int.self, forKey: .motorPolePairs) ?? 20,
             gearRatio: try c.decodeIfPresent(Double.self, forKey: .gearRatio) ?? 1.0,
             speedCalibrationFactor: try c.decodeIfPresent(Double.self, forKey: .speedCalibrationFactor) ?? 1.0,
-            lastAutoSyncedSummary: try c.decodeIfPresent(String.self, forKey: .lastAutoSyncedSummary)
+            tireSizeLabel: try c.decodeIfPresent(String.self, forKey: .tireSizeLabel),
+            lastAutoSyncedSummary: try c.decodeIfPresent(String.self, forKey: .lastAutoSyncedSummary),
+            lingboBondPassword: try c.decodeIfPresent(String.self, forKey: .lingboBondPassword) ?? ""
         )
     }
 
@@ -324,11 +379,12 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
             manualOverrideWheelCircumference: manualOverrideWheelCircumference,
             manualOverrideGearRatio: manualOverrideGearRatio,
             wheelCircumferenceMeters: wheelCircumferenceMeters,
-            tireSizeLabel: tireSizeLabel,
             motorPolePairs: motorPolePairs,
             gearRatio: gearRatio,
             speedCalibrationFactor: speedCalibrationFactor,
-            lastAutoSyncedSummary: lastAutoSyncedSummary
+            tireSizeLabel: tireSizeLabel,
+            lastAutoSyncedSummary: lastAutoSyncedSummary,
+            lingboBondPassword: lingboBondPassword
         )
     }
 
@@ -393,6 +449,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
 
 /// Unified normalized live telemetry emitted by any external motor controller driver.
 public struct ExternalControllerTelemetry: Sendable, Equatable {
+    public static let speedFreshnessInterval: TimeInterval = 6
+
     public var speedKmh: Double?
     public var motorRpm: Double?
     public var rawRpm: Int?
@@ -422,6 +480,16 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
     public var autoParams = ExternalControllerAutoParams()
 
     public init() {}
+
+    public func speedAge(at uptime: TimeInterval, now: Date = Date()) -> TimeInterval? {
+        if let lastSpeedUpdatedUptime { return max(0, uptime - lastSpeedUpdatedUptime) }
+        return lastSpeedUpdatedAt.map { max(0, now.timeIntervalSince($0)) }
+    }
+
+    public func freshSpeedKmh(at uptime: TimeInterval, now: Date = Date()) -> Double? {
+        guard let age = speedAge(at: uptime, now: now), age < Self.speedFreshnessInterval else { return nil }
+        return speedKmh
+    }
 
     /// Clears instantaneous live fields on disconnect while preserving trip peaks/distance until reset.
     public mutating func clearLiveReadings() {
@@ -463,15 +531,11 @@ public struct ControllerBLEProfile: Sendable, Equatable {
     public let skipMtuRequest: Bool
     public let usesRandomAddressPerBoot: Bool
     public let allowAnyNotifyCharacteristicFallback: Bool
-    /// When true, write and notify must share the same GATT characteristic (APT A8).
-    public let writeNotifyCharacteristicShared: Bool
-    /// When true, every TX chunk is mirrored onto the remaining writable characteristics.
-    /// Diagnostic-only: controllers such as APT A8 ignore a second command channel and may
-    /// be disturbed by the duplicate write, so they opt out.
-    public let mirrorWriteToExtraCharacteristics: Bool
-    /// Per-protocol override for the silent-frame watchdog. Some controllers only answer
-    /// a fraction of polls, so the default 5 s window tears the link down too eagerly.
-    public let staleFrameTimeoutOverrideSec: TimeInterval?
+    /// Optional auxiliary service UUIDs (e.g. LingBo `FFC0`) used to send a one-shot bonding command
+    /// before subscribing to notifications on the primary data service.
+    public let auxiliaryWriteServiceUUIDs: [String]
+    public let preSubscribeAuxiliaryPayload: Data?
+    public let preSubscribeDelayMs: Int
 
     public init(
         preferredServiceUUIDs: [String],
@@ -482,9 +546,9 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         skipMtuRequest: Bool = true,
         usesRandomAddressPerBoot: Bool = true,
         allowAnyNotifyCharacteristicFallback: Bool = true,
-        writeNotifyCharacteristicShared: Bool = false,
-        mirrorWriteToExtraCharacteristics: Bool = true,
-        staleFrameTimeoutOverrideSec: TimeInterval? = nil
+        auxiliaryWriteServiceUUIDs: [String] = [],
+        preSubscribeAuxiliaryPayload: Data? = nil,
+        preSubscribeDelayMs: Int = 120
     ) {
         self.preferredServiceUUIDs = preferredServiceUUIDs
         self.fallbackServiceUUIDs = fallbackServiceUUIDs
@@ -494,9 +558,9 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         self.skipMtuRequest = skipMtuRequest
         self.usesRandomAddressPerBoot = usesRandomAddressPerBoot
         self.allowAnyNotifyCharacteristicFallback = allowAnyNotifyCharacteristicFallback
-        self.writeNotifyCharacteristicShared = writeNotifyCharacteristicShared
-        self.mirrorWriteToExtraCharacteristics = mirrorWriteToExtraCharacteristics
-        self.staleFrameTimeoutOverrideSec = staleFrameTimeoutOverrideSec
+        self.auxiliaryWriteServiceUUIDs = auxiliaryWriteServiceUUIDs
+        self.preSubscribeAuxiliaryPayload = preSubscribeAuxiliaryPayload
+        self.preSubscribeDelayMs = max(0, preSubscribeDelayMs)
     }
 
     public var allCandidateServiceUUIDs: [String] {
@@ -509,81 +573,122 @@ public struct ControllerBLEProfile: Sendable, Equatable {
 public protocol ControllerBLETransport: AnyObject {
     var adapterState: BLEAdapterState { get }
     var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Void)? { get set }
-    var onConnected: ((String, String) -> Void)? { get set } // (deviceName, deviceID)
-    var onDisconnected: ((String?) -> Void)? { get set }
-    var onNotification: ((Data) -> Void)? { get set }
+    /// All link-scoped callbacks carry the `attemptToken` passed into `connect(...)` so stale
+    /// events from a replaced connection attempt can never bleed into the active session.
+    var onConnected: ((UInt64, String, String) -> Void)? { get set } // (attemptToken, deviceName, deviceID)
+    var onDisconnected: ((UInt64, String?) -> Void)? { get set }     // (attemptToken, reason)
+    var onNotification: ((UInt64, Data) -> Void)? { get set }        // (attemptToken, payload)
     var onLog: ((String) -> Void)? { get set }
 
     func startScan()
     func stopScan()
-    func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile)
+    func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: UInt64)
     func disconnect()
     func writeWithoutResponse(_ data: Data)
+    func write(_ data: Data, preferWithResponse: Bool)
+}
+
+public extension ControllerBLETransport {
+    func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile) {
+        connect(deviceID: deviceID, nameHint: nameHint, profile: profile, attemptToken: 0)
+    }
+
+    func write(_ data: Data, preferWithResponse: Bool) {
+        writeWithoutResponse(data)
+    }
 }
 
 /// Deterministic offline mock transport for unit-testing any `ExternalControllerDriver` & client.
 public final class MockControllerBLETransport: ControllerBLETransport {
     public var adapterState: BLEAdapterState = .poweredOn
     public var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Void)?
-    public var onConnected: ((String, String) -> Void)?
-    public var onDisconnected: ((String?) -> Void)?
-    public var onNotification: ((Data) -> Void)?
+    public var onConnected: ((UInt64, String, String) -> Void)?
+    public var onDisconnected: ((UInt64, String?) -> Void)?
+    public var onNotification: ((UInt64, Data) -> Void)?
     public var onLog: ((String) -> Void)?
 
     private let lock = NSLock()
-    public private(set) var writtenFrames: [Data] = []
+    private var _writtenFrames: [Data] = []
+    private var _writtenPreferWithResponseModes: [Bool] = []
+    private var _activeAttemptToken: UInt64 = 0
+    public var writtenFrames: [Data] { lock.withLock { _writtenFrames } }
+    public var writtenPreferWithResponseModes: [Bool] { lock.withLock { _writtenPreferWithResponseModes } }
+    public var lastAttemptToken: UInt64 { lock.withLock { _activeAttemptToken } }
     public private(set) var connectCount: Int = 0
     public private(set) var disconnectCount: Int = 0
     public private(set) var isConnected: Bool = false
     public private(set) var lastConnectedProfile: ControllerBLEProfile?
+    public private(set) var lastConnectedDeviceID: String?
     public private(set) var lastConnectedNameHint: String?
     public var simulatedDeviceName: String = "YuanQuFOC680"
     public var simulatedDeviceID: String = "MOCK-FD-680"
     public var onWriteHook: ((Data) -> Void)?
+    public var onWriteWithModeHook: ((Data, Bool) -> Void)?
 
     public init() {}
 
     public func startScan() {}
     public func stopScan() {}
 
-    public func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile) {
+    public func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: UInt64) {
         let (devName, devID): (String, String) = lock.withLock {
             connectCount += 1
             isConnected = true
+            _activeAttemptToken = attemptToken
             lastConnectedProfile = profile
+            lastConnectedDeviceID = deviceID
             lastConnectedNameHint = nameHint
             return (nameHint.isEmpty ? simulatedDeviceName : nameHint, deviceID ?? simulatedDeviceID)
         }
-        onConnected?(devName, devID)
+        onConnected?(attemptToken, devName, devID)
     }
 
     public func disconnect() {
-        let wasConnected: Bool = lock.withLock {
+        let (wasConnected, token): (Bool, UInt64) = lock.withLock {
             let prev = isConnected
             isConnected = false
             disconnectCount += 1
-            return prev
+            return (prev, _activeAttemptToken)
         }
         if wasConnected {
-            onDisconnected?("主动断开")
+            onDisconnected?(token, "主动断开")
         }
     }
 
     public func writeWithoutResponse(_ data: Data) {
-        lock.withLock { writtenFrames.append(data) }
+        write(data, preferWithResponse: false)
+    }
+
+    public func write(_ data: Data, preferWithResponse: Bool) {
+        lock.withLock {
+            _writtenFrames.append(data)
+            _writtenPreferWithResponseModes.append(preferWithResponse)
+        }
         onWriteHook?(data)
+        onWriteWithModeHook?(data, preferWithResponse)
     }
 
     public func simulateNotification(_ chunk: Data) {
-        onNotification?(chunk)
+        let token = lock.withLock { _activeAttemptToken }
+        onNotification?(token, chunk)
     }
 
     public func simulateUnexpectedDisconnect(reason: String = "模拟控制器断链") {
-        lock.withLock { isConnected = false }
-        onDisconnected?(reason)
+        let token = lock.withLock { () -> UInt64 in
+            isConnected = false
+            return _activeAttemptToken
+        }
+        onDisconnected?(token, reason)
+    }
+
+    public func simulateStaleConnected(attemptToken: UInt64, deviceName: String, deviceID: String) {
+        onConnected?(attemptToken, deviceName, deviceID)
     }
 
     public func clearRecordedWrites() {
-        lock.withLock { writtenFrames.removeAll() }
+        lock.withLock {
+            _writtenFrames.removeAll()
+            _writtenPreferWithResponseModes.removeAll()
+        }
     }
 }

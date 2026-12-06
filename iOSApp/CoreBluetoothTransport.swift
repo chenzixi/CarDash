@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import CoreBluetooth
@@ -32,6 +33,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var pendingConnectSNHint: String?
     private var notifiedReady = false
     private var discoveredPeripherals: [UUID: CBPeripheral] = [:]
+    private var ninebotDiscoveryEvidence: [UUID: NinebotDiscoveryEvidence] = [:]
     private var fallbackScanWhileConnecting = false
     private var savedUUIDFallbackWork: DispatchWorkItem?
     private var connectedReprobeTimer: DispatchSourceTimer?
@@ -41,15 +43,41 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var lastLoggedUnmatchedConnectedSig: String?
     private var _connectedPeripheralID: String?
 
-    // Independent secondary peripheral slot for external motor controllers (FarDriver, Votol, etc.)
+    private struct ControllerWriteCommand {
+        let chunks: [Data]
+        var nextChunkIndex: Int
+        let writeType: CBCharacteristicWriteType
+        let session: UInt64
+    }
+
+    // Independent secondary peripheral slot for external motor controllers (FarDriver, LingBo, APT, etc.)
     // running simultaneously alongside Ninebot NUS and passive Xiaoha scanning.
     private var controllerPeripheral: CBPeripheral?
     private var controllerWriteCharacteristic: CBCharacteristic?
     private var controllerNotifyCharacteristic: CBCharacteristic?
-    /// Additional write-capable characteristics discovered on the controller service.
-    /// Diagnostic builds mirror the vendor probe to every writable channel so the
-    /// correct command characteristic can be identified from a captured log.
-    private var controllerExtraWriteCharacteristics: [CBCharacteristic] = []
+    private var controllerCandidateServices: [CBService] = []
+    private var controllerPendingServiceUUIDs: Set<CBUUID> = []
+    private var controllerDiscoveredServiceChars: [CBUUID: [CBCharacteristic]] = [:]
+    private var controllerAuxATService: CBService?
+    private var controllerAuxWriteCharacteristic: CBCharacteristic?
+    private var controllerAwaitingBondWriteAck = false
+    private var controllerPendingNoRespBondPayload: Data?
+    private var controllerSessionToken: UInt64 = 0
+    private var controllerClientAttemptToken: UInt64 = 0
+    private var controllerDidConnectInSession = false
+    private var controllerPreSubscribeWork: DispatchWorkItem?
+    private var controllerSetupTimeoutWork: DispatchWorkItem?
+    private var controllerWriteQueue: [ControllerWriteCommand] = []
+    private var controllerActiveWriteCommand: ControllerWriteCommand?
+    private var controllerInFlightWriteType: CBCharacteristicWriteType?
+    private var controllerInFlightChunkIndex: Int = 0
+    private var controllerWriteInFlight = false
+    private var controllerWriteDrainWork: DispatchWorkItem?
+    private var controllerPendingCancelsByID: [UUID: Int] = [:]
+    private var controllerDeferredReconnectPeripheral: CBPeripheral?
+    private var controllerDeferredReconnectSavedFlag = false
+    private var controllerDeferredReconnectWork: DispatchWorkItem?
+    private var knownNUSPeripheralIDs: Set<UUID> = []
     private var controllerProfile: ControllerBLEProfile?
     private var controllerUserScanning = false
     private var controllerPendingDeviceID: String?
@@ -79,12 +107,15 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         return "\(c.uuid.uuidString)[\(props.joined(separator: "|"))]"
     }
 
-    // Independent tertiary peripheral slot for smart BLE BMS & metering modules (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
+    // Independent tertiary peripheral slot for smart BLE BMS & metering modules (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing)
     // running simultaneously alongside Ninebot NUS, external motor controller, and passive Xiaoha scanning.
     private var bmsPeripheral: CBPeripheral?
     private var bmsWriteCharacteristic: CBCharacteristic?
     private var bmsNotifyCharacteristic: CBCharacteristic?
-    private var bmsActiveServiceUUID: String?
+    private var bmsRemainingServices: [CBService] = []
+    private var bmsDiscoveringService: CBService?
+    private var bmsRemainingChannels: [(write: CBCharacteristic?, notify: CBCharacteristic)] = []
+    private var bmsSetupTimeout: DispatchWorkItem?
     private var bmsProfile: BMSBLEProfile?
     private var bmsUserScanning = false
     private var bmsPendingDeviceID: String?
@@ -103,6 +134,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     private var xiaohaWindowActive = false
     private var xiaohaPausedForBackground = false
     private var appInBackground = false
+    private var allowBackgroundConnectScan = true
     private var xiaohaKnownServiceUUIDs: [CBUUID] = []
     private var xiaohaBestInWindow: XiaohaBatteryReading?
     private var lastPublishedXiaohaPrefix: String?
@@ -181,6 +213,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     func startScan() {
         queue.async { [weak self] in
             guard let self else { return }
+            self.ninebotDiscoveryEvidence.removeAll()
             self.userScanning = true
             self.emitConnectedNUSPeripheralsOnQueue()
             self.syncUnderlyingScanOnQueue()
@@ -230,22 +263,39 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
     }
 
-    /// Updates app background state; pauses periodic Xiaoha scanning when backgrounded without streaming.
-    func setAppBackgroundState(inBackground: Bool, pauseXiaoha: Bool) {
+    /// Updates app background state; pauses periodic Xiaoha scanning and optionally suppresses
+    /// active background connect-fallback scanning / 3s reprobe timer when backgrounded without streaming.
+    func setAppBackgroundState(
+        inBackground: Bool,
+        pauseXiaoha: Bool,
+        allowBackgroundConnectScan: Bool = true
+    ) {
         queue.async { [weak self] in
             guard let self else { return }
             let prevPaused = self.xiaohaPausedForBackground
             let bgChanged = self.appInBackground != inBackground
+            let allowScanChanged = self.allowBackgroundConnectScan != allowBackgroundConnectScan
             self.appInBackground = inBackground
             self.xiaohaPausedForBackground = pauseXiaoha
+            self.allowBackgroundConnectScan = allowBackgroundConnectScan
             self.updateXiaohaBackgroundRestrictionFlagOnQueue()
+
+            let allowConnectScan = !inBackground || allowBackgroundConnectScan
+            if !allowConnectScan {
+                self.stopConnectedReprobeTimerOnQueue()
+            } else if (bgChanged || allowScanChanged) && self.needsScanForNinebotConnect {
+                self.startConnectedReprobeTimerOnQueue()
+            }
 
             if pauseXiaoha {
                 self.stopXiaohaCycleTimerOnQueue()
             } else if self.xiaohaEnabled && (prevPaused || self.xiaohaCycleTimer == nil) {
                 self.rebuildXiaohaCycleTimerOnQueue(fireImmediately: true)
-            } else if bgChanged {
-                if !inBackground && self.xiaohaEnabled {
+                if allowScanChanged || bgChanged {
+                    self.syncUnderlyingScanOnQueue()
+                }
+            } else if bgChanged || allowScanChanged {
+                if !inBackground && self.xiaohaEnabled && bgChanged {
                     self.beginXiaohaWindowOnQueue()
                 } else {
                     self.syncUnderlyingScanOnQueue()
@@ -339,15 +389,28 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
     }
 
-    fileprivate func controllerConnect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile) {
+    fileprivate func controllerConnect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: UInt64) {
         queue.async { [weak self] in
             guard let self else { return }
+            let cleanedID = deviceID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleanedName = nameHint.trimmingCharacters(in: .whitespacesAndNewlines)
+            let parsedUUID = cleanedID.flatMap(UUID.init(uuidString:))
+            let probe = BLEDiscoveredDevice(id: cleanedID ?? "", name: cleanedName, rssi: 0, advertisesNUS: false)
+            if probe.looksLikeNinebotSN
+                || (cleanedID != nil && cleanedID == self.activePeripheral?.identifier.uuidString)
+                || (parsedUUID != nil && self.knownNUSPeripheralIDs.contains(parsedUUID!)) {
+                self.controllerClientAttemptToken = attemptToken
+                self.controllerAdapter?.onLog?("已拦截外接控制器连接请求：目标属于九号主车辆通道")
+                self.controllerAdapter?.onDisconnected?(attemptToken, "不可将九号车辆作为外接控制器连接")
+                return
+            }
+
             self.cancelControllerSavedUUIDFallbackOnQueue()
             self.controllerFallbackScanWhileConnecting = false
             self.cleanupControllerPeripheral(cancelConnection: true)
-            let cleanedID = deviceID?.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.controllerClientAttemptToken = attemptToken
             self.controllerPendingDeviceID = (cleanedID?.isEmpty == false) ? cleanedID : nil
-            self.controllerPendingNameHint = nameHint.trimmingCharacters(in: .whitespacesAndNewlines)
+            self.controllerPendingNameHint = cleanedName
             self.controllerProfile = profile
             self.attemptPendingControllerConnectOnQueue()
         }
@@ -367,30 +430,126 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     }
 
     fileprivate func controllerWriteWithoutResponse(_ data: Data) {
+        controllerWrite(data, preferWithResponse: false)
+    }
+
+    fileprivate func controllerWrite(_ data: Data, preferWithResponse: Bool) {
         queue.async { [weak self] in
             guard let self,
+                  !data.isEmpty,
                   let peripheral = self.controllerPeripheral,
-                  peripheral.state == .connected else { return }
-            let targets: [CBCharacteristic] = Array(
-                [self.controllerWriteCharacteristic].compactMap { $0 }
-            ) + self.controllerExtraWriteCharacteristics
-            for writeChar in targets {
-                let writeType: CBCharacteristicWriteType = writeChar.properties.contains(.writeWithoutResponse)
-                    ? .withoutResponse
-                    : .withResponse
-                if self.controllerTxLogCount < 40 {
-                    self.controllerTxLogCount += 1
-                    self.controllerAdapter?.onLog?("控制器 TX \(Self.controllerHexPreview(data)) (\(data.count)B) → \(writeChar.uuid.uuidString) · \(writeType == .withoutResponse ? "无应答" : "有应答")")
-                }
-                let maxLen = max(20, peripheral.maximumWriteValueLength(for: writeType))
-                var offset = 0
-                while offset < data.count {
-                    let end = min(offset + maxLen, data.count)
-                    let chunk = (offset == 0 && end == data.count) ? data : data.subdata(in: offset..<end)
-                    peripheral.writeValue(chunk, for: writeChar, type: writeType)
-                    offset = end
-                }
+                  let writeChar = self.controllerWriteCharacteristic,
+                  peripheral.state == .connected,
+                  self.controllerNotifiedReady else { return }
+            let supportsWithResp = writeChar.properties.contains(.write)
+            let supportsWithoutResp = writeChar.properties.contains(.writeWithoutResponse)
+            let writeType: CBCharacteristicWriteType
+            if preferWithResponse && supportsWithResp {
+                writeType = .withResponse
+            } else if !preferWithResponse && supportsWithoutResp {
+                writeType = .withoutResponse
+            } else if supportsWithoutResp {
+                writeType = .withoutResponse
+            } else {
+                writeType = .withResponse
             }
+            let maxLen = min(244, max(20, peripheral.maximumWriteValueLength(for: writeType)))
+            var chunks: [Data] = []
+            var offset = 0
+            while offset < data.count {
+                let end = min(offset + maxLen, data.count)
+                let chunk = (offset == 0 && end == data.count) ? data : data.subdata(in: offset..<end)
+                chunks.append(chunk)
+                offset = end
+            }
+            let cmd = ControllerWriteCommand(
+                chunks: chunks,
+                nextChunkIndex: 0,
+                writeType: writeType,
+                session: self.controllerSessionToken
+            )
+            // Queue and evict whole commands so multi-fragment commands are never split or partially sent
+            if self.controllerWriteQueue.count >= 32 {
+                self.controllerWriteQueue.removeFirst()
+            }
+            self.controllerWriteQueue.append(cmd)
+            self.drainControllerWriteQueueOnQueue()
+        }
+    }
+
+    private func drainControllerWriteQueueOnQueue() {
+        guard !controllerWriteInFlight,
+              let peripheral = controllerPeripheral,
+              let writeChar = controllerWriteCharacteristic,
+              peripheral.state == .connected else {
+            return
+        }
+
+        var activeCmd: ControllerWriteCommand
+        if let existing = controllerActiveWriteCommand {
+            if existing.session != controllerSessionToken {
+                controllerActiveWriteCommand = nil
+                drainControllerWriteQueueOnQueue()
+                return
+            }
+            activeCmd = existing
+        } else {
+            guard let next = controllerWriteQueue.first else { return }
+            controllerWriteQueue.removeFirst()
+            if next.session != controllerSessionToken {
+                drainControllerWriteQueueOnQueue()
+                return
+            }
+            activeCmd = next
+        }
+
+        guard activeCmd.nextChunkIndex < activeCmd.chunks.count else {
+            controllerActiveWriteCommand = nil
+            drainControllerWriteQueueOnQueue()
+            return
+        }
+
+        if activeCmd.writeType == .withoutResponse && !peripheral.canSendWriteWithoutResponse {
+            // Preserve the whole command at the head until peripheralIsReady resumes draining
+            controllerActiveWriteCommand = activeCmd
+            return
+        }
+
+        let chunkIndex = activeCmd.nextChunkIndex
+        let chunk = activeCmd.chunks[chunkIndex]
+        let writeType = activeCmd.writeType
+        let expectedSession = activeCmd.session
+        activeCmd.nextChunkIndex += 1
+        controllerActiveWriteCommand = (activeCmd.nextChunkIndex < activeCmd.chunks.count) ? activeCmd : nil
+        controllerWriteInFlight = true
+        controllerInFlightWriteType = writeType
+        controllerInFlightChunkIndex = chunkIndex
+        peripheral.writeValue(chunk, for: writeChar, type: writeType)
+
+        if writeType == .withoutResponse {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, self.controllerSessionToken == expectedSession else { return }
+                self.controllerWriteInFlight = false
+                self.controllerInFlightWriteType = nil
+                self.drainControllerWriteQueueOnQueue()
+            }
+            controllerWriteDrainWork?.cancel()
+            controllerWriteDrainWork = work
+            queue.asyncAfter(deadline: .now() + .milliseconds(15), execute: work)
+        } else {
+            // If an acknowledged .withResponse write stalls without didWriteValueFor, reset the link
+            // rather than advancing on the same link (prevents a late ACK from completing a later command).
+            let work = DispatchWorkItem { [weak self] in
+                guard let self,
+                      self.controllerSessionToken == expectedSession,
+                      self.controllerWriteInFlight,
+                      self.controllerPeripheral === peripheral else { return }
+                self.controllerAdapter?.onLog?("控制器写入确认超时（2.5s），主动断开重连以保持指令队列一致…")
+                self.central.cancelPeripheralConnection(peripheral)
+            }
+            controllerWriteDrainWork?.cancel()
+            controllerWriteDrainWork = work
+            queue.asyncAfter(deadline: .now() + .milliseconds(2500), execute: work)
         }
     }
 
@@ -440,12 +599,20 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
     }
 
+    fileprivate func bmsTryNextReadChannel() -> Bool {
+        queue.sync {
+            guard let peripheral = bmsPeripheral, peripheral.state == .connected,
+                  bmsNotifiedReady, bmsProfile?.additionalChannels.isEmpty == false else { return false }
+            return useNextBMSChannel(on: peripheral)
+        }
+    }
+
     fileprivate func bmsWrite(_ data: Data, preferWithResponse: Bool) {
         queue.async { [weak self] in
             guard let self,
                   let peripheral = self.bmsPeripheral,
                   let writeChar = self.bmsWriteCharacteristic,
-                  peripheral.state == .connected else { return }
+                  self.bmsNotifiedReady, peripheral.state == .connected else { return }
             let supportsWithResp = writeChar.properties.contains(.write)
             let supportsWithoutResp = writeChar.properties.contains(.writeWithoutResponse)
             let writeType: CBCharacteristicWriteType
@@ -569,8 +736,12 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
 
     private func syncUnderlyingScanOnQueue(forceRestart: Bool = false) {
         guard central.state == .poweredOn else { return }
+        let allowConnectScan = !appInBackground || allowBackgroundConnectScan
+        let scanForNinebot = allowConnectScan && needsScanForNinebotConnect
+        let scanForController = allowConnectScan && needsScanForControllerConnect
+        let scanForBMS = allowConnectScan && needsScanForBMSConnect
         let wantScan = userScanning || controllerUserScanning || bmsUserScanning
-            || needsScanForNinebotConnect || needsScanForControllerConnect || needsScanForBMSConnect
+            || scanForNinebot || scanForController || scanForBMS
             || xiaohaWindowActive
         if !wantScan {
             if central.isScanning || isScanActive {
@@ -593,16 +764,17 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                     bgUUIDs.append(u)
                 }
             }
-            if needsScanForNinebotConnect && !bgUUIDs.contains(Self.nusServiceUUID) {
+            if scanForNinebot && !bgUUIDs.contains(Self.nusServiceUUID) {
                 bgUUIDs.append(Self.nusServiceUUID)
             }
-            if needsScanForControllerConnect, let profile = controllerProfile {
-                for raw in profile.preferredServiceUUIDs {
+            if scanForController, let profile = controllerProfile {
+                for raw in profile.allCandidateServiceUUIDs {
                     let u = CBUUID(string: raw)
+                    if u == Self.nusServiceUUID { continue }
                     if !bgUUIDs.contains(u) { bgUUIDs.append(u) }
                 }
             }
-            if needsScanForBMSConnect, let profile = bmsProfile {
+            if scanForBMS, let profile = bmsProfile {
                 for raw in profile.allCandidateServiceUUIDs {
                     let u = CBUUID(string: raw)
                     if !bgUUIDs.contains(u) { bgUUIDs.append(u) }
@@ -651,6 +823,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         guard central.state == .poweredOn else { return }
         let connected = central.retrieveConnectedPeripherals(withServices: [Self.nusServiceUUID])
         for peripheral in connected {
+            knownNUSPeripheralIDs.insert(peripheral.identifier)
             discoveredPeripherals[peripheral.identifier] = peripheral
             let rawName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let device = BLEDiscoveredDevice(
@@ -729,6 +902,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
     }
 
     private func startConnectedReprobeTimerOnQueue() {
+        guard !appInBackground || allowBackgroundConnectScan else { return }
         guard connectedReprobeTimer == nil else { return }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 3.0, repeating: 3.0, leeway: .milliseconds(300))
@@ -929,13 +1103,14 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             cleanupActivePeripheral(cancelConnection: false)
             cleanupControllerPeripheral(cancelConnection: false)
             cleanupBMSPeripheral(cancelConnection: false)
+            let attemptToken = controllerClientAttemptToken
             if mapped == .poweredOff {
                 onDisconnected?("系统蓝牙已关闭")
-                controllerAdapter?.onDisconnected?("系统蓝牙已关闭")
+                controllerAdapter?.onDisconnected?(attemptToken, "系统蓝牙已关闭")
                 bmsAdapter?.onDisconnected?("系统蓝牙已关闭")
             } else if mapped == .unauthorized {
                 onDisconnected?("未授予蓝牙权限")
-                controllerAdapter?.onDisconnected?("未授予蓝牙权限")
+                controllerAdapter?.onDisconnected?(attemptToken, "未授予蓝牙权限")
                 bmsAdapter?.onDisconnected?("未授予蓝牙权限")
             }
         }
@@ -965,11 +1140,49 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         let serviceUUIDStrings = serviceUUIDs.map(\.uuidString)
         var manufacturerIDs: [UInt16] = []
+        var parsedNinebotAdv: NinebotBLEAdvertisement?
         if let mfgData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, mfgData.count >= 2 {
             let mfgID = UInt16(mfgData[mfgData.startIndex]) | (UInt16(mfgData[mfgData.startIndex + 1]) << 8)
             manufacturerIDs.append(mfgID)
+            parsedNinebotAdv = NinebotBLEAdvertisement.parse(rawManufacturerData: mfgData)
         }
+        let rawConnectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
         let hasNUS = serviceUUIDs.contains(Self.nusServiceUUID)
+        if hasNUS {
+            knownNUSPeripheralIDs.insert(peripheral.identifier)
+        }
+
+        // Merge split Advertisement + Scan Response packets (localName & Ninebot manufacturer data often arrive separately).
+        var mergedNinebotAdv = parsedNinebotAdv
+        var effectiveName = trimmed
+        var effectiveNUS = hasNUS
+        var effectiveConnectable = rawConnectable ?? true
+        if parsedNinebotAdv != nil || hasNUS || ninebotDiscoveryEvidence[peripheral.identifier] != nil || !trimmed.isEmpty {
+            var ev = ninebotDiscoveryEvidence[peripheral.identifier] ?? NinebotDiscoveryEvidence()
+            ev.merge(
+                localName: trimmed,
+                advertisesNUS: hasNUS,
+                advertisement: parsedNinebotAdv,
+                isConnectable: rawConnectable
+            )
+            if ninebotDiscoveryEvidence[peripheral.identifier] != nil || ninebotDiscoveryEvidence.count < 128 {
+                ninebotDiscoveryEvidence[peripheral.identifier] = ev
+            }
+            if let evAdv = ev.advertisement {
+                mergedNinebotAdv = evAdv
+            }
+            if effectiveName.isEmpty && !ev.localName.isEmpty {
+                effectiveName = ev.localName
+            }
+            effectiveNUS = effectiveNUS || ev.advertisesNUS
+            if ev.advertisement != nil {
+                effectiveConnectable = ev.isConnectable
+            }
+        }
+        if mergedNinebotAdv != nil {
+            knownNUSPeripheralIDs.insert(peripheral.identifier)
+        }
+
         let hasControllerService = serviceUUIDStrings.contains { raw in
             let upper = raw.uppercased()
             return ExternalControllerRegistry.allCandidateServiceUUIDs.contains { cand in
@@ -983,30 +1196,39 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         let hasBMSMfg = manufacturerIDs.contains { AutoDetectBMSDriver.bleProfileStatic.manufacturerIDs.contains($0) }
 
-        let isUnidentified = trimmed.isEmpty && !hasNUS && !hasControllerService && !hasBMSService && !hasBMSMfg
+        let isUnidentified = effectiveName.isEmpty && !effectiveNUS && mergedNinebotAdv == nil
+            && !hasControllerService && !hasBMSService && !hasBMSMfg
         // 手动扫描 BMS 时，把“没有广播名 / 未知服务 UUID”的设备也放进来：
         // 蚂蚁等保护板改名、或只在连接后才暴露 GATT 服务，否则用户必须打开「显示全部设备」才看得到。
         // RSSI 太弱的直接丢弃，避免一屏几百个设备把列表拖慢。
-        if isUnidentified {
-            guard bmsUserScanning, RSSI.intValue != 0, RSSI.intValue >= -92 else { return }
-        }
+        guard !isUnidentified
+            || (bmsUserScanning && RSSI.intValue != 0 && RSSI.intValue >= -92) else { return }
+
         discoveredPeripherals[peripheral.identifier] = peripheral
 
         let device = BLEDiscoveredDevice(
             id: peripheral.identifier.uuidString,
-            name: trimmed.isEmpty
-                ? (hasNUS ? "Ninebot BLE"
+            name: effectiveName.isEmpty
+                ? ((effectiveNUS || mergedNinebotAdv != nil) ? "Ninebot BLE"
                    : (hasBMSService || hasBMSMfg ? "BMS / 计量模块"
                       : (hasControllerService ? "外接控制器" : "未知设备")))
-                : trimmed,
+                : effectiveName,
             rssi: RSSI.intValue,
-            advertisesNUS: hasNUS,
+            advertisesNUS: effectiveNUS,
             advertisedServiceUUIDs: serviceUUIDStrings,
-            manufacturerIDs: manufacturerIDs
+            manufacturerIDs: manufacturerIDs,
+            ninebotAdvertisement: mergedNinebotAdv,
+            isConnectable: effectiveConnectable,
+            nameSource: effectiveName.isEmpty ? .placeholder : (advName.isEmpty ? .cached : .advertised)
         )
-        onDiscoveredDevice?(device)
-        controllerAdapter?.onDiscoveredDevice?(device)
-        bmsAdapter?.onDiscoveredDevice?(device)
+        if userScanning { onDiscoveredDevice?(device) }
+        // Never forward Ninebot NUS / Ninebot SN / Ninebot manufacturer advertisements into the external controller picker
+        if controllerUserScanning && !device.isNinebotCandidate {
+            controllerAdapter?.onDiscoveredDevice?(device)
+        }
+        if bmsUserScanning && !device.isNinebotCandidate {
+            bmsAdapter?.onDiscoveredDevice?(device)
+        }
 
         // Parse Xiaoha lithium battery broadcast (`HBB...SOCxxx`) whenever discovered
         if let xh = XiaohaAdvertisementParser.parse(
@@ -1069,19 +1291,24 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
            !targetSN.isEmpty,
            peripheral.identifier != controllerPeripheral?.identifier,
            peripheral.identifier != bmsPeripheral?.identifier,
-           (matchesSNHint(advName, targetSN: targetSN) || matchesSNHint(gapName, targetSN: targetSN)) {
+           (matchesSNHint(advName, targetSN: targetSN) || matchesSNHint(gapName, targetSN: targetSN) || matchesSNHint(effectiveName, targetSN: targetSN)) {
             if canSwitchFromStaleUUID {
                 cleanupActivePeripheral(cancelConnection: true)
             }
-            onLog?("扫描命中目标车辆 \(trimmed)（RSSI=\(RSSI.intValue) dBm），正在建链…")
+            onLog?("扫描命中目标车辆 \(effectiveName)（RSSI=\(RSSI.intValue) dBm），正在建链…")
             initiatePeripheralConnection(peripheral, isSavedUUIDAttempt: false, isUnnamedFallback: false)
         }
 
         // Independent external controller scan matching (supports random MAC per power-up by matching name)
+        // Always apply the exact same Ninebot NUS/SN exclusion as the live picker.
         let canSwitchControllerFromStaleUUID = controllerFallbackScanWhileConnecting
             && controllerPeripheral?.state != .connected
             && controllerPeripheral?.identifier != peripheral.identifier
         if (controllerPeripheral == nil || canSwitchControllerFromStaleUUID),
+           !effectiveNUS,
+           !device.looksLikeNinebotSN,
+           device.ninebotAdvertisement == nil,
+           !knownNUSPeripheralIDs.contains(peripheral.identifier),
            peripheral.identifier != activePeripheral?.identifier,
            peripheral.identifier != bmsPeripheral?.identifier,
            let targetCtrlName = controllerPendingNameHint,
@@ -1129,9 +1356,11 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             peripheral.discoverServices([Self.nusServiceUUID])
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier {
+        if peripheral === controllerPeripheral {
             cancelControllerSavedUUIDFallbackOnQueue()
             controllerFallbackScanWhileConnecting = false
+            controllerDidConnectInSession = true
+            controllerPendingCancelsByID.removeValue(forKey: peripheral.identifier)
             syncUnderlyingScanOnQueue()
             let idStr = peripheral.identifier.uuidString
             lock.withLock { _connectedControllerPeripheralID = idStr }
@@ -1159,9 +1388,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             onDisconnected?("建链失败：\(error?.localizedDescription ?? "未知错误")")
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier {
+        if peripheral === controllerPeripheral {
+            let token = controllerClientAttemptToken
             cleanupControllerPeripheral(cancelConnection: false)
-            controllerAdapter?.onDisconnected?("建链失败：\(error?.localizedDescription ?? "未知错误")")
+            controllerAdapter?.onDisconnected?(token, "建链失败：\(error?.localizedDescription ?? "未知错误")")
             return
         }
         if peripheral.identifier == bmsPeripheral?.identifier {
@@ -1180,9 +1410,32 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             onDisconnected?(error?.localizedDescription ?? "车辆蓝牙已断开")
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier {
+        if let pendingCancels = controllerPendingCancelsByID[peripheral.identifier], pendingCancels > 0 {
+            let remaining = pendingCancels - 1
+            if remaining > 0 {
+                controllerPendingCancelsByID[peripheral.identifier] = remaining
+            } else {
+                controllerPendingCancelsByID.removeValue(forKey: peripheral.identifier)
+            }
+            if remaining == 0,
+               let deferred = controllerDeferredReconnectPeripheral,
+               deferred.identifier == peripheral.identifier {
+                let savedFlag = controllerDeferredReconnectSavedFlag
+                controllerDeferredReconnectPeripheral = nil
+                controllerDeferredReconnectWork?.cancel()
+                controllerDeferredReconnectWork = nil
+                beginImmediateControllerConnectOnQueue(deferred, isSavedUUIDAttempt: savedFlag)
+                return
+            }
+            // Ignore stale disconnect acknowledgement for a previously canceled session
+            if peripheral !== controllerPeripheral || !controllerDidConnectInSession {
+                return
+            }
+        }
+        if peripheral === controllerPeripheral {
+            let token = controllerClientAttemptToken
             cleanupControllerPeripheral(cancelConnection: false)
-            controllerAdapter?.onDisconnected?(error?.localizedDescription ?? "控制器蓝牙已断开")
+            controllerAdapter?.onDisconnected?(token, error?.localizedDescription ?? "控制器蓝牙已断开")
             return
         }
         if peripheral.identifier == bmsPeripheral?.identifier {
@@ -1208,7 +1461,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             peripheral.discoverCharacteristics([Self.nusWriteUUID, Self.nusNotifyUUID], for: nus)
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier {
+        if peripheral === controllerPeripheral {
             handleControllerDiscoveredServices(peripheral, error: error)
             return
         }
@@ -1229,16 +1482,26 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                     writeCharacteristic = char
                 } else if char.uuid == Self.nusNotifyUUID {
                     notifyCharacteristic = char
-                    peripheral.setNotifyValue(true, for: char)
                 }
             }
-            if writeCharacteristic == nil || notifyCharacteristic == nil {
+            guard writeCharacteristic != nil, let notifyChar = notifyCharacteristic else {
                 onLog?("NUS 读写/通知特征不完整，断开重试")
                 central.cancelPeripheralConnection(peripheral)
+                return
+            }
+            if notifyChar.isNotifying {
+                if !notifiedReady {
+                    notifiedReady = true
+                    let mtu = peripheral.maximumWriteValueLength(for: .withoutResponse)
+                    onLog?("NUS 通知通道已复用开启（单次无回应最大写长 \(mtu)B）")
+                    onConnected?()
+                }
+            } else {
+                peripheral.setNotifyValue(true, for: notifyChar)
             }
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier {
+        if peripheral === controllerPeripheral {
             handleControllerDiscoveredCharacteristics(peripheral, service: service, error: error)
             return
         }
@@ -1263,8 +1526,9 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             }
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier,
-           characteristic.uuid == controllerNotifyCharacteristic?.uuid {
+        if peripheral === controllerPeripheral,
+           characteristic.uuid == controllerNotifyCharacteristic?.uuid,
+           characteristic.service?.uuid == controllerNotifyCharacteristic?.service?.uuid {
             if let error {
                 controllerAdapter?.onLog?("开启控制器通知通道失败：\(error.localizedDescription)")
                 central.cancelPeripheralConnection(peripheral)
@@ -1272,25 +1536,21 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             }
             if characteristic.isNotifying && !controllerNotifiedReady {
                 controllerNotifiedReady = true
+                controllerSetupTimeoutWork?.cancel()
+                controllerSetupTimeoutWork = nil
                 let name = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let token = controllerClientAttemptToken
                 controllerAdapter?.onLog?("控制器通知通道已开启（特征 \(characteristic.uuid.uuidString)）")
-                controllerAdapter?.onConnected?(name, peripheral.identifier.uuidString)
+                controllerAdapter?.onConnected?(token, name, peripheral.identifier.uuidString)
             }
             return
         }
-        if peripheral.identifier == bmsPeripheral?.identifier,
-           characteristic.uuid == bmsNotifyCharacteristic?.uuid {
+        if peripheral === bmsPeripheral, characteristic === bmsNotifyCharacteristic {
             if let error {
                 bmsAdapter?.onLog?("开启 BMS 通知通道失败：\(error.localizedDescription)")
-                central.cancelPeripheralConnection(peripheral)
-                return
-            }
-            if characteristic.isNotifying && !bmsNotifiedReady {
-                bmsNotifiedReady = true
-                let name = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let svcUUID = bmsActiveServiceUUID ?? characteristic.service?.uuid.uuidString
-                bmsAdapter?.onLog?("BMS 通知通道已开启（特征 \(characteristic.uuid.uuidString)）")
-                bmsAdapter?.onConnected?(name, peripheral.identifier.uuidString, svcUUID)
+                advanceBMSChannelOrDisconnect(peripheral)
+            } else if characteristic.isNotifying {
+                markBMSChannelReady(peripheral, notify: characteristic)
             }
         }
     }
@@ -1302,32 +1562,65 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             onNotification?(data)
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier,
-           characteristic.uuid != controllerNotifyCharacteristic?.uuid {
-            // Diagnostic: some controller firmwares answer on a non-notify characteristic.
-            if controllerRxLogCount < 60 {
-                controllerRxLogCount += 1
-                controllerAdapter?.onLog?("控制器 RX(旁路) \(Self.controllerHexPreview(data, limit: 64)) (\(data.count)B) ← \(characteristic.uuid.uuidString)")
-            }
+        if peripheral === controllerPeripheral,
+           characteristic.uuid == controllerNotifyCharacteristic?.uuid,
+           characteristic.service?.uuid == controllerNotifyCharacteristic?.service?.uuid {
+            controllerAdapter?.onNotification?(controllerClientAttemptToken, data)
             return
         }
-        if peripheral.identifier == controllerPeripheral?.identifier,
-           characteristic.uuid == controllerNotifyCharacteristic?.uuid {
-            // Raw RX trace: without it an unknown controller protocol is undebuggable from a log export.
-            if controllerRxLogCount < 60 {
-                controllerRxLogCount += 1
-                controllerAdapter?.onLog?("控制器 RX \(Self.controllerHexPreview(data, limit: 64)) (\(data.count)B) ← \(characteristic.uuid.uuidString)")
-            } else if controllerRxLogCount == 60 {
-                controllerRxLogCount += 1
-                controllerAdapter?.onLog?("控制器 RX 原始日志已达 60 帧上限，后续仅统计")
-            }
-            controllerAdapter?.onNotification?(data)
-            return
-        }
-        if peripheral.identifier == bmsPeripheral?.identifier,
-           characteristic.uuid == bmsNotifyCharacteristic?.uuid {
+        if peripheral === bmsPeripheral, characteristic === bmsNotifyCharacteristic, bmsNotifiedReady {
             bmsAdapter?.onNotification?(data)
         }
+    }
+
+    func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        guard peripheral === controllerPeripheral else { return }
+        if controllerAwaitingBondWriteAck && characteristic.uuid == controllerAuxWriteCharacteristic?.uuid {
+            controllerAwaitingBondWriteAck = false
+            if let error {
+                controllerAdapter?.onLog?("控制器配对密码写入失败：\(error.localizedDescription)")
+                central.cancelPeripheralConnection(peripheral)
+                return
+            }
+            scheduleControllerNotifyEnableAfterBond(peripheral: peripheral)
+            return
+        }
+        if controllerWriteInFlight,
+           controllerInFlightWriteType == .withResponse,
+           characteristic.uuid == controllerWriteCharacteristic?.uuid,
+           characteristic.service?.uuid == controllerWriteCharacteristic?.service?.uuid {
+            let failedChunkIndex = controllerInFlightChunkIndex
+            controllerWriteDrainWork?.cancel()
+            controllerWriteDrainWork = nil
+            controllerWriteInFlight = false
+            controllerInFlightWriteType = nil
+            controllerInFlightChunkIndex = 0
+            if let error {
+                controllerActiveWriteCommand = nil
+                if failedChunkIndex > 0 {
+                    // Earlier chunk(s) of this command were already accepted by the peer; reset link
+                    // so the peer can never concatenate the next command onto a buffered partial prefix.
+                    controllerAdapter?.onLog?("控制器分片指令写入中断（第 \(failedChunkIndex + 1) 片失败），主动断开重连以避免指令拼接：\(error.localizedDescription)")
+                    central.cancelPeripheralConnection(peripheral)
+                    return
+                }
+                controllerAdapter?.onLog?("控制器指令写入失败（已丢弃本条未发残片）：\(error.localizedDescription)")
+            }
+            drainControllerWriteQueueOnQueue()
+        }
+    }
+
+    func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) {
+        guard peripheral === controllerPeripheral else { return }
+        if let pendingBond = controllerPendingNoRespBondPayload,
+           let auxChar = controllerAuxWriteCharacteristic,
+           peripheral.state == .connected {
+            controllerPendingNoRespBondPayload = nil
+            peripheral.writeValue(pendingBond, for: auxChar, type: .withoutResponse)
+            scheduleControllerNotifyEnableAfterBond(peripheral: peripheral)
+            return
+        }
+        drainControllerWriteQueueOnQueue()
     }
 
     // MARK: - External Controller Internal Helpers
@@ -1347,15 +1640,65 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         if actual == want { return true }
         if actual.count == 4 && want == "0000\(actual)-0000-1000-8000-00805F9B34FB" { return true }
         if want.count == 4 && actual == "0000\(want)-0000-1000-8000-00805F9B34FB" { return true }
+        // Support custom 128-bit FE400001/2/3 serial pass-through bridges with varying vendor bases
+        if actual.count == 36 && want.count == 36 && want.hasPrefix("FE40000") && actual.prefix(9) == want.prefix(9) {
+            return true
+        }
         return false
+    }
+
+    private func retrieveConnectedPeripheralsWithMatchedServices(
+        candidateUUIDStrings: [String]
+    ) -> [(peripheral: CBPeripheral, matchedServiceUUIDs: [String])] {
+        var order: [UUID] = []
+        var peripheralsByID: [UUID: CBPeripheral] = [:]
+        var servicesByID: [UUID: [String]] = [:]
+
+        func appendService(_ raw: String, for id: UUID) {
+            let norm = raw.uppercased()
+            guard !norm.isEmpty else { return }
+            var list = servicesByID[id] ?? []
+            if !list.contains(where: { $0.caseInsensitiveCompare(norm) == .orderedSame }) {
+                list.append(norm)
+                servicesByID[id] = list
+            }
+        }
+
+        for uuidStr in candidateUUIDStrings {
+            let cbuuid = CBUUID(string: uuidStr)
+            for peripheral in central.retrieveConnectedPeripherals(withServices: [cbuuid]) {
+                let id = peripheral.identifier
+                if peripheralsByID[id] == nil {
+                    peripheralsByID[id] = peripheral
+                    order.append(id)
+                }
+                appendService(cbuuid.uuidString, for: id)
+            }
+        }
+
+        return order.compactMap { id in
+            guard let peripheral = peripheralsByID[id] else { return nil }
+            if let discovered = peripheral.services {
+                for svc in discovered {
+                    appendService(svc.uuid.uuidString, for: id)
+                }
+            }
+            return (peripheral, servicesByID[id] ?? [])
+        }
     }
 
     private func emitConnectedControllerPeripheralsOnQueue() {
         guard central.state == .poweredOn else { return }
-        let cbuuids = ExternalControllerRegistry.allCandidateServiceUUIDs.map { CBUUID(string: $0) }
-        guard !cbuuids.isEmpty else { return }
-        let connected = central.retrieveConnectedPeripherals(withServices: cbuuids)
-        for peripheral in connected {
+        let candidateUUIDs = ExternalControllerRegistry.allCandidateServiceUUIDs
+        guard !candidateUUIDs.isEmpty else { return }
+        let nusConnected = central.retrieveConnectedPeripherals(withServices: [Self.nusServiceUUID])
+        for p in nusConnected {
+            knownNUSPeripheralIDs.insert(p.identifier)
+        }
+        for (peripheral, matchedServiceUUIDs) in retrieveConnectedPeripheralsWithMatchedServices(candidateUUIDStrings: candidateUUIDs) {
+            guard peripheral.identifier != activePeripheral?.identifier,
+                  peripheral.identifier != bmsPeripheral?.identifier,
+                  !knownNUSPeripheralIDs.contains(peripheral.identifier) else { continue }
             discoveredPeripherals[peripheral.identifier] = peripheral
             let rawName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let device = BLEDiscoveredDevice(
@@ -1363,8 +1706,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 name: rawName.isEmpty ? "外接控制器 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
-                advertisedServiceUUIDs: ExternalControllerRegistry.allCandidateServiceUUIDs
+                advertisedServiceUUIDs: matchedServiceUUIDs,
+                nameSource: rawName.isEmpty ? .placeholder : .cached
             )
+            if device.isNinebotCandidate { continue }
             controllerAdapter?.onDiscoveredDevice?(device)
         }
     }
@@ -1380,32 +1725,103 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         if let idStr = controllerPendingDeviceID,
            let uuid = UUID(uuidString: idStr),
            uuid != activePeripheral?.identifier,
+           !knownNUSPeripheralIDs.contains(uuid),
            let known = central.retrievePeripherals(withIdentifiers: [uuid]).first {
             controllerAdapter?.onLog?("正在尝试直连已记住的外接控制器 UUID…")
             initiateControllerPeripheralConnection(known, isSavedUUIDAttempt: true)
             return
         }
 
-        // 2. Match cached peripheral by name
+        // 2. Match cached peripheral by name (using same Ninebot NUS/SN exclusion as live picker)
         if let nameHint = controllerPendingNameHint, !nameHint.isEmpty {
-            if let match = discoveredPeripherals.values.first(where: {
-                $0.identifier != activePeripheral?.identifier && matchesControllerNameHint($0.name, target: nameHint)
+            if let match = discoveredPeripherals.values.first(where: { cand in
+                let candName = (cand.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                let candProbe = BLEDiscoveredDevice(id: cand.identifier.uuidString, name: candName, rssi: 0, advertisesNUS: false)
+                return cand.identifier != activePeripheral?.identifier
+                    && cand.identifier != bmsPeripheral?.identifier
+                    && !knownNUSPeripheralIDs.contains(cand.identifier)
+                    && !candProbe.looksLikeNinebotSN
+                    && matchesControllerNameHint(candName, target: nameHint)
             }) {
                 initiateControllerPeripheralConnection(match, isSavedUUIDAttempt: false)
                 return
             }
             controllerAdapter?.onLog?("正在按名称「\(nameHint)」扫描附近外接控制器（\(profile.usesRandomAddressPerBoot ? "支持随机地址自动识别" : "标准扫描")）…")
             syncUnderlyingScanOnQueue()
+        } else if controllerPendingDeviceID != nil {
+            controllerAdapter?.onLog?("正在扫描已绑定的外接控制器…")
+            syncUnderlyingScanOnQueue()
         }
     }
 
     private func initiateControllerPeripheralConnection(_ peripheral: CBPeripheral, isSavedUUIDAttempt: Bool) {
+        // Guard against Ninebot vehicle peripheral being targeted via controller slot
+        let devName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if peripheral.identifier == activePeripheral?.identifier
+            || knownNUSPeripheralIDs.contains(peripheral.identifier)
+            || BLEDiscoveredDevice(id: peripheral.identifier.uuidString, name: devName, rssi: 0, advertisesNUS: false).looksLikeNinebotSN {
+            let token = controllerClientAttemptToken
+            controllerAdapter?.onLog?("已拒绝将九号车辆作为外接控制器建链")
+            controllerAdapter?.onDisconnected?(token, "不可将九号车辆作为外接控制器连接")
+            return
+        }
+
+        // If we are currently waiting for CoreBluetooth to finish canceling this exact same UUID,
+        // keep the old attempt retired until didDisconnectPeripheral resolves (or confirm .disconnected state).
+        if (controllerPendingCancelsByID[peripheral.identifier] ?? 0) > 0 {
+            controllerDeferredReconnectPeripheral = peripheral
+            controllerDeferredReconnectSavedFlag = isSavedUUIDAttempt
+            controllerDeferredReconnectWork?.cancel()
+            let expectedAttempt = controllerClientAttemptToken
+            let work = DispatchWorkItem { [weak self] in
+                guard let self,
+                      self.controllerClientAttemptToken == expectedAttempt,
+                      let deferred = self.controllerDeferredReconnectPeripheral,
+                      deferred.identifier == peripheral.identifier else { return }
+                let flag = self.controllerDeferredReconnectSavedFlag
+                self.controllerDeferredReconnectPeripheral = nil
+                self.controllerDeferredReconnectWork = nil
+                if deferred.state == .disconnected {
+                    self.controllerPendingCancelsByID.removeValue(forKey: deferred.identifier)
+                    self.beginImmediateControllerConnectOnQueue(deferred, isSavedUUIDAttempt: flag)
+                } else {
+                    self.central.cancelPeripheralConnection(deferred)
+                    self.controllerAdapter?.onLog?("等待控制器旧连接释放超时，交由重连退避稍后重试…")
+                    self.controllerAdapter?.onDisconnected?(expectedAttempt, "等待旧连接释放超时")
+                }
+            }
+            controllerDeferredReconnectWork = work
+            queue.asyncAfter(deadline: .now() + 2.0, execute: work)
+            return
+        }
+        beginImmediateControllerConnectOnQueue(peripheral, isSavedUUIDAttempt: isSavedUUIDAttempt)
+    }
+
+    private func beginImmediateControllerConnectOnQueue(_ peripheral: CBPeripheral, isSavedUUIDAttempt: Bool) {
         cancelControllerSavedUUIDFallbackOnQueue()
+        controllerPreSubscribeWork?.cancel()
+        controllerPreSubscribeWork = nil
+        controllerSetupTimeoutWork?.cancel()
+        controllerSetupTimeoutWork = nil
+        controllerWriteDrainWork?.cancel()
+        controllerWriteDrainWork = nil
+        controllerWriteQueue.removeAll(keepingCapacity: true)
+        controllerActiveWriteCommand = nil
+        controllerInFlightWriteType = nil
+        controllerWriteInFlight = false
+        controllerSessionToken &+= 1
+        controllerDidConnectInSession = false
         controllerFallbackScanWhileConnecting = false
         controllerPeripheral = peripheral
         controllerWriteCharacteristic = nil
         controllerNotifyCharacteristic = nil
-        controllerExtraWriteCharacteristics = []
+        controllerCandidateServices.removeAll(keepingCapacity: true)
+        controllerPendingServiceUUIDs.removeAll(keepingCapacity: true)
+        controllerDiscoveredServiceChars.removeAll(keepingCapacity: true)
+        controllerAuxATService = nil
+        controllerAuxWriteCharacteristic = nil
+        controllerAwaitingBondWriteAck = false
+        controllerPendingNoRespBondPayload = nil
         controllerNotifiedReady = false
         controllerRxLogCount = 0
         controllerTxLogCount = 0
@@ -1414,10 +1830,12 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         central.connect(peripheral, options: nil)
         if isSavedUUIDAttempt {
             let delay: TimeInterval = (controllerProfile?.usesRandomAddressPerBoot == true) ? 2.0 : 4.0
+            let expectedSession = controllerSessionToken
             let work = DispatchWorkItem { [weak self] in
                 guard let self,
+                      self.controllerSessionToken == expectedSession,
                       let active = self.controllerPeripheral,
-                      active.identifier == peripheral.identifier,
+                      active === peripheral,
                       active.state != .connected else { return }
                 self.controllerFallbackScanWhileConnecting = true
                 self.controllerAdapter?.onLog?("已记住的控制器地址暂未响应，自动切换按名称扫描广播…")
@@ -1435,17 +1853,45 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
 
     private func cleanupControllerPeripheral(cancelConnection: Bool) {
         cancelControllerSavedUUIDFallbackOnQueue()
+        controllerPreSubscribeWork?.cancel()
+        controllerPreSubscribeWork = nil
+        controllerSetupTimeoutWork?.cancel()
+        controllerSetupTimeoutWork = nil
+        controllerWriteDrainWork?.cancel()
+        controllerWriteDrainWork = nil
+        controllerDeferredReconnectWork?.cancel()
+        controllerDeferredReconnectWork = nil
+        controllerDeferredReconnectPeripheral = nil
+        controllerWriteQueue.removeAll(keepingCapacity: true)
+        controllerActiveWriteCommand = nil
+        controllerInFlightWriteType = nil
+        controllerInFlightChunkIndex = 0
+        controllerWriteInFlight = false
+        controllerSessionToken &+= 1
+        controllerDidConnectInSession = false
         controllerFallbackScanWhileConnecting = false
         if let peripheral = controllerPeripheral {
-            if cancelConnection && (peripheral.state == .connected || peripheral.state == .connecting) {
-                central.cancelPeripheralConnection(peripheral)
+            if cancelConnection && peripheral.state != .disconnected {
+                if peripheral.state == .disconnecting {
+                    // Cancellation is already in flight; ensure retirement stays tracked until didDisconnectPeripheral resolves
+                    controllerPendingCancelsByID[peripheral.identifier] = max(1, controllerPendingCancelsByID[peripheral.identifier] ?? 0)
+                } else {
+                    controllerPendingCancelsByID[peripheral.identifier, default: 0] += 1
+                    central.cancelPeripheralConnection(peripheral)
+                }
             }
             peripheral.delegate = nil
         }
         controllerPeripheral = nil
         controllerWriteCharacteristic = nil
         controllerNotifyCharacteristic = nil
-        controllerExtraWriteCharacteristics = []
+        controllerCandidateServices.removeAll(keepingCapacity: true)
+        controllerPendingServiceUUIDs.removeAll(keepingCapacity: true)
+        controllerDiscoveredServiceChars.removeAll(keepingCapacity: true)
+        controllerAuxATService = nil
+        controllerAuxWriteCharacteristic = nil
+        controllerAwaitingBondWriteAck = false
+        controllerPendingNoRespBondPayload = nil
         controllerNotifiedReady = false
         lock.withLock { _connectedControllerPeripheralID = nil }
     }
@@ -1462,122 +1908,226 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             return
         }
 
+        // Strict Ninebot isolation: reject Ninebot SN and NEVER allow Ninebot's Nordic UART (6E400001)
+        // on the external controller channel regardless of peripheral name.
+        let devName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let devProbe = BLEDiscoveredDevice(id: peripheral.identifier.uuidString, name: devName, rssi: 0, advertisesNUS: false)
+        if devProbe.looksLikeNinebotSN || services.contains(where: { $0.uuid == Self.nusServiceUUID }) {
+            knownNUSPeripheralIDs.insert(peripheral.identifier)
+            controllerAdapter?.onLog?("检测到九号车辆主蓝牙/NUS 服务，外接控制器通道已拒绝并断开")
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
+
         let orderedCandidates = profile.preferredServiceUUIDs + profile.fallbackServiceUUIDs
-        var targetService: CBService?
+        var matchedServices: [CBService] = []
         for cand in orderedCandidates {
-            if let hit = services.first(where: { uuidMatches($0.uuid, expectedUUID: cand) }) {
-                targetService = hit
-                break
+            if uuidMatches(Self.nusServiceUUID, expectedUUID: cand) {
+                continue
+            }
+            if let hit = services.first(where: { uuidMatches($0.uuid, expectedUUID: cand) }),
+               !matchedServices.contains(where: { $0.uuid == hit.uuid }) {
+                matchedServices.append(hit)
             }
         }
-        if targetService == nil {
+        guard !matchedServices.isEmpty else {
             let foundList = services.map { $0.uuid.uuidString }.joined(separator: ", ")
             controllerAdapter?.onLog?("未命中预期控制器服务（设备服务列表：\(foundList)），断开重试")
             central.cancelPeripheralConnection(peripheral)
             return
         }
-        if let svc = targetService {
-            controllerAdapter?.onLog?("命中控制器服务 \(svc.uuid.uuidString)，正在发现特征值…")
+
+        var auxService: CBService?
+        if let payload = profile.preSubscribeAuxiliaryPayload, !payload.isEmpty, !profile.auxiliaryWriteServiceUUIDs.isEmpty {
+            for auxCand in profile.auxiliaryWriteServiceUUIDs {
+                if let hit = services.first(where: { uuidMatches($0.uuid, expectedUUID: auxCand) }) {
+                    auxService = hit
+                    break
+                }
+            }
+        }
+
+        controllerCandidateServices = matchedServices
+        controllerAuxATService = auxService
+        controllerAuxWriteCharacteristic = nil
+        controllerDiscoveredServiceChars.removeAll(keepingCapacity: true)
+        controllerPendingServiceUUIDs.removeAll(keepingCapacity: true)
+
+        var toDiscover: [CBService] = matchedServices
+        if let aux = auxService, !toDiscover.contains(where: { $0.uuid == aux.uuid }) {
+            toDiscover.append(aux)
+        }
+        for svc in toDiscover {
+            controllerPendingServiceUUIDs.insert(svc.uuid)
+        }
+
+        // Guard characteristic discovery + optional FFC0 bonding + notify setup with a 6s deadline.
+        let expectedSession = controllerSessionToken
+        controllerSetupTimeoutWork?.cancel()
+        let setupTimeout = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.controllerSessionToken == expectedSession,
+                  self.controllerPeripheral === peripheral,
+                  !self.controllerNotifiedReady else { return }
+            self.controllerAdapter?.onLog?("控制器通道初始化超时，主动断开重试…")
+            self.central.cancelPeripheralConnection(peripheral)
+        }
+        controllerSetupTimeoutWork = setupTimeout
+        queue.asyncAfter(deadline: .now() + 6.0, execute: setupTimeout)
+
+        let svcNames = toDiscover.map { $0.uuid.uuidString }.joined(separator: ", ")
+        controllerAdapter?.onLog?("命中控制器服务 [\(svcNames)]，正在发现特征值…")
+        for svc in toDiscover {
             peripheral.discoverCharacteristics(nil, for: svc)
         }
     }
 
     private func handleControllerDiscoveredCharacteristics(_ peripheral: CBPeripheral, service: CBService, error: Error?) {
+        guard let profile = controllerProfile else { return }
+        // Ignore stale or duplicate callbacks for services not currently pending
+        guard controllerPendingServiceUUIDs.remove(service.uuid) != nil else { return }
+
         if let error {
-            controllerAdapter?.onLog?("发现控制器特征值失败：\(error.localizedDescription)")
-            central.cancelPeripheralConnection(peripheral)
-            return
-        }
-        guard let profile = controllerProfile, let chars = service.characteristics, !chars.isEmpty else {
-            controllerAdapter?.onLog?("控制器服务下无可用特征值，断开重试")
-            central.cancelPeripheralConnection(peripheral)
-            return
+            controllerAdapter?.onLog?("发现服务 \(service.uuid.uuidString) 特征失败：\(error.localizedDescription)")
+        } else {
+            controllerDiscoveredServiceChars[service.uuid] = service.characteristics ?? []
         }
 
-        var chosenNotify: CBCharacteristic?
-        for cand in profile.preferredNotifyUUIDs {
-            if let hit = chars.first(where: {
-                uuidMatches($0.uuid, expectedUUID: cand)
-                    && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
-            }) {
-                chosenNotify = hit
-                break
+        guard controllerPendingServiceUUIDs.isEmpty else { return }
+
+        // Evaluate candidate services in strict priority order and choose a valid notify+write pair from ONE service.
+        var selectedNotify: CBCharacteristic?
+        var selectedWrite: CBCharacteristic?
+        var selectedServiceUUID: CBUUID?
+
+        for svc in controllerCandidateServices {
+            guard let chars = controllerDiscoveredServiceChars[svc.uuid], !chars.isEmpty else { continue }
+            var chosenNotify: CBCharacteristic?
+            for cand in profile.preferredNotifyUUIDs {
+                if let hit = chars.first(where: {
+                    uuidMatches($0.uuid, expectedUUID: cand)
+                        && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
+                }) {
+                    chosenNotify = hit
+                    break
+                }
             }
-        }
-        if chosenNotify == nil && profile.allowAnyNotifyCharacteristicFallback {
-            chosenNotify = chars.first(where: { $0.properties.contains(.notify) || $0.properties.contains(.indicate) })
-        }
+            if chosenNotify == nil && profile.allowAnyNotifyCharacteristicFallback {
+                chosenNotify = chars.first(where: { $0.properties.contains(.notify) || $0.properties.contains(.indicate) })
+            }
+            guard let notifyChar = chosenNotify else { continue }
 
-        var chosenWrite: CBCharacteristic?
-        let writeable: (CBCharacteristic) -> Bool = {
-            $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write)
-        }
-        // Shared-channel protocols (APT A8) expose write and notify on the SAME characteristic.
-        if profile.writeNotifyCharacteristicShared, let n = chosenNotify, writeable(n) {
-            chosenWrite = n
-        }
-        // Pass 1: dedicated write characteristic distinct from the notify one, in profile order.
-        // On modules such as APT where FFE1 carries notify+write and FFE2 is the real command
-        // channel, writing to FFE1 would be ignored by the controller.
-        if chosenWrite == nil {
+            var chosenWrite: CBCharacteristic?
             for cand in profile.preferredWriteUUIDs {
                 if let hit = chars.first(where: {
                     uuidMatches($0.uuid, expectedUUID: cand)
-                        && writeable($0)
-                        && $0 !== chosenNotify
+                        && ($0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
                 }) {
                     chosenWrite = hit
                     break
                 }
             }
-        }
-        // Pass 2: any other write characteristic that is not the notify one.
-        if chosenWrite == nil {
-            chosenWrite = chars.first(where: { writeable($0) && $0 !== chosenNotify })
-        }
-        // Pass 3: fall back to the notify char itself only when it also supports write.
-        if chosenWrite == nil, let n = chosenNotify, writeable(n) {
-            chosenWrite = n
+            if chosenWrite == nil,
+               notifyChar.properties.contains(.writeWithoutResponse) || notifyChar.properties.contains(.write) {
+                chosenWrite = notifyChar
+            }
+            if chosenWrite == nil {
+                chosenWrite = chars.first(where: { $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write) })
+            }
+
+            if selectedNotify == nil {
+                selectedNotify = notifyChar
+                selectedWrite = chosenWrite
+                selectedServiceUUID = svc.uuid
+            }
+            if chosenWrite != nil {
+                selectedNotify = notifyChar
+                selectedWrite = chosenWrite
+                selectedServiceUUID = svc.uuid
+                break
+            }
         }
 
-        guard let notifyChar = chosenNotify else {
-            let charList = chars.map { $0.uuid.uuidString }.joined(separator: ", ")
-            controllerAdapter?.onLog?("未找到支持通知的控制器特征值（现有特征：\(charList)），断开重试")
+        guard let notifyChar = selectedNotify else {
+            controllerAdapter?.onLog?("候选控制器服务下均未找到可用通知特征值，断开重试")
             central.cancelPeripheralConnection(peripheral)
             return
         }
+
         controllerNotifyCharacteristic = notifyChar
-        controllerWriteCharacteristic = chosenWrite
-        // Mirroring onto every other writable characteristic is a diagnostics-only aid.
-        // Protocols that own a single shared channel (APT A8) must opt out, otherwise the
-        // duplicate write on the secondary characteristic can disturb the controller.
-        controllerExtraWriteCharacteristics = profile.mirrorWriteToExtraCharacteristics
-            ? chars.filter {
-                $0.uuid != chosenWrite?.uuid
-                    && ( $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
-            }
-            : []
+        controllerWriteCharacteristic = selectedWrite
         controllerAdapter?.onLog?(
-            "控制器特征清单：\(chars.map { controllerCharacteristicDescription($0) }.joined(separator: "，"))"
-            + " → notify=\(notifyChar.uuid.uuidString) write=\(chosenWrite?.uuid.uuidString ?? "无")"
+            "已锁定控制器通道（服务 \(selectedServiceUUID?.uuidString ?? "-") · notify=\(notifyChar.uuid.uuidString) · write=\(selectedWrite?.uuid.uuidString ?? "只读")）"
         )
-        peripheral.setNotifyValue(true, for: notifyChar)
-        // Diagnostic: some modules only expose their current state after an explicit read.
-        for characteristic in chars {
-            peripheral.readValue(for: characteristic)
+
+        // Check optional auxiliary pre-subscribe AT bonding service (e.g. LingBo FFC0).
+        // Protect saved PIN from ever being transmitted to a different device matched only by generic name fallback.
+        if let auxSvc = controllerAuxATService,
+           let auxChars = controllerDiscoveredServiceChars[auxSvc.uuid],
+           let auxPayload = profile.preSubscribeAuxiliaryPayload,
+           !auxPayload.isEmpty,
+           let auxChar = auxChars.first(where: { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }) {
+            let matchesPinnedID: Bool = {
+                guard let pinned = controllerPendingDeviceID, !pinned.isEmpty else { return true }
+                return pinned.caseInsensitiveCompare(peripheral.identifier.uuidString) == .orderedSame
+            }()
+            guard matchesPinnedID else {
+                controllerAdapter?.onLog?("检测到连接设备与已保存控制器 ID 不一致，为保护配对密码已拒绝自动发送并断开，请在设置中重新选择设备")
+                central.cancelPeripheralConnection(peripheral)
+                return
+            }
+            controllerAuxWriteCharacteristic = auxChar
+            if auxChar.properties.contains(.write) {
+                controllerAwaitingBondWriteAck = true
+                controllerAdapter?.onLog?("正在向控制器配对通道（\(auxChar.uuid.uuidString)）写入绑定密码并等待确认…")
+                peripheral.writeValue(auxPayload, for: auxChar, type: .withResponse)
+            } else if peripheral.canSendWriteWithoutResponse {
+                controllerAdapter?.onLog?("正在向控制器配对通道（\(auxChar.uuid.uuidString)）写入绑定密码…")
+                peripheral.writeValue(auxPayload, for: auxChar, type: .withoutResponse)
+                scheduleControllerNotifyEnableAfterBond(peripheral: peripheral)
+            } else {
+                controllerPendingNoRespBondPayload = auxPayload
+                controllerAdapter?.onLog?("控制器配对通道写缓冲暂满，等待就绪后发送绑定密码…")
+            }
+        } else {
+            peripheral.setNotifyValue(true, for: notifyChar)
         }
+    }
+
+    private func scheduleControllerNotifyEnableAfterBond(peripheral: CBPeripheral) {
+        guard let profile = controllerProfile,
+              let notifyChar = controllerNotifyCharacteristic,
+              controllerPeripheral === peripheral else { return }
+        let delayMs = profile.preSubscribeDelayMs
+        let expectedSession = controllerSessionToken
+        controllerAdapter?.onLog?("控制器绑定密码写入完成，等待 \(delayMs)ms 后开启数据通知…")
+        let work = DispatchWorkItem { [weak self] in
+            guard let self,
+                  self.controllerSessionToken == expectedSession,
+                  self.controllerPeripheral === peripheral,
+                  peripheral.state == .connected,
+                  !self.controllerNotifiedReady else { return }
+            peripheral.setNotifyValue(true, for: notifyChar)
+        }
+        controllerPreSubscribeWork?.cancel()
+        controllerPreSubscribeWork = work
+        queue.asyncAfter(deadline: .now() + .milliseconds(delayMs), execute: work)
     }
 
     // MARK: - Smart BMS Internal Helpers
 
     private func emitConnectedBMSPeripheralsOnQueue() {
         guard central.state == .poweredOn else { return }
-        let cbuuids = BMSDriverRegistry.allCandidateServiceUUIDs.map { CBUUID(string: $0) }
-        guard !cbuuids.isEmpty else { return }
-        let connected = central.retrieveConnectedPeripherals(withServices: cbuuids)
-        for peripheral in connected {
+        let candidateUUIDs = BMSDriverRegistry.allCandidateServiceUUIDs
+        guard !candidateUUIDs.isEmpty else { return }
+        let nusConnected = central.retrieveConnectedPeripherals(withServices: [Self.nusServiceUUID])
+        for p in nusConnected {
+            knownNUSPeripheralIDs.insert(p.identifier)
+        }
+        for (peripheral, matchedServiceUUIDs) in retrieveConnectedPeripheralsWithMatchedServices(candidateUUIDStrings: candidateUUIDs) {
             guard peripheral.identifier != activePeripheral?.identifier,
-                  peripheral.identifier != controllerPeripheral?.identifier else { continue }
+                  peripheral.identifier != controllerPeripheral?.identifier,
+                  !knownNUSPeripheralIDs.contains(peripheral.identifier) else { continue }
             discoveredPeripherals[peripheral.identifier] = peripheral
             let rawName = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let device = BLEDiscoveredDevice(
@@ -1585,8 +2135,10 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                 name: rawName.isEmpty ? "BMS / 计量模块 (系统已连)" : rawName,
                 rssi: 0,
                 advertisesNUS: false,
-                advertisedServiceUUIDs: BMSDriverRegistry.allCandidateServiceUUIDs
+                advertisedServiceUUIDs: matchedServiceUUIDs,
+                nameSource: rawName.isEmpty ? .placeholder : .cached
             )
+            if device.isNinebotCandidate { continue }
             bmsAdapter?.onDiscoveredDevice?(device)
         }
     }
@@ -1631,10 +2183,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         cancelBMSSavedUUIDFallbackOnQueue()
         bmsFallbackScanWhileConnecting = false
         bmsPeripheral = peripheral
-        bmsWriteCharacteristic = nil
-        bmsNotifyCharacteristic = nil
-        bmsActiveServiceUUID = nil
-        bmsNotifiedReady = false
+        resetBMSChannels()
         peripheral.delegate = self
         syncUnderlyingScanOnQueue()
         central.connect(peripheral, options: nil)
@@ -1668,100 +2217,108 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             peripheral.delegate = nil
         }
         bmsPeripheral = nil
-        bmsWriteCharacteristic = nil
-        bmsNotifyCharacteristic = nil
-        bmsActiveServiceUUID = nil
-        bmsNotifiedReady = false
+        resetBMSChannels()
         lock.withLock { _connectedBMSPeripheralID = nil }
     }
 
-    private func handleBMSDiscoveredServices(_ peripheral: CBPeripheral, error: Error?) {
-        if let error {
-            bmsAdapter?.onLog?("发现 BMS 服务失败：\(error.localizedDescription)")
-            central.cancelPeripheralConnection(peripheral)
-            return
-        }
-        guard let profile = bmsProfile, let services = peripheral.services, !services.isEmpty else {
-            bmsAdapter?.onLog?("未发现任何 BMS 蓝牙服务，断开重试")
-            central.cancelPeripheralConnection(peripheral)
-            return
-        }
+    private func resetBMSChannels() {
+        bmsSetupTimeout?.cancel()
+        bmsSetupTimeout = nil
+        bmsDiscoveringService = nil
+        bmsRemainingServices.removeAll()
+        bmsRemainingChannels.removeAll()
+        bmsWriteCharacteristic = nil
+        bmsNotifyCharacteristic = nil
+        bmsNotifiedReady = false
+    }
 
-        let orderedCandidates = profile.preferredServiceUUIDs + profile.fallbackServiceUUIDs
-        var targetService: CBService?
-        for cand in orderedCandidates {
-            if let hit = services.first(where: { uuidMatches($0.uuid, expectedUUID: cand) }) {
-                targetService = hit
-                break
-            }
-        }
-        if targetService == nil {
-            let foundList = services.map { $0.uuid.uuidString }.joined(separator: ", ")
-            bmsAdapter?.onLog?("未命中预期 BMS 服务（设备服务列表：\(foundList)），断开重试")
+    private func handleBMSDiscoveredServices(_ peripheral: CBPeripheral, error: Error?) {
+        guard peripheral === bmsPeripheral else { return }
+        guard error == nil, let profile = bmsProfile, let services = peripheral.services else {
+            bmsAdapter?.onLog?("发现 BMS 服务失败：\(error?.localizedDescription ?? "无可用服务")")
             central.cancelPeripheralConnection(peripheral)
             return
         }
-        if let svc = targetService {
-            bmsActiveServiceUUID = svc.uuid.uuidString
-            bmsAdapter?.onLog?("命中 BMS 服务 \(svc.uuid.uuidString)，正在发现特征值…")
-            peripheral.discoverCharacteristics(nil, for: svc)
+        bmsRemainingServices = profile.allCandidateServiceUUIDs.flatMap { uuid in
+            services.filter { uuidMatches($0.uuid, expectedUUID: uuid) }
         }
+        if bmsRemainingServices.isEmpty {
+            let foundList = services.map { $0.uuid.uuidString }.joined(separator: ", ")
+            bmsAdapter?.onLog?("未命中预期 BMS 服务（设备服务列表：\(foundList.isEmpty ? "无" : foundList)），断开重试")
+            central.cancelPeripheralConnection(peripheral)
+            return
+        }
+        advanceBMSChannelOrDisconnect(peripheral)
     }
 
     private func handleBMSDiscoveredCharacteristics(_ peripheral: CBPeripheral, service: CBService, error: Error?) {
+        guard peripheral === bmsPeripheral, service === bmsDiscoveringService, let profile = bmsProfile else { return }
+        bmsDiscoveringService = nil
         if let error {
             bmsAdapter?.onLog?("发现 BMS 特征值失败：\(error.localizedDescription)")
-            central.cancelPeripheralConnection(peripheral)
-            return
-        }
-        guard let profile = bmsProfile, let chars = service.characteristics, !chars.isEmpty else {
-            bmsAdapter?.onLog?("BMS 服务下无可用特征值，断开重试")
-            central.cancelPeripheralConnection(peripheral)
-            return
-        }
-
-        // Handle dual-FFE1 boards (e.g. JK BMS exposing two FFE1 characteristics: one notify, one write)
-        var chosenNotify: CBCharacteristic?
-        for cand in profile.preferredNotifyUUIDs {
-            if let hit = chars.first(where: {
-                uuidMatches($0.uuid, expectedUUID: cand)
-                    && ($0.properties.contains(.notify) || $0.properties.contains(.indicate))
-            }) {
-                chosenNotify = hit
-                break
+        } else {
+            let chars = service.characteristics ?? []
+            let properties = chars.map { characteristic in
+                BMSBLECharacteristic(uuid: characteristic.uuid.uuidString,
+                    canWrite: characteristic.properties.contains(.write) || characteristic.properties.contains(.writeWithoutResponse),
+                    canNotify: characteristic.properties.contains(.notify) || characteristic.properties.contains(.indicate))
+            }
+            bmsRemainingChannels = profile.endpoints(forService: service.uuid.uuidString, characteristics: properties).map { pair in
+                (write: pair.write.map { chars[$0] }, notify: chars[pair.notify])
             }
         }
-        if chosenNotify == nil && profile.allowAnyNotifyCharacteristicFallback {
-            chosenNotify = chars.first(where: { $0.properties.contains(.notify) || $0.properties.contains(.indicate) })
-        }
+        advanceBMSChannelOrDisconnect(peripheral)
+    }
 
-        var chosenWrite: CBCharacteristic?
-        for cand in profile.preferredWriteUUIDs {
-            if let hit = chars.first(where: {
-                uuidMatches($0.uuid, expectedUUID: cand)
-                    && ($0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write))
-            }) {
-                chosenWrite = hit
-                break
-            }
-        }
-        if chosenWrite == nil, let n = chosenNotify,
-           n.properties.contains(.writeWithoutResponse) || n.properties.contains(.write) {
-            chosenWrite = n
-        }
-        if chosenWrite == nil {
-            chosenWrite = chars.first(where: { $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write) })
-        }
-
-        guard let notifyChar = chosenNotify else {
-            let charList = chars.map { $0.uuid.uuidString }.joined(separator: ", ")
-            bmsAdapter?.onLog?("未找到支持通知的 BMS 特征值（现有特征：\(charList)），断开重试")
+    private func advanceBMSChannelOrDisconnect(_ peripheral: CBPeripheral) {
+        if !useNextBMSChannel(on: peripheral) {
+            bmsSetupTimeout?.cancel()
+            bmsAdapter?.onLog?("没有其他可用的 BMS 蓝牙通道，断开重试")
             central.cancelPeripheralConnection(peripheral)
-            return
         }
-        bmsNotifyCharacteristic = notifyChar
-        bmsWriteCharacteristic = chosenWrite
-        peripheral.setNotifyValue(true, for: notifyChar)
+    }
+
+    private func useNextBMSChannel(on peripheral: CBPeripheral) -> Bool {
+        guard !bmsRemainingChannels.isEmpty || !bmsRemainingServices.isEmpty else { return false }
+        bmsNotifiedReady = false
+        bmsSetupTimeout?.cancel()
+        let timeout = DispatchWorkItem { [weak self, weak peripheral] in
+            guard let self, let peripheral, peripheral === self.bmsPeripheral, !self.bmsNotifiedReady else { return }
+            self.bmsAdapter?.onLog?("BMS 通道初始化超时（8s），尝试下一候选通道…")
+            self.advanceBMSChannelOrDisconnect(peripheral)
+        }
+        bmsSetupTimeout = timeout
+        queue.asyncAfter(deadline: .now() + 8, execute: timeout)
+
+        let previous = bmsNotifyCharacteristic
+        let next = bmsRemainingChannels.isEmpty ? nil : bmsRemainingChannels.removeFirst()
+        bmsNotifyCharacteristic = next?.notify
+        bmsWriteCharacteristic = next?.write
+        if let previous, previous !== next?.notify, previous.isNotifying {
+            peripheral.setNotifyValue(false, for: previous)
+        }
+        if let next {
+            if next.notify.isNotifying {
+                markBMSChannelReady(peripheral, notify: next.notify)
+            } else {
+                peripheral.setNotifyValue(true, for: next.notify)
+            }
+        } else {
+            let service = bmsRemainingServices.removeFirst()
+            bmsDiscoveringService = service
+            peripheral.discoverCharacteristics(nil, for: service)
+        }
+        return true
+    }
+
+    private func markBMSChannelReady(_ peripheral: CBPeripheral, notify: CBCharacteristic) {
+        guard !bmsNotifiedReady else { return }
+        bmsSetupTimeout?.cancel()
+        bmsSetupTimeout = nil
+        bmsNotifiedReady = true
+        let name = (peripheral.name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        bmsAdapter?.onLog?("BMS 通知通道已开启（写入 \(bmsWriteCharacteristic?.uuid.uuidString ?? "无")、通知 \(notify.uuid.uuidString)）")
+        bmsAdapter?.onConnected?(name, peripheral.identifier.uuidString, notify.service?.uuid.uuidString)
     }
 }
 
@@ -1772,9 +2329,9 @@ private final class CoreBluetoothControllerChannelAdapter: ControllerBLETranspor
 
     var adapterState: BLEAdapterState { owner?.adapterState ?? .unknown }
     var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Void)?
-    var onConnected: ((String, String) -> Void)?
-    var onDisconnected: ((String?) -> Void)?
-    var onNotification: ((Data) -> Void)?
+    var onConnected: ((UInt64, String, String) -> Void)?
+    var onDisconnected: ((UInt64, String?) -> Void)?
+    var onNotification: ((UInt64, Data) -> Void)?
     var onLog: ((String) -> Void)?
 
     init(owner: CoreBluetoothTransport) {
@@ -1783,11 +2340,12 @@ private final class CoreBluetoothControllerChannelAdapter: ControllerBLETranspor
 
     func startScan() { owner?.controllerStartScan() }
     func stopScan() { owner?.controllerStopScan() }
-    func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile) {
-        owner?.controllerConnect(deviceID: deviceID, nameHint: nameHint, profile: profile)
+    func connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: UInt64) {
+        owner?.controllerConnect(deviceID: deviceID, nameHint: nameHint, profile: profile, attemptToken: attemptToken)
     }
     func disconnect() { owner?.controllerDisconnect() }
     func writeWithoutResponse(_ data: Data) { owner?.controllerWriteWithoutResponse(data) }
+    func write(_ data: Data, preferWithResponse: Bool) { owner?.controllerWrite(data, preferWithResponse: preferWithResponse) }
 }
 
 /// Lightweight proxy exposing the tertiary Smart BMS slot of `CoreBluetoothTransport`
@@ -1812,6 +2370,7 @@ private final class CoreBluetoothBMSChannelAdapter: BMSBLETransport {
         owner?.bmsConnect(deviceID: deviceID, nameHint: nameHint, profile: profile)
     }
     func disconnect() { owner?.bmsDisconnect() }
+    func tryNextReadChannel() -> Bool { owner?.bmsTryNextReadChannel() ?? false }
     func write(_ data: Data, preferWithResponse: Bool) {
         owner?.bmsWrite(data, preferWithResponse: preferWithResponse)
     }

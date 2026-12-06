@@ -17,6 +17,15 @@ class ANTBMSDriver : BMSDriver {
     enum class SubProtocol { MODERN_7E_A1, LEGACY_AA_55 }
 
     companion object {
+        val ADDITIONAL_CHANNELS: List<BMSBLEChannel> = listOf(
+            BMSBLEChannel(service = "FFE2", write = "FFE3", notify = "FFE3"),
+            BMSBLEChannel(service = "FFE4", write = "FFE5", notify = "FFE5"),
+            BMSBLEChannel(service = "FFE0", write = "FFE2", notify = "FFE3"),
+            BMSBLEChannel(service = "FFE0", write = "FFE3", notify = "FFE2"),
+            BMSBLEChannel(service = "FFE0", write = "FFE4", notify = "FFE5"),
+            BMSBLEChannel(service = "FFE0", write = "FFE5", notify = "FFE4")
+        )
+
         val BLE_PROFILE = BMSBLEProfile(
             preferredServiceUUIDs = listOf("FFE0"),
             fallbackServiceUUIDs = emptyList(),
@@ -25,7 +34,8 @@ class ANTBMSDriver : BMSDriver {
             nameHintPrefixes = listOf("ANT-BLE", "ANT_BLE", "ANTBMS"),
             manufacturerIds = emptyList(),
             skipMtuRequest = true,
-            allowAnyNotifyCharacteristicFallback = true
+            allowAnyNotifyCharacteristicFallback = true,
+            additionalChannels = ADDITIONAL_CHANNELS
         )
 
         fun makeModernReadCommand(cmd: Int = 0x01, addr: Int = 0x0000, length: Int = 0xBE): ByteArray {
@@ -86,11 +96,13 @@ class ANTBMSDriver : BMSDriver {
     override fun matchConfidence(device: BLEDiscoveredDevice): Int {
         var score = 0
         val upper = device.name.trim().uppercase()
-        val hasFFE0 = device.advertisedServiceUUIDs.any { BMSChecksum.uuidMatches(it, "FFE0") }
+        val hasAntService = device.advertisedServiceUUIDs.any { uuid ->
+            BLE_PROFILE.allCandidateServiceUUIDs.any { BMSChecksum.uuidMatches(uuid, it) }
+        }
         if (upper.startsWith("ANT-BLE") || upper.startsWith("ANT_BLE") || upper.startsWith("ANTBMS")) {
             score += 90
         }
-        if (hasFFE0 && score > 0) score += 15
+        if (hasAntService && score > 0) score += 15
         return score
     }
 
@@ -128,18 +140,7 @@ class ANTBMSDriver : BMSDriver {
     ): Pair<BMSTelemetry, BMSDecodeResult> {
         if (chunk.isEmpty()) return telemetry to BMSDecodeResult()
 
-        if (chunk.size >= 4 &&
-            (chunk[0].toInt() and 0xFF) == 0xAA && (chunk[1].toInt() and 0xFF) == 0x55 &&
-            (chunk[2].toInt() and 0xFF) == 0xAA && (chunk[3].toInt() and 0xFF) == 0xFF
-        ) {
-            frameBuffer = ByteArray(0)
-        } else if (chunk.size >= 10 &&
-            (chunk[0].toInt() and 0xFF) == 0x7E && (chunk[1].toInt() and 0xFF) == 0xA1 &&
-            (frameBuffer.isEmpty() || (frameBuffer[0].toInt() and 0xFF) != 0x7E)
-        ) {
-            frameBuffer = ByteArray(0)
-        }
-
+        // Payload can contain either header at a BLE notification boundary. Frame length and checksum determine alignment.
         val out = ByteArrayOutputStream(frameBuffer.size + chunk.size)
         out.write(frameBuffer)
         out.write(chunk)
@@ -180,8 +181,7 @@ class ANTBMSDriver : BMSDriver {
                     continue
                 }
                 frameBuffer = frameBuffer.copyOfRange(expLen, frameBuffer.size)
-                lockedSubProtocol = SubProtocol.MODERN_7E_A1
-                if ((frame[2].toInt() and 0xFF) == 0x11) {
+                if ((frame[2].toInt() and 0xFF) == 0x11 && frame[3].toInt() == 0 && frame[4].toInt() == 0) {
                     val parsed = parseModernStatusFrame(frame, curTelemetry, nowWallMs, uptimeSec)
                     if (parsed != null) {
                         curTelemetry = parsed
@@ -190,8 +190,6 @@ class ANTBMSDriver : BMSDriver {
                         detectedKind = BMSKind.ANT
                         protocolLabel = curTelemetry.detectedProtocolLabel
                     }
-                } else {
-                    validFrames += 1
                 }
                 continue
             }
@@ -211,12 +209,14 @@ class ANTBMSDriver : BMSDriver {
                     continue
                 }
                 frameBuffer = frameBuffer.copyOfRange(140, frameBuffer.size)
-                lockedSubProtocol = SubProtocol.LEGACY_AA_55
-                curTelemetry = parseLegacyStatusFrame(frame, curTelemetry, nowWallMs, uptimeSec)
-                validFrames += 1
-                telemetryUpdated = true
-                detectedKind = BMSKind.ANT
-                protocolLabel = curTelemetry.detectedProtocolLabel
+                val parsed = parseLegacyStatusFrame(frame, curTelemetry, nowWallMs, uptimeSec)
+                if (parsed != null) {
+                    curTelemetry = parsed
+                    validFrames += 1
+                    telemetryUpdated = true
+                    detectedKind = BMSKind.ANT
+                    protocolLabel = curTelemetry.detectedProtocolLabel
+                }
                 continue
             }
 
@@ -272,8 +272,9 @@ class ANTBMSDriver : BMSDriver {
         uptimeSec: Double
     ): BMSTelemetry? {
         if (frame.size < 48) return null
-        val tempCount = min(6, frame[8].toInt() and 0xFF)
-        val cellCount = min(32, frame[9].toInt() and 0xFF)
+        val tempCount = frame[8].toInt() and 0xFF
+        val cellCount = frame[9].toInt() and 0xFF
+        if (tempCount > 16 || cellCount !in 1..64) return null
         val dynStart = (tempCount + cellCount) * 2
         if (dynStart + 58 > frame.size - 4) return null
 
@@ -281,8 +282,8 @@ class ANTBMSDriver : BMSDriver {
         for (i in 0 until cellCount) {
             val pos = 34 + i * 2
             if (pos + 2 > frame.size - 4) break
-            val mv = BMSChecksum.readUInt16LE(frame, pos)
-            if (mv > 0) cells.add(mv / 1000.0)
+            val mv = BMSChecksum.readUInt16LE(frame, pos) and 0x1FFF
+            if (mv in 500..6000) cells.add(mv / 1000.0)
         }
 
         val temps = ArrayList<Double>()
@@ -292,7 +293,7 @@ class ANTBMSDriver : BMSDriver {
             val pos = tempBase + i * 2
             if (pos + 2 > frame.size - 4) break
             val c = BMSChecksum.readInt16LE(frame, pos).toDouble()
-            if (c in -45.0..130.0) {
+            if (c != -40.0 && c in -45.0..130.0) {
                 if (i == tempCount) mosTemp = c else if (i < tempCount) temps.add(c)
             }
         }
@@ -302,7 +303,9 @@ class ANTBMSDriver : BMSDriver {
         // (same hardware convention as Legacy ANT 140B; negate into BMSTelemetry charge-positive convention).
         val rawCurrent = BMSChecksum.readInt16LE(frame, dynStart + 40) / 10.0
         val current = if (rawCurrent == 0.0) 0.0 else -rawCurrent
-        val soc = min(100, BMSChecksum.readUInt16LE(frame, dynStart + 42))
+        val soc = BMSChecksum.readUInt16LE(frame, dynStart + 42)
+        if (voltage <= 0.0 || voltage > 650.0 || soc > 100) return null
+        lockedSubProtocol = SubProtocol.MODERN_7E_A1
         val disMosState = frame[dynStart + 46].toInt() and 0xFF
         val chgMosState = frame[dynStart + 47].toInt() and 0xFF
         val balState = frame[dynStart + 48].toInt() and 0xFF
@@ -342,25 +345,28 @@ class ANTBMSDriver : BMSDriver {
         telemetry: BMSTelemetry,
         nowWallMs: Long,
         uptimeSec: Double
-    ): BMSTelemetry {
+    ): BMSTelemetry? {
+        if (frame.size != 140) return null
         val voltage = BMSChecksum.readUInt16BE(frame, 4) / 10.0
-        val cellCount = min(32, frame[123].toInt() and 0xFF)
+        val cellCount = frame[123].toInt() and 0xFF
+        val soc = frame[74].toInt() and 0xFF
+        if (cellCount !in 1..32 || voltage <= 0.0 || voltage > 650.0 || soc > 100) return null
+        lockedSubProtocol = SubProtocol.LEGACY_AA_55
         val cells = ArrayList<Double>(cellCount)
         for (i in 0 until cellCount) {
             val pos = 6 + i * 2
             if (pos + 2 > 70) break
             val mv = BMSChecksum.readUInt16BE(frame, pos)
-            if (mv > 0) cells.add(mv / 1000.0)
+            if (mv in 500..6000) cells.add(mv / 1000.0)
         }
 
         val rawCurrent = BMSChecksum.readInt32BE(frame, 70) / 10.0
         val current = if (rawCurrent == 0.0) 0.0 else -rawCurrent
-        val soc = min(100, frame[74].toInt() and 0xFF)
         val designAh = BMSChecksum.readUInt32BE(frame, 75) / 1_000_000.0
         val remainingAh = BMSChecksum.readUInt32BE(frame, 79) / 1_000_000.0
 
         val temps = ArrayList<Double>()
-        for (i in 0 until 4) {
+        for (i in 0 until 6) {
             val c = BMSChecksum.readInt16BE(frame, 91 + i * 2).toDouble()
             if (c in -45.0..130.0) temps.add(c)
         }

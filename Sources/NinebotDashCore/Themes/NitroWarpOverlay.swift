@@ -4,31 +4,40 @@
 
 import Foundation
 
-// MARK: - Two-Stage Pure Nitro Takeover HUD & Reserved 3-State NOS Tank Widget
+// MARK: - Three-Stage Multi-Color Nitro Strobe -> Warp -> Pure Steady Nitro HUD & Reserved 3-State NOS Tank Widget
 // Auto-synced to Android Kotlin via `Tools/sync_themes.py`.
 //
-// Two-Stage Entry & Smooth Exit Choreography:
-//   - Stage 1 (`0.00s .. 0.42s`, "先在原主题穿梭"):
-//       Original theme remains visible underneath while full-height leftmost/rightmost purple
-//       strobe strips and 96 3D radial purple speed-shuttle streaks burst across the screen.
-//   - Stage 2 (`0.42s .. 1.14s`, "渐渐进入纯氮气模式"):
-//       Deep abyssal-violet full-bleed void smoothly dissolves away the original theme (`takeoverMix: 0 -> 1`),
-//       while the centered giant speed numeral & smaller power readout zoom/fade into focus.
-//   - Stage 3 (`>= 1.14s`, Pure Nitro Overdrive):
-//       100% opaque pure Nitro screen (underlying theme rendering skipped to save CPU).
-//   - Exit (`isActive -> false`):
-//       Pure Nitro void smoothly lifts (`tau = 0.15s`) to reveal the live original theme while
-//       residual purple shuttle streaks glide out (`tau = 0.24s`).
+// Supports 8 custom Nitro color palettes (`s.nitro.colorId`, default `"purple"`):
+//   - `"purple"`  : 幻影紫 (Classic NOS Violet-Magenta)
+//   - `"cyan"`    : 液氮蓝 (Cryo N2O Ice-Blue)
+//   - `"crimson"` : 赤焰红 (Twin-Turbo Scarlet-Orange Afterburner)
+//   - `"gold"`    : 流金焰 (24K Solar Gold Overdrive)
+//   - `"emerald"` : 量子绿 (Cyber Venom Acid-Emerald)
+//   - `"pink"`    : 霓虹粉 (Midnight Synthwave Pink-Cyan)
+//   - `"ice"`     : 极光银 (Starfield Xenon Silver-White)
+//   - `"prism"`   : 幻彩光 (360° Full-Spectrum RGB Prism Overdrive)
+//
+// Three-Stage Entry & Smooth Exit Choreography:
+//   - Stage 1 (`0.00s .. 2.00s`, "左右先爆闪 2 秒"):
+//       Original theme stays 100% visible underneath (`shuttleMix = 0`, `takeoverMix = 0`).
+//       Leftmost & rightmost full-height strobe strips fire crisp high-contrast ON/OFF pulses (`0% <-> 100%`).
+//   - Stage 2 (`2.00s .. 2.72s`, "穿梭进入氮气"):
+//       Edge strobe locks smoothly from flashing into steady full-height side glow (`edgeSteadyMix: 0 -> 1`)
+//       while 96 3D radial speed-shuttle streaks burst across the screen and the deep void dissolves in.
+//   - Stage 3 (`>= 2.72s`, "纯氮气模式 · 两边常亮不闪"):
+//       100% opaque pure Nitro screen (underlying theme skipped to save CPU).
+//       Left & right neon rails stay steadily lit (zero flashing) + smooth radial shuttle streaks + centered speed & power.
 
 public final class NitroOverlayFXState {
     public var lastStamp: Double = -1.0
+    public var strobeMix: Double = 0.0
+    public var edgeSteadyMix: Double = 0.0
     public var shuttleMix: Double = 0.0
     public var takeoverMix: Double = 0.0
     public var entryElapsed: Double = 0.0
     public var ignitionFlash: Double = 0.0
     public var shuttlePhase: Double = 0.37
-    public var strobePhase: Double = 0.18
-    public var surgePhase: Double = 0.42
+    public var strobePhase: Double = 0.06
     public var smoothedIntensity: Double = 1.0
     public var wasActive: Bool = false
     public var lastThemeKey: String = ""
@@ -36,15 +45,346 @@ public final class NitroOverlayFXState {
     public init() {}
 }
 
-/// Advances the two-stage Nitro transition state once per frame before theme dispatch so renderers
-/// know whether `fx.takeoverMix >= 0.998` allows skipping the underlying theme completely.
+private struct NitroColorScheme {
+    let isPrism: Bool
+    let voidR: Double
+    let voidG: Double
+    let voidB: Double
+    let nebulaInner: DashColor
+    let strobeDeepDark: DashColor
+    let strobeDeepLight: DashColor
+    let strobeBloomDark: DashColor
+    let strobeBloomLight: DashColor
+    let strobeAuraDark: DashColor
+    let strobeAuraLight: DashColor
+    let strobeCoreDark: DashColor
+    let strobeCoreLight: DashColor
+    let streakDeepDark: DashColor
+    let streakDeepLight: DashColor
+    let streakSecDark: DashColor
+    let streakSecLight: DashColor
+    let streakPriDark: DashColor
+    let streakPriLight: DashColor
+    let streakCoreDark: DashColor
+    let streakCoreLight: DashColor
+    let speedGlow: DashColor
+    let powerText: DashColor
+    let powerGlow: DashColor
+    let regenText: DashColor
+    let regenGlow: DashColor
+    let gaugeStartDark: DashColor
+    let gaugeStartLight: DashColor
+    let gaugeEndDark: DashColor
+    let gaugeEndLight: DashColor
+    let gaugeAccumDark: DashColor
+    let gaugeAccumLight: DashColor
+}
+
+/// Branchless HSV -> RGB helper (`hueTurn` wraps `[0, 1)`) for full-spectrum RGB Prism mode.
+public func nitroPrismColor(hueTurn: Double, sat: Double, bri: Double) -> DashColor {
+    let h = dRem(dRem(hueTurn, 1.0) + 1.0, 1.0)
+    let s = dClamp(sat, 0.0, 1.0)
+    let v = dClamp(bri, 0.0, 1.0)
+    let r0 = dClamp(dAbs(h * 6.0 - 3.0) - 1.0, 0.0, 1.0)
+    let g0 = dClamp(2.0 - dAbs(h * 6.0 - 2.0), 0.0, 1.0)
+    let b0 = dClamp(2.0 - dAbs(h * 6.0 - 4.0), 0.0, 1.0)
+    let r = v * (1.0 - s + s * r0) * 255.0
+    let g = v * (1.0 - s + s * g0) * 255.0
+    let b = v * (1.0 - s + s * b0) * 255.0
+    return rgba(r, g, b)
+}
+
+private func resolveNitroColorScheme(colorId: String) -> NitroColorScheme {
+    if colorId == "cyan" {
+        return NitroColorScheme(
+            isPrism: false,
+            voidR: 2.0, voidG: 6.0, voidB: 13.0,
+            nebulaInner: rgba(10.0, 118.0, 214.0),
+            strobeDeepDark: rgba(12.0, 108.0, 248.0),
+            strobeDeepLight: rgba(8.0, 92.0, 218.0),
+            strobeBloomDark: rgba(24.0, 202.0, 255.0),
+            strobeBloomLight: rgba(10.0, 156.0, 232.0),
+            strobeAuraDark: rgba(64.0, 242.0, 255.0),
+            strobeAuraLight: rgba(14.0, 188.0, 238.0),
+            strobeCoreDark: rgba(236.0, 253.0, 255.0),
+            strobeCoreLight: rgba(186.0, 242.0, 255.0),
+            streakDeepDark: rgba(14.0, 116.0, 244.0),
+            streakDeepLight: rgba(10.0, 96.0, 214.0),
+            streakSecDark: rgba(34.0, 211.0, 255.0),
+            streakSecLight: rgba(12.0, 158.0, 228.0),
+            streakPriDark: rgba(0.0, 245.0, 232.0),
+            streakPriLight: rgba(8.0, 186.0, 212.0),
+            streakCoreDark: rgba(232.0, 252.0, 255.0),
+            streakCoreLight: rgba(16.0, 142.0, 224.0),
+            speedGlow: rgba(24.0, 214.0, 255.0),
+            powerText: rgba(168.0, 242.0, 255.0),
+            powerGlow: rgba(14.0, 192.0, 248.0),
+            regenText: rgba(112.0, 242.0, 198.0),
+            regenGlow: rgba(52.0, 211.0, 153.0),
+            gaugeStartDark: rgba(14.0, 165.0, 233.0),
+            gaugeStartLight: rgba(2.0, 132.0, 199.0),
+            gaugeEndDark: rgba(34.0, 242.0, 232.0),
+            gaugeEndLight: rgba(6.0, 182.0, 212.0),
+            gaugeAccumDark: rgba(59.0, 130.0, 246.0),
+            gaugeAccumLight: rgba(37.0, 99.0, 235.0)
+        )
+    } else if colorId == "crimson" {
+        return NitroColorScheme(
+            isPrism: false,
+            voidR: 12.0, voidG: 2.0, voidB: 4.0,
+            nebulaInner: rgba(196.0, 22.0, 48.0),
+            strobeDeepDark: rgba(206.0, 16.0, 52.0),
+            strobeDeepLight: rgba(186.0, 14.0, 44.0),
+            strobeBloomDark: rgba(255.0, 48.0, 72.0),
+            strobeBloomLight: rgba(224.0, 28.0, 56.0),
+            strobeAuraDark: rgba(255.0, 104.0, 42.0),
+            strobeAuraLight: rgba(238.0, 68.0, 28.0),
+            strobeCoreDark: rgba(255.0, 242.0, 232.0),
+            strobeCoreLight: rgba(255.0, 196.0, 178.0),
+            streakDeepDark: rgba(212.0, 18.0, 52.0),
+            streakDeepLight: rgba(184.0, 16.0, 44.0),
+            streakSecDark: rgba(255.0, 52.0, 72.0),
+            streakSecLight: rgba(218.0, 28.0, 56.0),
+            streakPriDark: rgba(255.0, 118.0, 36.0),
+            streakPriLight: rgba(232.0, 76.0, 20.0),
+            streakCoreDark: rgba(255.0, 238.0, 224.0),
+            streakCoreLight: rgba(214.0, 32.0, 48.0),
+            speedGlow: rgba(255.0, 52.0, 76.0),
+            powerText: rgba(255.0, 192.0, 176.0),
+            powerGlow: rgba(255.0, 72.0, 48.0),
+            regenText: rgba(112.0, 242.0, 198.0),
+            regenGlow: rgba(52.0, 211.0, 153.0),
+            gaugeStartDark: rgba(225.0, 29.0, 72.0),
+            gaugeStartLight: rgba(190.0, 18.0, 60.0),
+            gaugeEndDark: rgba(255.0, 108.0, 36.0),
+            gaugeEndLight: rgba(234.0, 88.0, 12.0),
+            gaugeAccumDark: rgba(190.0, 24.0, 93.0),
+            gaugeAccumLight: rgba(157.0, 23.0, 77.0)
+        )
+    } else if colorId == "gold" {
+        return NitroColorScheme(
+            isPrism: false,
+            voidR: 11.0, voidG: 6.0, voidB: 2.0,
+            nebulaInner: rgba(198.0, 112.0, 12.0),
+            strobeDeepDark: rgba(214.0, 98.0, 8.0),
+            strobeDeepLight: rgba(188.0, 82.0, 6.0),
+            strobeBloomDark: rgba(255.0, 164.0, 18.0),
+            strobeBloomLight: rgba(224.0, 128.0, 8.0),
+            strobeAuraDark: rgba(255.0, 214.0, 48.0),
+            strobeAuraLight: rgba(238.0, 168.0, 16.0),
+            strobeCoreDark: rgba(255.0, 252.0, 232.0),
+            strobeCoreLight: rgba(255.0, 228.0, 164.0),
+            streakDeepDark: rgba(218.0, 108.0, 12.0),
+            streakDeepLight: rgba(186.0, 88.0, 8.0),
+            streakSecDark: rgba(255.0, 168.0, 24.0),
+            streakSecLight: rgba(218.0, 134.0, 12.0),
+            streakPriDark: rgba(255.0, 216.0, 58.0),
+            streakPriLight: rgba(232.0, 168.0, 18.0),
+            streakCoreDark: rgba(255.0, 250.0, 226.0),
+            streakCoreLight: rgba(204.0, 118.0, 10.0),
+            speedGlow: rgba(255.0, 178.0, 28.0),
+            powerText: rgba(255.0, 232.0, 168.0),
+            powerGlow: rgba(245.0, 158.0, 11.0),
+            regenText: rgba(112.0, 242.0, 198.0),
+            regenGlow: rgba(52.0, 211.0, 153.0),
+            gaugeStartDark: rgba(245.0, 158.0, 11.0),
+            gaugeStartLight: rgba(217.0, 119.0, 6.0),
+            gaugeEndDark: rgba(253.0, 224.0, 71.0),
+            gaugeEndLight: rgba(234.0, 179.0, 8.0),
+            gaugeAccumDark: rgba(234.0, 88.0, 12.0),
+            gaugeAccumLight: rgba(194.0, 65.0, 12.0)
+        )
+    } else if colorId == "emerald" {
+        return NitroColorScheme(
+            isPrism: false,
+            voidR: 2.0, voidG: 10.0, voidB: 5.0,
+            nebulaInner: rgba(12.0, 168.0, 84.0),
+            strobeDeepDark: rgba(8.0, 168.0, 88.0),
+            strobeDeepLight: rgba(6.0, 142.0, 72.0),
+            strobeBloomDark: rgba(36.0, 238.0, 124.0),
+            strobeBloomLight: rgba(16.0, 192.0, 96.0),
+            strobeAuraDark: rgba(138.0, 255.0, 72.0),
+            strobeAuraLight: rgba(64.0, 214.0, 68.0),
+            strobeCoreDark: rgba(238.0, 255.0, 242.0),
+            strobeCoreLight: rgba(192.0, 252.0, 212.0),
+            streakDeepDark: rgba(12.0, 182.0, 92.0),
+            streakDeepLight: rgba(8.0, 148.0, 76.0),
+            streakSecDark: rgba(46.0, 242.0, 126.0),
+            streakSecLight: rgba(18.0, 188.0, 96.0),
+            streakPriDark: rgba(142.0, 255.0, 68.0),
+            streakPriLight: rgba(68.0, 206.0, 42.0),
+            streakCoreDark: rgba(236.0, 255.0, 242.0),
+            streakCoreLight: rgba(14.0, 166.0, 82.0),
+            speedGlow: rgba(46.0, 242.0, 126.0),
+            powerText: rgba(186.0, 255.0, 212.0),
+            powerGlow: rgba(24.0, 218.0, 108.0),
+            regenText: rgba(112.0, 232.0, 255.0),
+            regenGlow: rgba(34.0, 211.0, 238.0),
+            gaugeStartDark: rgba(16.0, 185.0, 129.0),
+            gaugeStartLight: rgba(5.0, 150.0, 105.0),
+            gaugeEndDark: rgba(132.0, 255.0, 72.0),
+            gaugeEndLight: rgba(22.0, 163.0, 74.0),
+            gaugeAccumDark: rgba(20.0, 184.0, 166.0),
+            gaugeAccumLight: rgba(13.0, 148.0, 136.0)
+        )
+    } else if colorId == "pink" {
+        return NitroColorScheme(
+            isPrism: false,
+            voidR: 11.0, voidG: 2.0, voidB: 9.0,
+            nebulaInner: rgba(206.0, 24.0, 136.0),
+            strobeDeepDark: rgba(198.0, 20.0, 138.0),
+            strobeDeepLight: rgba(176.0, 16.0, 122.0),
+            strobeBloomDark: rgba(255.0, 58.0, 178.0),
+            strobeBloomLight: rgba(222.0, 32.0, 148.0),
+            strobeAuraDark: rgba(255.0, 112.0, 214.0),
+            strobeAuraLight: rgba(238.0, 64.0, 178.0),
+            strobeCoreDark: rgba(255.0, 240.0, 250.0),
+            strobeCoreLight: rgba(255.0, 196.0, 234.0),
+            streakDeepDark: rgba(212.0, 26.0, 148.0),
+            streakDeepLight: rgba(182.0, 18.0, 126.0),
+            streakSecDark: rgba(56.0, 228.0, 255.0),
+            streakSecLight: rgba(16.0, 172.0, 218.0),
+            streakPriDark: rgba(255.0, 68.0, 188.0),
+            streakPriLight: rgba(224.0, 34.0, 156.0),
+            streakCoreDark: rgba(255.0, 236.0, 248.0),
+            streakCoreLight: rgba(208.0, 28.0, 146.0),
+            speedGlow: rgba(255.0, 64.0, 186.0),
+            powerText: rgba(255.0, 192.0, 234.0),
+            powerGlow: rgba(244.0, 56.0, 172.0),
+            regenText: rgba(112.0, 242.0, 198.0),
+            regenGlow: rgba(52.0, 211.0, 153.0),
+            gaugeStartDark: rgba(236.0, 72.0, 153.0),
+            gaugeStartLight: rgba(219.0, 39.0, 119.0),
+            gaugeEndDark: rgba(56.0, 228.0, 255.0),
+            gaugeEndLight: rgba(14.0, 165.0, 233.0),
+            gaugeAccumDark: rgba(192.0, 38.0, 211.0),
+            gaugeAccumLight: rgba(162.0, 28.0, 175.0)
+        )
+    } else if colorId == "ice" {
+        return NitroColorScheme(
+            isPrism: false,
+            voidR: 3.0, voidG: 6.0, voidB: 12.0,
+            nebulaInner: rgba(88.0, 148.0, 214.0),
+            strobeDeepDark: rgba(76.0, 138.0, 224.0),
+            strobeDeepLight: rgba(52.0, 108.0, 196.0),
+            strobeBloomDark: rgba(164.0, 214.0, 255.0),
+            strobeBloomLight: rgba(92.0, 158.0, 232.0),
+            strobeAuraDark: rgba(224.0, 244.0, 255.0),
+            strobeAuraLight: rgba(136.0, 192.0, 248.0),
+            strobeCoreDark: rgba(255.0, 255.0, 255.0),
+            strobeCoreLight: rgba(218.0, 238.0, 255.0),
+            streakDeepDark: rgba(118.0, 168.0, 236.0),
+            streakDeepLight: rgba(74.0, 124.0, 204.0),
+            streakSecDark: rgba(186.0, 222.0, 255.0),
+            streakSecLight: rgba(112.0, 166.0, 232.0),
+            streakPriDark: rgba(236.0, 246.0, 255.0),
+            streakPriLight: rgba(148.0, 196.0, 246.0),
+            streakCoreDark: rgba(255.0, 255.0, 255.0),
+            streakCoreLight: rgba(88.0, 142.0, 218.0),
+            speedGlow: rgba(148.0, 208.0, 255.0),
+            powerText: rgba(226.0, 242.0, 255.0),
+            powerGlow: rgba(112.0, 184.0, 255.0),
+            regenText: rgba(112.0, 242.0, 198.0),
+            regenGlow: rgba(52.0, 211.0, 153.0),
+            gaugeStartDark: rgba(148.0, 197.0, 255.0),
+            gaugeStartLight: rgba(59.0, 130.0, 246.0),
+            gaugeEndDark: rgba(241.0, 245.0, 249.0),
+            gaugeEndLight: rgba(148.0, 163.0, 184.0),
+            gaugeAccumDark: rgba(96.0, 165.0, 250.0),
+            gaugeAccumLight: rgba(37.0, 99.0, 235.0)
+        )
+    } else if colorId == "prism" {
+        return NitroColorScheme(
+            isPrism: true,
+            voidR: 4.0, voidG: 3.0, voidB: 11.0,
+            nebulaInner: rgba(132.0, 42.0, 216.0),
+            strobeDeepDark: rgba(132.0, 32.0, 255.0),
+            strobeDeepLight: rgba(116.0, 22.0, 228.0),
+            strobeBloomDark: rgba(34.0, 211.0, 255.0),
+            strobeBloomLight: rgba(14.0, 165.0, 233.0),
+            strobeAuraDark: rgba(255.0, 68.0, 214.0),
+            strobeAuraLight: rgba(218.0, 32.0, 182.0),
+            strobeCoreDark: rgba(255.0, 248.0, 255.0),
+            strobeCoreLight: rgba(242.0, 212.0, 255.0),
+            streakDeepDark: rgba(138.0, 43.0, 255.0),
+            streakDeepLight: rgba(112.0, 28.0, 224.0),
+            streakSecDark: rgba(34.0, 211.0, 255.0),
+            streakSecLight: rgba(12.0, 158.0, 228.0),
+            streakPriDark: rgba(255.0, 68.0, 198.0),
+            streakPriLight: rgba(218.0, 28.0, 164.0),
+            streakCoreDark: rgba(252.0, 242.0, 255.0),
+            streakCoreLight: rgba(148.0, 26.0, 232.0),
+            speedGlow: rgba(214.0, 72.0, 255.0),
+            powerText: rgba(232.0, 224.0, 255.0),
+            powerGlow: rgba(56.0, 214.0, 255.0),
+            regenText: rgba(112.0, 242.0, 198.0),
+            regenGlow: rgba(52.0, 211.0, 153.0),
+            gaugeStartDark: rgba(34.0, 211.0, 238.0),
+            gaugeStartLight: rgba(6.0, 182.0, 212.0),
+            gaugeEndDark: rgba(244.0, 63.0, 188.0),
+            gaugeEndLight: rgba(219.0, 39.0, 119.0),
+            gaugeAccumDark: rgba(168.0, 85.0, 247.0),
+            gaugeAccumLight: rgba(124.0, 58.0, 237.0)
+        )
+    }
+
+    // Default `"purple"`: Classic NOS Phantom Violet
+    return NitroColorScheme(
+        isPrism: false,
+        voidR: 4.0, voidG: 2.0, voidB: 11.0,
+        nebulaInner: rgba(96.0, 20.0, 196.0),
+        strobeDeepDark: rgba(132.0, 32.0, 255.0),
+        strobeDeepLight: rgba(116.0, 22.0, 228.0),
+        strobeBloomDark: rgba(214.0, 58.0, 255.0),
+        strobeBloomLight: rgba(176.0, 28.0, 238.0),
+        strobeAuraDark: rgba(244.0, 76.0, 252.0),
+        strobeAuraLight: rgba(208.0, 32.0, 232.0),
+        strobeCoreDark: rgba(254.0, 242.0, 255.0),
+        strobeCoreLight: rgba(242.0, 182.0, 255.0),
+        streakDeepDark: rgba(138.0, 43.0, 255.0),
+        streakDeepLight: rgba(112.0, 28.0, 224.0),
+        streakSecDark: rgba(176.0, 92.0, 255.0),
+        streakSecLight: rgba(136.0, 36.0, 238.0),
+        streakPriDark: rgba(220.0, 68.0, 244.0),
+        streakPriLight: rgba(182.0, 24.0, 220.0),
+        streakCoreDark: rgba(248.0, 228.0, 255.0),
+        streakCoreLight: rgba(148.0, 26.0, 232.0),
+        speedGlow: rgba(198.0, 64.0, 255.0),
+        powerText: rgba(232.0, 184.0, 255.0),
+        powerGlow: rgba(182.0, 52.0, 255.0),
+        regenText: rgba(112.0, 242.0, 198.0),
+        regenGlow: rgba(52.0, 211.0, 153.0),
+        gaugeStartDark: rgba(168.0, 85.0, 255.0),
+        gaugeStartLight: rgba(124.0, 58.0, 237.0),
+        gaugeEndDark: rgba(232.0, 68.0, 248.0),
+        gaugeEndLight: rgba(192.0, 38.0, 211.0),
+        gaugeAccumDark: rgba(96.0, 118.0, 255.0),
+        gaugeAccumLight: rgba(79.0, 70.0, 229.0)
+    )
+}
+
+/// Computes a crisp high-contrast ON/OFF strobe pulse (`0.0` in OFF half-cycle, `1.0` in ON half-cycle)
+/// so left/right edge bars visibly flash hard at both 15 FPS and 30 FPS instead of blending into a static border.
+public func nitroStrobePulseWave(phase: Double) -> Double {
+    let p = dRem(phase, 1.0)
+    if p >= 0.46 {
+        return 0.0
+    }
+    let rise = dClamp(p / 0.04, 0.0, 1.0)
+    let fall = dClamp((0.46 - p) / 0.07, 0.0, 1.0)
+    return rise * fall
+}
+
+/// Advances the three-stage Nitro transition state once per frame before theme dispatch so renderers
+/// know whether `fx.takeoverMix >= 0.645` (`voidAlpha == 1.0`) allows skipping the underlying theme completely.
 public func stepNitroOverlayFX(
     fx: NitroOverlayFXState,
     s: TelemetrySnapshot,
     themeKey: String
 ) {
-    let stage1HoldSec = 0.42
-    let stage2DissolveSec = 0.72
+    let strobePreHoldSec = dClamp(s.nitro.strobeDelaySec, 0.0, 3.0)
+    let immediateEntry = strobePreHoldSec <= 0.01
+    let warpDissolveSec = 0.72
 
     let now = snapshotClockSec(s)
     let isNowActive = s.nitro.isEnabled && s.nitro.isActive
@@ -56,14 +396,18 @@ public func stepNitroOverlayFX(
     if dt <= 0.0 || dt > 2.0 {
         if fx.lastStamp < 0.0 || isNowActive != fx.wasActive || dt > 2.0 {
             if isNowActive {
-                // Static single-frame snapshot (no live frame clock yet) shows steady-state Pure Nitro
-                fx.entryElapsed = stage1HoldSec + stage2DissolveSec + 0.5
+                // Static single-frame snapshot (no live frame clock yet) shows steady-state Pure Nitro (Stage 3, steady side rails)
+                fx.entryElapsed = strobePreHoldSec + warpDissolveSec + 0.5
+                fx.strobeMix = 0.0
+                fx.edgeSteadyMix = 1.0
                 fx.shuttleMix = 1.0
                 fx.takeoverMix = 1.0
-                fx.ignitionFlash = 0.65
+                fx.ignitionFlash = 0.0
                 fx.smoothedIntensity = dClamp(s.nitro.intensity, 0.75, 1.0)
             } else {
                 fx.entryElapsed = 0.0
+                fx.strobeMix = 0.0
+                fx.edgeSteadyMix = 0.0
                 fx.shuttleMix = 0.0
                 fx.takeoverMix = 0.0
                 fx.ignitionFlash = 0.0
@@ -76,31 +420,70 @@ public func stepNitroOverlayFX(
     }
 
     if isNowActive {
-        if !fx.wasActive || themeChanged {
-            if !themeChanged && fx.takeoverMix > 0.06 {
-                // Brief throttle blip while still fading out: resume smoothly from current takeover level
-                fx.entryElapsed = stage1HoldSec + fx.takeoverMix * stage2DissolveSec
-                fx.ignitionFlash = 0.65
-            } else {
-                // Fresh Nitro entry (or live theme switch in preview): start at Stage 1 ("先在原主题穿梭")
-                fx.entryElapsed = 0.0
-                fx.takeoverMix = 0.0
-                fx.ignitionFlash = 1.0
+        if immediateEntry {
+            // 0.0s strobe delay: skip pre-strobe hold and cut directly into Pure Nitro shuttle HUD
+            if !fx.wasActive || themeChanged {
+                fx.ignitionFlash = 0.85
             }
-        }
-        fx.entryElapsed += dt
-
-        let sRamp = smoothstep(dClamp(fx.entryElapsed / 0.18, 0.0, 1.0))
-        fx.shuttleMix = dClamp(dMax(0.38, sRamp), 0.0, 1.0)
-
-        if fx.entryElapsed <= stage1HoldSec {
-            fx.takeoverMix = 0.0
+            fx.entryElapsed = warpDissolveSec + 0.5
+            fx.strobeMix = 0.0
+            fx.edgeSteadyMix = 1.0
+            fx.shuttleMix = 1.0
+            fx.takeoverMix = 1.0
         } else {
-            let rawT = dClamp((fx.entryElapsed - stage1HoldSec) / stage2DissolveSec, 0.0, 1.0)
-            fx.takeoverMix = smoothstep(rawT)
+            if !fx.wasActive || themeChanged {
+                if !themeChanged && fx.takeoverMix > 0.08 {
+                    // Brief re-activation while still dissolving out of Pure Nitro: resume smoothly without re-running pre-strobe
+                    fx.entryElapsed = strobePreHoldSec + fx.takeoverMix * warpDissolveSec
+                    fx.strobeMix = 0.0
+                    fx.edgeSteadyMix = 1.0
+                    fx.ignitionFlash = 0.35
+                } else {
+                    // Fresh Nitro entry: start at Stage 1 pre-strobe with immediate bright ON beat
+                    fx.entryElapsed = 0.0
+                    fx.strobePhase = 0.06
+                    fx.strobeMix = 1.0
+                    fx.edgeSteadyMix = 0.0
+                    fx.shuttleMix = 0.0
+                    fx.takeoverMix = 0.0
+                    fx.ignitionFlash = 1.0
+                }
+            } else {
+                fx.entryElapsed += dt
+            }
+
+            if fx.entryElapsed < strobePreHoldSec {
+                // Stage 1 (0.00s .. strobePreHoldSec): Pure Left/Right Strobe over live original theme
+                fx.strobeMix = 1.0
+                fx.edgeSteadyMix = 0.0
+                fx.shuttleMix = 0.0
+                fx.takeoverMix = 0.0
+            } else {
+                // Stage 2 (strobePreHoldSec .. +0.72s) -> Stage 3: Strobe locks smoothly into steady side rails + Pure Nitro!
+                let warpElapsed = fx.entryElapsed - strobePreHoldSec
+                let lockT = smoothstep(dClamp(warpElapsed / 0.28, 0.0, 1.0))
+                fx.strobeMix = dClamp(1.0 - lockT, 0.0, 1.0)
+                fx.edgeSteadyMix = lockT
+                fx.shuttleMix = smoothstep(dClamp(warpElapsed / 0.20, 0.0, 1.0))
+                let rawT = dClamp(warpElapsed / warpDissolveSec, 0.0, 1.0)
+                fx.takeoverMix = smoothstep(rawT)
+            }
         }
     } else {
         fx.entryElapsed = 0.0
+
+        let aStrobe = 1.0 - dExp(-dt / 0.08)
+        fx.strobeMix += (0.0 - fx.strobeMix) * aStrobe
+        if fx.strobeMix < 0.006 {
+            fx.strobeMix = 0.0
+        }
+
+        let aSteady = 1.0 - dExp(-dt / 0.18)
+        fx.edgeSteadyMix += (0.0 - fx.edgeSteadyMix) * aSteady
+        if fx.edgeSteadyMix < 0.006 {
+            fx.edgeSteadyMix = 0.0
+        }
+
         let aTakeover = 1.0 - dExp(-dt / 0.15)
         fx.takeoverMix += (0.0 - fx.takeoverMix) * aTakeover
         if fx.takeoverMix < 0.006 {
@@ -115,17 +498,22 @@ public func stepNitroOverlayFX(
     }
     fx.wasActive = isNowActive
 
-    let aFlash = 1.0 - dExp(-dt / 0.22)
+    let aFlash = 1.0 - dExp(-dt / 0.20)
     fx.ignitionFlash += (0.0 - fx.ignitionFlash) * aFlash
 
     let aInt = 1.0 - dExp(-dt / 0.12)
     fx.smoothedIntensity += (rawIntensity - fx.smoothedIntensity) * aInt
 
+    if fx.strobeMix > 0.004 {
+        // 3.6 Hz -> 4.8 Hz charge-up cadence across the pre-strobe hold (zero 15/30 FPS aliasing, safe against 0s divide)
+        let preProgress = strobePreHoldSec > 0.05 ? dClamp(fx.entryElapsed / strobePreHoldSec, 0.0, 1.0) : 1.0
+        let strobeHz = 3.6 + 1.2 * preProgress
+        fx.strobePhase = dRem(fx.strobePhase + strobeHz * dt, 1.0)
+    }
+
     if fx.shuttleMix > 0.004 || fx.takeoverMix > 0.004 {
-        let shuttleRate = 2.05 + 1.35 * fx.smoothedIntensity + 0.60 * fx.ignitionFlash
+        let shuttleRate = 2.05 + 1.35 * fx.smoothedIntensity
         fx.shuttlePhase = dRem(fx.shuttlePhase + shuttleRate * dt, 1.0)
-        fx.strobePhase = dRem(fx.strobePhase + 7.8 * dt, 1.0)
-        fx.surgePhase = dRem(fx.surgePhase + 2.8 * dt, 1.0)
     }
 
     fx.lastStamp = now
@@ -139,93 +527,92 @@ private func drawNitroEdgeStrobeStrip(
     bloomW: Double,
     auraW: Double,
     coreW: Double,
-    strobe: Double,
-    surgePhase: Double,
-    mix: Double,
+    pulseMix: Double,
+    scheme: NitroColorScheme,
+    prismHueBase: Double,
     darkSceneMix: Double
 ) {
-    if height < 24.0 || mix <= 0.01 {
+    if height < 24.0 || pulseMix <= 0.01 {
         return
     }
 
-    let deepViolet = mixColor(rgba(104.0, 20.0, 214.0), rgba(124.0, 28.0, 248.0), darkSceneMix)
-    let neonPurple = mixColor(rgba(168.0, 24.0, 226.0), rgba(208.0, 54.0, 255.0), darkSceneMix)
-    let hotMagenta = mixColor(rgba(196.0, 34.0, 224.0), rgba(236.0, 72.0, 248.0), darkSceneMix)
-    let hotCore = mixColor(rgba(218.0, 96.0, 255.0), rgba(250.0, 228.0, 255.0), darkSceneMix)
+    let deepCol: DashColor
+    let bloomCol: DashColor
+    let auraCol: DashColor
+    let coreTopCol: DashColor
+    let coreMidCol: DashColor
+    let coreBotCol: DashColor
 
-    // 1. Wide inward purple plasma bloom spanning full 0..height
+    if scheme.isPrism {
+        let satBoost = 0.96 - 0.06 * darkSceneMix
+        let valScale = 0.90 + 0.10 * darkSceneMix
+        deepCol = nitroPrismColor(hueTurn: prismHueBase + 0.10, sat: satBoost, bri: 0.92 * valScale)
+        bloomCol = nitroPrismColor(hueTurn: prismHueBase, sat: satBoost, bri: valScale)
+        auraCol = nitroPrismColor(hueTurn: prismHueBase + 0.22, sat: 0.88, bri: valScale)
+        coreTopCol = nitroPrismColor(hueTurn: prismHueBase, sat: 0.65, bri: 1.0)
+        coreMidCol = mixColor(rgba(246.0, 224.0, 255.0), rgba(255.0, 250.0, 255.0), darkSceneMix)
+        coreBotCol = nitroPrismColor(hueTurn: prismHueBase + 0.36, sat: 0.65, bri: 1.0)
+    } else {
+        deepCol = mixColor(scheme.strobeDeepLight, scheme.strobeDeepDark, darkSceneMix)
+        bloomCol = mixColor(scheme.strobeBloomLight, scheme.strobeBloomDark, darkSceneMix)
+        auraCol = mixColor(scheme.strobeAuraLight, scheme.strobeAuraDark, darkSceneMix)
+        coreTopCol = auraCol
+        coreMidCol = mixColor(scheme.strobeCoreLight, scheme.strobeCoreDark, darkSceneMix)
+        coreBotCol = auraCol
+    }
+
+    // 1. Subtle inward plasma glow spanning full 0..height (goes 100% transparent on OFF beats!)
     let bloomX = inwardSign > 0.0 ? edgeX : (edgeX - bloomW)
     let bloomRect = DashRect(x: bloomX, y: 0.0, width: bloomW, height: height)
     let innerBloomX = edgeX + inwardSign * bloomW
-    let bloomA0 = dClamp(0.66 * strobe * mix, 0.0, 0.94)
-    let bloomA1 = dClamp(0.28 * strobe * mix, 0.0, 0.62)
+    let bloomA0 = dClamp(0.46 * pulseMix, 0.0, 0.62)
+    let bloomA1 = dClamp(0.16 * pulseMix, 0.0, 0.28)
     canvas.fillLinearGradient(
         rect: bloomRect,
         x1: edgeX, y1: height * 0.5,
         x2: innerBloomX, y2: height * 0.5,
         colors: [
-            withAlpha(neonPurple, bloomA0),
-            withAlpha(deepViolet, bloomA1),
-            withAlpha(deepViolet, 0.0)
+            withAlpha(bloomCol, bloomA0),
+            withAlpha(deepCol, bloomA1),
+            withAlpha(deepCol, 0.0)
         ],
-        locations: [0.0, 0.36, 1.0]
+        locations: [0.0, 0.32, 1.0]
     )
 
-    // 2. Tight high-energy magenta edge aura spanning full 0..height
+    // 2. Tight mid-band edge aura spanning full 0..height
     let auraX = inwardSign > 0.0 ? edgeX : (edgeX - auraW)
     let auraRect = DashRect(x: auraX, y: 0.0, width: auraW, height: height)
     let innerAuraX = edgeX + inwardSign * auraW
-    let auraAlpha = dClamp(0.76 * strobe * mix, 0.0, 0.96)
+    let auraAlpha = dClamp(0.58 * pulseMix, 0.0, 0.72)
     canvas.fillLinearGradient(
         rect: auraRect,
         x1: edgeX, y1: height * 0.5,
         x2: innerAuraX, y2: height * 0.5,
         colors: [
-            withAlpha(hotMagenta, auraAlpha),
-            withAlpha(hotMagenta, 0.0)
+            withAlpha(auraCol, auraAlpha),
+            withAlpha(auraCol, 0.0)
         ],
         locations: [0.0, 1.0]
     )
 
-    // 3. Full-height blazing neon core strip right on leftmost/rightmost edge (0..height, top & bottom filled)
+    // 3. Full-height crisp neon core rail right on leftmost/rightmost bezel edge
     let coreX = inwardSign > 0.0 ? edgeX : (edgeX - coreW)
     let coreRect = DashRect(x: coreX, y: 0.0, width: coreW, height: height)
-    let railAlpha = dClamp((0.58 + 0.42 * strobe) * mix, 0.0, 1.0)
+    let railAlpha = dClamp(0.92 * pulseMix, 0.0, 0.96)
     canvas.fillLinearGradient(
         rect: coreRect,
         x1: coreRect.midX, y1: 0.0,
         x2: coreRect.midX, y2: height,
         colors: [
-            withAlpha(neonPurple, railAlpha * 0.88),
-            withAlpha(hotCore, railAlpha),
-            withAlpha(neonPurple, railAlpha * 0.88)
+            withAlpha(coreTopCol, railAlpha * 0.92),
+            withAlpha(coreMidCol, railAlpha),
+            withAlpha(coreBotCol, railAlpha * 0.92)
         ],
         locations: [0.0, 0.50, 1.0]
     )
-
-    // 4. High-velocity vertical strobe bolts surging from bottom (height) to top (0)
-    let lineX = edgeX + inwardSign * (coreW * 0.46)
-    for b in 0..<4 {
-        let u = dRem(surgePhase + toDouble(b) / 4.0, 1.0)
-        let boltLen = dClamp(height * 0.26, 36.0, 140.0)
-        let cy = height - u * (height + boltLen) + boltLen * 0.5
-        let by0 = dMax(0.0, cy - boltLen * 0.5)
-        let by1 = dMin(height, cy + boltLen * 0.5)
-        if by1 - by0 > 6.0 {
-            let env = dClamp(u / 0.12, 0.0, 1.0) * dClamp((1.0 - u) / 0.12, 0.0, 1.0)
-            let ba = dClamp(env * (0.62 + 0.38 * strobe) * mix, 0.0, 1.0)
-            canvas.drawLine(
-                x1: lineX, y1: by0,
-                x2: lineX, y2: by1,
-                color: withAlpha(hotCore, ba),
-                width: dMax(2.2, coreW * 0.72),
-                cap: DashLineCap.round
-            )
-        }
-    }
 }
 
-/// Renders the two-stage Nitro warp transition & pure Nitro takeover HUD across `0..sp.width x 0..sp.height` (ignoring keepouts).
+/// Renders the three-stage Nitro strobe -> warp -> steady pure Nitro takeover HUD across `0..sp.width x 0..sp.height`.
 /// Expects `stepNitroOverlayFX` to have been called for this frame by the host renderer.
 public func drawNitroWarpOverlay(
     canvas: DashCanvas,
@@ -233,9 +620,11 @@ public func drawNitroWarpOverlay(
     s: TelemetrySnapshot,
     isLightTheme: Bool
 ) {
+    let stMix = dClamp(fx.strobeMix, 0.0, 1.0)
+    let edSteady = dClamp(fx.edgeSteadyMix, 0.0, 1.0)
     let sMix = dClamp(fx.shuttleMix, 0.0, 1.0)
     let tMix = dClamp(fx.takeoverMix, 0.0, 1.0)
-    if sMix <= 0.006 && tMix <= 0.006 {
+    if stMix <= 0.006 && edSteady <= 0.006 && sMix <= 0.006 && tMix <= 0.006 {
         return
     }
 
@@ -246,16 +635,11 @@ public func drawNitroWarpOverlay(
         return
     }
 
+    let scheme = resolveNitroColorScheme(colorId: s.nitro.colorId)
     let scalePx = dMin(W / 848.0, H / 480.0)
     let lineScale = dMax(0.85, scalePx)
     let intensity = fx.smoothedIntensity
     let darkSceneMix = isLightTheme ? smoothstep(dClamp(tMix / 0.64, 0.0, 1.0)) : 1.0
-
-    // Dual-harmonic ~7.8 Hz adrenaline strobe wave + initial ignition flash
-    let w1 = 0.5 + 0.5 * dSin(fx.strobePhase * 2.0 * DASH_PI)
-    let w2 = 0.5 + 0.5 * dSin(fx.strobePhase * 4.0 * DASH_PI + 0.75)
-    let strobeWave = w1 * 0.72 + w2 * 0.28
-    let strobe = dClamp(0.44 + 0.56 * strobeWave + 0.35 * fx.ignitionFlash, 0.0, 1.25)
 
     let vpX = W * 0.5
     let vpY = H * 0.46
@@ -264,142 +648,188 @@ public func drawNitroWarpOverlay(
     canvas.save()
     canvas.clipRect(rect: DashRect(x: 0.0, y: 0.0, width: W, height: H))
 
-    // 0. Stage 2A Pure Nitro Abyssal-Violet Dissolve Backdrop:
+    // 0. Stage 2 -> 3 Pure Nitro Abyssal Dissolve Backdrop (steady, non-flashing!):
     //    Reaches ~95%+ opacity by tMix=0.62 BEFORE the centered Pure Nitro speed numeral emerges,
     //    eliminating any double-speedometer ghosting during both entry and exit!
     let voidAlpha = smoothstep(dClamp(tMix / 0.64, 0.0, 1.0))
     if voidAlpha > 0.004 {
         canvas.fillRect(
             rect: DashRect(x: 0.0, y: 0.0, width: W, height: H),
-            color: rgba(4.0, 2.0, 11.0, voidAlpha)
+            color: rgba(scheme.voidR, scheme.voidG, scheme.voidB, voidAlpha)
         )
+        let nebulaCol = scheme.isPrism
+            ? nitroPrismColor(hueTurn: fx.shuttlePhase * 0.22 + 0.72, sat: 0.86, bri: 0.72)
+            : scheme.nebulaInner
         canvas.drawRadialGlow(
             cx: vpX,
             cy: vpY,
             radius: dMax(W, H) * 0.56,
-            innerColor: rgba(96.0, 20.0, 196.0, dClamp((0.22 + 0.10 * strobeWave) * voidAlpha, 0.0, 0.42)),
-            outerColor: rgba(4.0, 2.0, 11.0, 0.0)
+            innerColor: withAlpha(nebulaCol, dClamp(0.26 * voidAlpha, 0.0, 0.40)),
+            outerColor: rgba(scheme.voidR, scheme.voidG, scheme.voidB, 0.0)
         )
     }
 
-    // Subtle initial purple ignition flash across screen edges when Stage 1 fires
-    if fx.ignitionFlash > 0.04 {
-        let flashAlpha = dClamp(fx.ignitionFlash * 0.16 * sMix, 0.0, 0.22)
-        canvas.drawRadialGlow(
-            cx: vpX,
-            cy: vpY,
-            radius: dMax(W, H) * 0.68,
-            innerColor: rgba(168.0, 48.0, 255.0, 0.0),
-            outerColor: rgba(168.0, 48.0, 255.0, flashAlpha)
-        )
+    // 1. Leftmost (`x = 0`) & Rightmost (`x = W`) Full-Height Light Strips:
+    //    - Stage 1 (`0.00s .. 2.00s`): Explosive ON/OFF strobe (`0% <-> 100%`) over uncovered original theme!
+    //    - Stage 2 -> 3 (`>= 2.00s`): Stops flashing and stays STEADILY LIT (`0.72` gentle constant glow) on both sides!
+    if stMix > 0.006 || edSteady > 0.006 {
+        let pulse = nitroStrobePulseWave(phase: fx.strobePhase)
+        let activePulseMix = dClamp(stMix * pulse + edSteady * 0.72, 0.0, 1.0)
+        if activePulseMix > 0.01 {
+            let bloomW = dClamp(78.0 * scalePx, 44.0, 108.0)
+            let auraW = dClamp(22.0 * scalePx, 13.0, 30.0)
+            let coreW = dClamp(9.5 * scalePx, 5.5, 13.0)
+            let strobeHue = dRem(fx.entryElapsed * 1.35 + 0.52, 1.0)
+            let steadyHue = dRem(fx.shuttlePhase * 0.22 + 0.52, 1.0)
+            let leftHue = stMix > 0.5 ? strobeHue : steadyHue
+            let rightHue = dRem(leftHue + 0.42, 1.0)
+
+            drawNitroEdgeStrobeStrip(
+                canvas: canvas,
+                edgeX: 0.0,
+                height: H,
+                inwardSign: 1.0,
+                bloomW: bloomW,
+                auraW: auraW,
+                coreW: coreW,
+                pulseMix: activePulseMix,
+                scheme: scheme,
+                prismHueBase: leftHue,
+                darkSceneMix: darkSceneMix
+            )
+            drawNitroEdgeStrobeStrip(
+                canvas: canvas,
+                edgeX: W,
+                height: H,
+                inwardSign: -1.0,
+                bloomW: bloomW,
+                auraW: auraW,
+                coreW: coreW,
+                pulseMix: activePulseMix,
+                scheme: scheme,
+                prismHueBase: rightHue,
+                darkSceneMix: darkSceneMix
+            )
+        }
     }
 
-    // 1. True Leftmost (`x = 0`) & Rightmost (`x = W`) Full-Height (`0..H`) Strobe Light Strips
-    let edgeMix = dMax(sMix, tMix)
-    let bloomW = dClamp(92.0 * scalePx, 52.0, 128.0)
-    let auraW = dClamp(24.0 * scalePx, 14.0, 34.0)
-    let coreW = dClamp(8.0 * scalePx, 5.0, 11.5)
+    // 2. Stage 2 -> 3: 96 Full-Screen 3D Radial Shuttle Streaks (steady intensity, zero strobe flicker)
+    if sMix > 0.01 {
+        let baseDeep = mixColor(scheme.streakDeepLight, scheme.streakDeepDark, darkSceneMix)
+        let baseSec = mixColor(scheme.streakSecLight, scheme.streakSecDark, darkSceneMix)
+        let basePri = mixColor(scheme.streakPriLight, scheme.streakPriDark, darkSceneMix)
+        let baseCore = mixColor(scheme.streakCoreLight, scheme.streakCoreDark, darkSceneMix)
 
-    drawNitroEdgeStrobeStrip(
-        canvas: canvas,
-        edgeX: 0.0,
-        height: H,
-        inwardSign: 1.0,
-        bloomW: bloomW,
-        auraW: auraW,
-        coreW: coreW,
-        strobe: strobe,
-        surgePhase: fx.surgePhase,
-        mix: edgeMix,
-        darkSceneMix: darkSceneMix
-    )
-    drawNitroEdgeStrobeStrip(
-        canvas: canvas,
-        edgeX: W,
-        height: H,
-        inwardSign: -1.0,
-        bloomW: bloomW,
-        auraW: auraW,
-        coreW: coreW,
-        strobe: strobe,
-        surgePhase: dRem(fx.surgePhase + 0.5, 1.0),
-        mix: edgeMix,
-        darkSceneMix: darkSceneMix
-    )
+        let aspectStretchX = dClamp((W / H) * 0.84, 1.20, 1.85)
+        let streakCount = 96
+        for i in 0..<streakCount {
+            let baseAngle = (toDouble(i) + (hashUnit(i, 19) - 0.5) * 0.72) / toDouble(streakCount) * 2.0 * DASH_PI
+            let laneSpeed = 0.66 + 0.68 * hashUnit(i, 31)
+            let u = dRem(hashUnit(i, 47) + fx.shuttlePhase * laneSpeed, 1.0)
 
-    // 2. 96 Full-Screen 3D Radial Purple Shuttle Streaks (active in BOTH Stage 1 original-theme warp & Stage 2/3 pure Nitro)
-    let violetGlow = mixColor(rgba(112.0, 28.0, 224.0), rgba(138.0, 43.0, 255.0), darkSceneMix)
-    let electricPurple = mixColor(rgba(136.0, 36.0, 238.0), rgba(176.0, 92.0, 255.0), darkSceneMix)
-    let magentaStreak = mixColor(rgba(182.0, 24.0, 220.0), rgba(220.0, 68.0, 244.0), darkSceneMix)
-    let coreLavender = mixColor(rgba(148.0, 26.0, 232.0), rgba(248.0, 228.0, 255.0), darkSceneMix)
+            let dx = dCos(baseAngle) * aspectStretchX
+            let dy = dSin(baseAngle) * 0.96
+            let r0 = clearR * dExp(u * 1.42)
+            let len = (34.0 + 198.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
 
-    let aspectStretchX = dClamp((W / H) * 0.84, 1.20, 1.85)
-    let streakCount = 96
-    for i in 0..<streakCount {
-        let baseAngle = (toDouble(i) + (hashUnit(i, 19) - 0.5) * 0.72) / toDouble(streakCount) * 2.0 * DASH_PI
-        let laneSpeed = 0.66 + 0.68 * hashUnit(i, 31)
-        let u = dRem(hashUnit(i, 47) + fx.shuttlePhase * laneSpeed, 1.0)
+            let x1 = vpX + dx * r0
+            let y1 = vpY + dy * r0
+            let x2 = vpX + dx * (r0 + len)
+            let y2 = vpY + dy * (r0 + len)
 
-        let dx = dCos(baseAngle) * aspectStretchX
-        let dy = dSin(baseAngle) * 0.96
-        let r0 = clearR * dExp(u * 1.42)
-        let len = (20.0 + 136.0 * u * u) * scalePx * (0.76 + 0.42 * intensity) * (0.45 + 0.55 * sMix)
+            let fadeIn = dClamp(u / 0.15, 0.0, 1.0)
+            let fadeOut = dClamp((1.0 - u) / 0.10, 0.0, 1.0)
+            let baseAlpha = fadeIn * fadeOut * (0.38 + 0.62 * u) * sMix
 
-        let x1 = vpX + dx * r0
-        let y1 = vpY + dy * r0
-        let x2 = vpX + dx * (r0 + len)
-        let y2 = vpY + dy * (r0 + len)
-
-        let fadeIn = dClamp(u / 0.15, 0.0, 1.0)
-        let fadeOut = dClamp((1.0 - u) / 0.10, 0.0, 1.0)
-        let baseAlpha = fadeIn * fadeOut * (0.38 + 0.62 * u) * sMix
-
-        if baseAlpha > 0.02 {
-            let tier = i % 3
-            if tier == 0 {
-                let glowW = dMax(2.6, (2.8 + 2.6 * u) * lineScale)
-                let innerW = dMax(1.6, (1.5 + 1.2 * u) * lineScale)
-                canvas.drawLine(
-                    x1: x1, y1: y1, x2: x2, y2: y2,
-                    color: withAlpha(magentaStreak, dMin(0.76, baseAlpha * 0.66)),
-                    width: glowW,
-                    cap: DashLineCap.round
-                )
-                canvas.drawLine(
-                    x1: x1, y1: y1, x2: x2, y2: y2,
-                    color: withAlpha(coreLavender, dMin(0.98, baseAlpha * (0.86 + 0.14 * strobe))),
-                    width: innerW,
-                    cap: DashLineCap.round
-                )
-            } else if tier == 1 {
-                let w = dMax(1.6, (1.6 + 1.7 * u) * lineScale)
-                canvas.drawLine(
-                    x1: x1, y1: y1, x2: x2, y2: y2,
-                    color: withAlpha(magentaStreak, dMin(0.94, baseAlpha * 0.90)),
-                    width: w,
-                    cap: DashLineCap.round
-                )
-            } else {
-                let col = (i % 2 == 0) ? electricPurple : violetGlow
-                let w = dMax(1.5, (1.5 + 1.4 * u) * lineScale)
-                canvas.drawLine(
-                    x1: x1, y1: y1, x2: x2, y2: y2,
-                    color: withAlpha(col, dMin(0.90, baseAlpha * 0.84)),
-                    width: w,
-                    cap: DashLineCap.round
-                )
+            if baseAlpha > 0.02 {
+                let tier = i % 3
+                if scheme.isPrism {
+                    let hue = dRem(toDouble(i) / toDouble(streakCount) + fx.shuttlePhase * 0.18, 1.0)
+                    let prismPri = nitroPrismColor(hueTurn: hue, sat: 0.92, bri: 0.88 + 0.12 * darkSceneMix)
+                    if tier == 0 {
+                        let prismCore = nitroPrismColor(hueTurn: hue, sat: 0.78 - 0.58 * darkSceneMix, bri: 1.0)
+                        let glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        let innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(prismPri, dMin(0.76, baseAlpha * 0.66)),
+                            width: glowW,
+                            cap: DashLineCap.round
+                        )
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(prismCore, dMin(0.98, baseAlpha * 0.94)),
+                            width: innerW,
+                            cap: DashLineCap.round
+                        )
+                    } else if tier == 1 {
+                        let w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(prismPri, dMin(0.94, baseAlpha * 0.90)),
+                            width: w,
+                            cap: DashLineCap.round
+                        )
+                    } else {
+                        let prismSec = nitroPrismColor(hueTurn: hue + 0.09, sat: 0.88, bri: 0.86 + 0.14 * darkSceneMix)
+                        let w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(prismSec, dMin(0.90, baseAlpha * 0.84)),
+                            width: w,
+                            cap: DashLineCap.round
+                        )
+                    }
+                } else {
+                    if tier == 0 {
+                        let glowW = dMax(4.0, (4.2 + 4.0 * u) * lineScale)
+                        let innerW = dMax(2.3, (2.3 + 2.0 * u) * lineScale)
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(basePri, dMin(0.76, baseAlpha * 0.66)),
+                            width: glowW,
+                            cap: DashLineCap.round
+                        )
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(baseCore, dMin(0.98, baseAlpha * 0.94)),
+                            width: innerW,
+                            cap: DashLineCap.round
+                        )
+                    } else if tier == 1 {
+                        let w = dMax(2.4, (2.5 + 2.5 * u) * lineScale)
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(basePri, dMin(0.94, baseAlpha * 0.90)),
+                            width: w,
+                            cap: DashLineCap.round
+                        )
+                    } else {
+                        let col = (i % 2 == 0) ? baseSec : baseDeep
+                        let w = dMax(2.1, (2.2 + 2.1 * u) * lineScale)
+                        canvas.drawLine(
+                            x1: x1, y1: y1, x2: x2, y2: y2,
+                            color: withAlpha(col, dMin(0.90, baseAlpha * 0.84)),
+                            width: w,
+                            cap: DashLineCap.round
+                        )
+                    }
+                }
             }
         }
     }
 
-    // 3. Stage 2B -> 3 Pure Nitro Center HUD: Emerges cleanly once the original theme has dissolved into the dark void (`tMix > 0.52`)
+    // 3. Stage 2B -> 3 Pure Nitro Center HUD: Steady non-flashing giant speed & power readout (`tMix > 0.52`)
     let hudAlpha = smoothstep(dClamp((tMix - 0.52) / 0.48, 0.0, 1.0))
     if hudAlpha > 0.01 {
         let zoom = 0.86 + 0.14 * hudAlpha
         let speedInt = iClamp(roundInt(dMax(0.0, s.speedKmh)), 0, 999)
         let speedText = "\(speedInt)"
         let cx = W * 0.5
-        let speedGlowAlpha = dClamp((0.56 + 0.24 * strobeWave) * hudAlpha, 0.0, 0.95)
+        let speedGlowAlpha = dClamp(0.68 * hudAlpha, 0.0, 0.92)
+        let activeSpeedGlow = scheme.isPrism
+            ? nitroPrismColor(hueTurn: 0.78 + fx.shuttlePhase * 0.22, sat: 0.80, bri: 1.0)
+            : scheme.speedGlow
 
         if let rawWatts = s.vehiclePowerWatts {
             let speedSize = (speedInt >= 100 ? 164.0 : 192.0) * scalePx * zoom
@@ -413,18 +843,24 @@ public func drawNitroWarpOverlay(
                 color: rgba(253.0, 249.0, 255.0, hudAlpha),
                 align: DashTextAlign.center,
                 monoDigits: true,
-                glowColor: rgba(198.0, 64.0, 255.0, speedGlowAlpha)
+                glowColor: withAlpha(activeSpeedGlow, speedGlowAlpha)
             )
 
             let powerText = "\(roundInt(rawWatts)) W"
             let powerSize = 40.0 * scalePx * zoom
             let powerY = H * (0.67 + 0.03 * hudAlpha)
+            let activePowerText = scheme.isPrism
+                ? nitroPrismColor(hueTurn: 0.52 + fx.shuttlePhase * 0.22, sat: 0.34, bri: 1.0)
+                : scheme.powerText
+            let activePowerGlow = scheme.isPrism
+                ? nitroPrismColor(hueTurn: 0.52 + fx.shuttlePhase * 0.22, sat: 0.86, bri: 1.0)
+                : scheme.powerGlow
             let powerCol = rawWatts < -20.0
-                ? rgba(112.0, 242.0, 198.0, hudAlpha)
-                : rgba(232.0, 184.0, 255.0, hudAlpha)
+                ? withAlpha(scheme.regenText, hudAlpha)
+                : withAlpha(activePowerText, hudAlpha)
             let powerGlow = rawWatts < -20.0
-                ? rgba(52.0, 211.0, 153.0, 0.45 * hudAlpha)
-                : rgba(182.0, 52.0, 255.0, 0.52 * hudAlpha)
+                ? withAlpha(scheme.regenGlow, 0.45 * hudAlpha)
+                : withAlpha(activePowerGlow, 0.52 * hudAlpha)
             canvas.drawText(
                 text: powerText,
                 x: cx,
@@ -447,7 +883,7 @@ public func drawNitroWarpOverlay(
                 color: rgba(253.0, 249.0, 255.0, hudAlpha),
                 align: DashTextAlign.center,
                 monoDigits: true,
-                glowColor: rgba(198.0, 64.0, 255.0, speedGlowAlpha)
+                glowColor: withAlpha(activeSpeedGlow, speedGlowAlpha)
             )
         }
     }
@@ -464,8 +900,8 @@ public func hasNitroTankWidget(s: TelemetrySnapshot) -> Bool {
 
 /// Reserved frameless 3-state NOS progress bar widget implementing the official Ninebot dashboard states:
 /// - `s.nitro.isOpen == false` -> Disabled / cooling slate-gray cells
-/// - `s.nitro.isOpen && (s.nitro.isActive || s.nitro.levelPercent >= 99.5)` -> Highlighted neon purple-magenta cells
-/// - Otherwise -> Standard violet-cyan accumulation cells
+/// - `s.nitro.isOpen && (s.nitro.isActive || s.nitro.levelPercent >= 99.5)` -> Highlighted active palette cells
+/// - Otherwise -> Standard accumulation cells
 /// Strictly frameless per Spec v3.2 (zero card border or pill outline). Not mounted in existing themes yet.
 public func drawNitroGaugeWidget(
     canvas: DashCanvas,
@@ -479,6 +915,7 @@ public func drawNitroGaugeWidget(
         return
     }
 
+    let scheme = resolveNitroColorScheme(colorId: s.nitro.colorId)
     let frac = dClamp(s.nitro.levelPercent / 100.0, 0.0, 1.0)
     let isOpen = s.nitro.isOpen
     let isHighlight = isOpen && (s.nitro.isActive || s.nitro.levelPercent >= 99.5)
@@ -490,14 +927,14 @@ public func drawNitroGaugeWidget(
     let barH = dClamp(rect.height * 0.56, mHy(m, 6.0), mHy(m, 14.0))
     let barY = rect.midY - barH * 0.5
 
-    let activeViolet = pal.isDark ? rgba(168.0, 85.0, 255.0) : rgba(124.0, 58.0, 237.0)
-    let activeMagenta = pal.isDark ? rgba(232.0, 68.0, 248.0) : rgba(192.0, 38.0, 211.0)
-    let accumStart = pal.isDark ? rgba(96.0, 118.0, 255.0) : rgba(79.0, 70.0, 229.0)
+    let activeStart = pal.isDark ? scheme.gaugeStartDark : scheme.gaugeStartLight
+    let activeEnd = pal.isDark ? scheme.gaugeEndDark : scheme.gaugeEndLight
+    let accumStart = pal.isDark ? scheme.gaugeAccumDark : scheme.gaugeAccumLight
     let disabledGray = withAlpha(pal.textMuted, pal.isDark ? 0.36 : 0.45)
     let emptyTrack = pal.isDark ? rgba(255.0, 255.0, 255.0, 0.10) : rgba(15.0, 23.0, 42.0, 0.10)
 
     if showLabel {
-        let tagCol = !isOpen ? pal.textMuted : (isHighlight ? activeMagenta : activeViolet)
+        let tagCol = !isOpen ? pal.textMuted : (isHighlight ? activeEnd : activeStart)
         canvas.drawText(
             text: "NOS",
             x: rect.minX,
@@ -537,10 +974,13 @@ public func drawNitroGaugeWidget(
             let col: DashColor
             if !isOpen {
                 col = disabledGray
+            } else if scheme.isPrism && isHighlight {
+                let prismBri = pal.isDark ? 1.0 : 0.88
+                col = nitroPrismColor(hueTurn: 0.50 + 0.42 * t, sat: 0.88, bri: prismBri)
             } else if isHighlight {
-                col = mixColor(activeViolet, activeMagenta, t)
+                col = mixColor(activeStart, activeEnd, t)
             } else {
-                col = mixColor(accumStart, activeViolet, t)
+                col = mixColor(accumStart, activeStart, t)
             }
             canvas.fillPath(path: p, color: withAlpha(col, 0.35 + 0.65 * fill))
         } else {
@@ -554,8 +994,8 @@ public func drawNitroGaugeWidget(
             cx: headX,
             cy: rect.midY,
             radius: dMax(8.0, barH * 1.5),
-            innerColor: withAlpha(activeMagenta, 0.65),
-            outerColor: withAlpha(activeMagenta, 0.0)
+            innerColor: withAlpha(activeEnd, 0.65),
+            outerColor: withAlpha(activeEnd, 0.0)
         )
     }
 }

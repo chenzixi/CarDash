@@ -4,12 +4,24 @@
 
 package com.zyfzsi.ninebotdash.core.ble
 
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeCapabilities
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlin.math.min
 import kotlin.math.pow
+
+/**
+ * Demand-driven read-only polling policy for Ninebot factory gear (`DIS 0x01:0x09`).
+ * Defaults to [OFF] so non-gear themes spend zero BLE airtime and trigger zero timeouts on older models.
+ */
+enum class NinebotGearPollingMode {
+    OFF,
+    STANDARD,
+    FAST
+}
 
 sealed class NinebotBLEConnectionState {
     data object Disconnected : NinebotBLEConnectionState()
@@ -50,17 +62,53 @@ class NinebotBLETelemetryClient(
     private val timing: TimingConfig = TimingConfig.STANDARD,
     private val clockSec: () -> Double = { System.nanoTime() / 1_000_000_000.0 },
     private val sessionFactory: (NinebotBLECredentials) -> NinebotReadOnlySessionProtocol = { creds ->
-        if (creds.protocolKind != NinebotBLEProtocolKind.V2_AUTH) {
-            throw NinebotV2CryptoException.InvalidFrameHeader()
+        when (creds.protocolKind) {
+            NinebotBLEProtocolKind.V2_AUTH -> {
+                val bleKey = creds.bleKeyData ?: throw NinebotV2CryptoException.InvalidKeyLength(0)
+                NinebotV2ReadOnlySession(creds.effectiveBLEName, creds.normalizedSN, bleKey, creds.advertisedSNLength)
+            }
+            NinebotBLEProtocolKind.SHORT_FRAME_AUTH -> {
+                val sn = creds.snData ?: throw NinebotV2CryptoException.InvalidSNLength(0)
+                val key = creds.bleKeyData ?: throw NinebotV2CryptoException.InvalidKeyLength(0)
+                if (key.size != 16) throw NinebotV2CryptoException.InvalidKeyLength(key.size)
+                NinebotShortFrameReadOnlySession(sn, key)
+            }
         }
-        val bleKey = creds.bleKeyData ?: throw NinebotV2CryptoException.InvalidKeyLength(0)
-        NinebotV2ReadOnlySession(creds.effectiveBLEName, creds.normalizedSN, bleKey)
     }
 ) {
+    companion object {
+        /**
+         * Pure cross-platform policy resolving the required Ninebot `DIS 0x01:0x09` polling mode from
+         * active theme capabilities, BLE advanced diagnostic visibility, and external-controller gear ownership.
+         */
+        fun resolveGearPollingMode(
+            themeCapabilities: ThemeCapabilities,
+            diagnosticProbeActive: Boolean,
+            externalControllerSuppliesGear: Boolean
+        ): NinebotGearPollingMode {
+            if (diagnosticProbeActive) {
+                return if (themeCapabilities.usesGear && themeCapabilities.requiresNinebotBLE && !externalControllerSuppliesGear) {
+                    NinebotGearPollingMode.FAST
+                } else {
+                    NinebotGearPollingMode.STANDARD
+                }
+            }
+            if (!themeCapabilities.usesGear || externalControllerSuppliesGear) {
+                return NinebotGearPollingMode.OFF
+            }
+            return if (themeCapabilities.requiresNinebotBLE) {
+                NinebotGearPollingMode.FAST
+            } else {
+                NinebotGearPollingMode.STANDARD
+            }
+        }
+    }
+
     data class TimingConfig(
         val authTimeoutSec: Double = 2.5,
         val requestTimeoutSec: Double = 0.45,
         val pollIntervalSec: Double = 0.040,
+        val backgroundStandbyPollIntervalSec: Double = 2.0,
         val registerCooldownSec: Double = 15.0,
         val maxRegisterCooldownSec: Double = 300.0,
         val maxConsecutiveTimeouts: Int = 4,
@@ -78,6 +126,7 @@ class NinebotBLETelemetryClient(
 
     private enum class HandshakePhase {
         IDLE,
+        AWAITING_SHORT_HANDSHAKE,
         AWAITING_PRE_COMM,
         AWAITING_AUTH,
         AUTHENTICATED
@@ -99,7 +148,8 @@ class NinebotBLETelemetryClient(
         val counter: Long,
         val attempt: Int,
         val maxAttempts: Int,
-        val sentAt: Double
+        val sentAt: Double,
+        val sessionEpoch: Long
     )
 
     private sealed class InFlightTask {
@@ -110,7 +160,8 @@ class NinebotBLETelemetryClient(
     private data class PendingProjectionCommand(
         val command: NinebotTFTProjectionCommand,
         val attempt: Int,
-        val maxAttempts: Int
+        val maxAttempts: Int,
+        val sessionEpoch: Long
     )
 
     private data class PendingTFTNaviTheme(
@@ -125,6 +176,8 @@ class NinebotBLETelemetryClient(
 
     private val framer = NinebotFrameAccumulator()
     private var session: NinebotReadOnlySessionProtocol? = null
+    private var credentialCandidates: MutableList<NinebotBLECredentialCandidate> = mutableListOf()
+    private var activeCandidateIndex: Int = 0
     private var activeCredentials: NinebotBLECredentials? = null
     private var activeProfile: NinebotVehicleProfile = NinebotVehicleProfile.DEFAULT_TWO_WHEELER
 
@@ -140,6 +193,7 @@ class NinebotBLETelemetryClient(
     private var tftProjectionEnabled = false
     private var tftProjectionDefaultMode = NinebotTFTProjectionMode.SIMPLE_NAVI
     private var activeProjectionMode: NinebotTFTProjectionMode? = null
+    private var tftProjectionSessionEpoch: Long = 0L
     private var activeSessionKeepaliveReplies = 0
     private var dashboardExitedProjection = false
     private val pendingProjectionCommands = ArrayDeque<PendingProjectionCommand>()
@@ -154,16 +208,55 @@ class NinebotBLETelemetryClient(
 
     private var consecutiveTimeouts = 0
     private var consecutiveMACErrors = 0
+    private var consecutivePreCommMACErrors = 0
     private var consecutiveAuthMACErrors = 0
+    private var consecutiveAuthTimeouts = 0
+    private var shortHandshakeFallbackActive = false
+    private var shortHandshakeExplicitlyRejected = false
+    private var shortHandshakeKeyExpired = false
+    private var consecutiveShortHandshakeTimeouts = 0
     private var reconnectAttempt = 0
     private var highFreqStep = 0
     private var lowFreqIndex = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
+    private var backgroundStandbyMode = false
+    private var standbyPollStep = 0
     private var nitroPollingEnabled = false
     private var lastNosPollUptime = 0.0
     private var consecutiveZeroNosReads = 0
     private var loggedFactoryNosDetected = false
+    private var lastGearPollUptime = 0.0
+    private var lastGearChangeUptime = 0.0
+    private var lastKnownSpeedKmh = 0.0
+    private var gearPollingMode = NinebotGearPollingMode.OFF
+    private var lastLoggedGearRaw: Int? = null
+
+    /**
+     * Configures demand-driven read-only polling of factory gear (`DIS 0x01:0x09`).
+     * When [NinebotGearPollingMode.OFF] (default), `.gear` consumes zero BLE airtime and clears cached gear telemetry
+     * while preserving unsupported-scooter cooldowns across theme switches.
+     */
+    fun setGearPollingMode(mode: NinebotGearPollingMode) {
+        executor.execute {
+            if (gearPollingMode == mode) return@execute
+            val previousMode = gearPollingMode
+            gearPollingMode = mode
+            if (mode == NinebotGearPollingMode.OFF) {
+                lastGearPollUptime = 0.0
+                lastGearChangeUptime = 0.0
+                lastLoggedGearRaw = null
+                val updated = synchronized(stateLock) {
+                    _telemetry = _telemetry.clearField(NinebotTelemetryField.GEAR)
+                    _telemetry
+                }
+                onTelemetryUpdated?.invoke(updated)
+            } else if (previousMode == NinebotGearPollingMode.OFF) {
+                lastGearPollUptime = 0.0
+                lastGearChangeUptime = 0.0
+            }
+        }
+    }
 
     /** Enables or disables read-only polling of factory NOS (`DIS 0x01:0x5E`). */
     fun setNitroPollingEnabled(enabled: Boolean) {
@@ -191,10 +284,40 @@ class NinebotBLETelemetryClient(
                 emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态与原车电量/续航）")
             } else {
                 emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
-                if (userWantsConnection && session?.isAuthenticated == true && inFlight == null) {
+                if (!backgroundStandbyMode && userWantsConnection && session?.isAuthenticated == true && inFlight == null) {
                     nextPollFuture?.cancel(false)
                     nextPollFuture = null
                     sendNextPollIfIdle()
+                }
+            }
+        }
+    }
+
+    /**
+     * Low-power background standby mode (Scheme A): when the app is backgrounded without active
+     * streaming or HTTP preview clients, keep the BLE link alive for vehicle power-on auto-cast
+     * detection while throttling polling from 25 Hz to 0.5 Hz (~2.0s) on power/lock registers only.
+     */
+    fun setBackgroundStandbyMode(enabled: Boolean) {
+        executor.execute {
+            if (backgroundStandbyMode == enabled) return@execute
+            backgroundStandbyMode = enabled
+            val isAuthed = userWantsConnection && isCurrentGenerationConnected() && session?.isAuthenticated == true
+            if (enabled) {
+                if (isAuthed) {
+                    emitLog("未推流退入后台，九号蓝牙已切换低功耗待机（2.0s 仅监测车辆开关机，保留上电自动投屏）")
+                    if (inFlight == null && pendingProjectionCommands.isEmpty() && pendingTFTNaviTheme == null) {
+                        scheduleNextPoll()
+                    }
+                }
+            } else {
+                if (isAuthed) {
+                    emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
+                    if (inFlight == null) {
+                        nextPollFuture?.cancel(false)
+                        nextPollFuture = null
+                        sendNextPollIfIdle()
+                    }
                 }
             }
         }
@@ -224,6 +347,8 @@ class NinebotBLETelemetryClient(
     )
 
     private var _state: NinebotBLEConnectionState = NinebotBLEConnectionState.Disconnected
+    private var _activeCredentialSource: NinebotBLECredentialSource? = null
+    private var _activeProtocolKind: NinebotBLEProtocolKind? = null
     private var _telemetry = VehicleBLETelemetry()
     private var _tftProjectionState: NinebotTFTProjectionState = NinebotTFTProjectionState.Idle
     private var _tftProjectionStats = NinebotTFTProjectionStats()
@@ -233,12 +358,16 @@ class NinebotBLETelemetryClient(
     private var _measuredSpeedHz = 0.0
 
     var onStateChanged: ((NinebotBLEConnectionState) -> Unit)? = null
+    var onActiveCredentialSourceChanged: ((NinebotBLECredentialSource?) -> Unit)? = null
+    var onCredentialProtocolResolved: ((NinebotBLECredentialSource, NinebotBLEProtocolKind) -> Unit)? = null
     var onTelemetryUpdated: ((VehicleBLETelemetry) -> Unit)? = null
     var onTFTProjectionStateChanged: ((NinebotTFTProjectionState) -> Unit)? = null
     var onTFTDashboardExited: (() -> Unit)? = null
     var onLog: ((String) -> Unit)? = null
 
     val state: NinebotBLEConnectionState get() = synchronized(stateLock) { _state }
+    val activeCredentialSource: NinebotBLECredentialSource? get() = synchronized(stateLock) { _activeCredentialSource }
+    val activeProtocolKind: NinebotBLEProtocolKind? get() = synchronized(stateLock) { _activeProtocolKind }
     val telemetry: VehicleBLETelemetry get() = synchronized(stateLock) { _telemetry }
     val tftProjectionState: NinebotTFTProjectionState get() = synchronized(stateLock) { _tftProjectionState }
     val tftProjectionStats: NinebotTFTProjectionStats get() = synchronized(stateLock) { _tftProjectionStats }
@@ -260,6 +389,10 @@ class NinebotBLETelemetryClient(
             everSucceededFields.clear()
             voltageProbeIndex = 0
             lockedVoltageCandidateIndex = null
+            lastGearPollUptime = 0.0
+            lastGearChangeUptime = 0.0
+            lastKnownSpeedKmh = 0.0
+            lastLoggedGearRaw = null
             if (powerModeChanged) {
                 val updated = synchronized(stateLock) {
                     _telemetry = _telemetry.clearPowerReadings()
@@ -274,11 +407,27 @@ class NinebotBLETelemetryClient(
     fun updatePreferredDeviceAddress(address: String?) {
         executor.execute {
             val cur = activeCredentials ?: return@execute
-            activeCredentials = cur.copy(preferredDeviceAddress = address)
+            val updated = cur.copy(preferredDeviceAddress = address)
+            activeCredentials = updated
+            if (activeCandidateIndex in credentialCandidates.indices) {
+                val src = credentialCandidates[activeCandidateIndex].source
+                credentialCandidates[activeCandidateIndex] = NinebotBLECredentialCandidate(src, updated)
+            }
         }
     }
 
     fun connect(credentials: NinebotBLECredentials, profile: NinebotVehicleProfile) {
+        connect(
+            candidates = listOf(NinebotBLECredentialCandidate(NinebotBLECredentialSource.MANUAL_OFFLINE, credentials)),
+            profile = profile
+        )
+    }
+
+    /**
+     * Connects using an ordered list of credential candidates (strictly offline-first, falling back to
+     * one-click paired credentials if the higher-priority candidate is rejected by the vehicle).
+     */
+    fun connect(candidates: List<NinebotBLECredentialCandidate>, profile: NinebotVehicleProfile) {
         val targetGeneration = synchronized(stateLock) {
             _connectionGeneration += 1L
             _isConnectionRequested = true
@@ -290,25 +439,44 @@ class NinebotBLETelemetryClient(
             }
             if (!stillValid) return@execute
             activeConnectionGeneration = targetGeneration
-            if (!credentials.protocolKind.isImplemented) {
-                clearConnectionRequestIfCurrentGeneration()
-                setState(NinebotBLEConnectionState.Error("当前连接模式暂未开放，请使用标准模式"))
-                return@execute
+
+            val configuredCandidates = candidates.filter {
+                it.credentials.protocolKind.isImplemented && it.credentials.isConfigured
             }
-            if (!credentials.isConfigured) {
+            val validCandidates = configuredCandidates.filter { !it.credentials.isExpired() }
+            if (configuredCandidates.size > validCandidates.size && validCandidates.isNotEmpty()) {
+                emitLog("检测到手动离线凭证已到期，自动切换使用下一顺位凭证")
+            }
+            if (validCandidates.isEmpty()) {
                 clearConnectionRequestIfCurrentGeneration()
-                setState(NinebotBLEConnectionState.Error("请先配置有效的车辆 SN 和 32 位或 64 位十六进制离线凭证"))
+                setActiveCredentialSource(null)
+                setActiveProtocolKind(null)
+                if (configuredCandidates.isNotEmpty() && configuredCandidates.all { it.credentials.isExpired() }) {
+                    setState(NinebotBLEConnectionState.KeyInvalid("离线蓝牙凭证已过期，请重新导入有效凭证"))
+                    emitLog("检测到本地离线凭证已到期，已停止连接")
+                } else if (candidates.any { !it.credentials.protocolKind.isImplemented }) {
+                    setState(NinebotBLEConnectionState.Error("当前连接模式暂未开放，请使用标准模式"))
+                } else {
+                    setState(NinebotBLEConnectionState.Error("请先配对车辆或配置有效的车辆 SN 和离线蓝牙凭证"))
+                }
                 return@execute
             }
 
             cancelTimers()
-            activeCredentials = credentials
+            credentialCandidates = validCandidates.toMutableList()
+            activeCandidateIndex = 0
             activeProfile = profile
             userWantsConnection = true
             reconnectAttempt = 0
             consecutiveTimeouts = 0
             consecutiveMACErrors = 0
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            shortHandshakeFallbackActive = false
+            shortHandshakeExplicitlyRejected = false
+            shortHandshakeKeyExpired = false
+            consecutiveShortHandshakeTimeouts = 0
             perFieldFailCounts.clear()
             perFieldCooldownUntil.clear()
             everSucceededFields.clear()
@@ -320,6 +488,10 @@ class NinebotBLETelemetryClient(
             lastNosPollUptime = 0.0
             consecutiveZeroNosReads = 0
             loggedFactoryNosDetected = false
+            lastGearPollUptime = 0.0
+            lastGearChangeUptime = 0.0
+            lastKnownSpeedKmh = 0.0
+            lastLoggedGearRaw = null
 
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
@@ -328,23 +500,50 @@ class NinebotBLETelemetryClient(
             }
             onTelemetryUpdated?.invoke(cleared)
 
-            try {
-                session = sessionFactory(credentials)
-            } catch (e: Exception) {
+            var initializedCandidate: NinebotBLECredentialCandidate? = null
+            var lastSessionError: Exception? = null
+            for (idx in validCandidates.indices) {
+                val candidate = validCandidates[idx]
+                try {
+                    session = sessionFactory(candidate.credentials)
+                    activeCandidateIndex = idx
+                    activeCredentials = candidate.credentials
+                    setActiveCredentialSource(candidate.source)
+                    setActiveProtocolKind(candidate.credentials.protocolKind)
+                    initializedCandidate = candidate
+                    break
+                } catch (e: Exception) {
+                    lastSessionError = e
+                    emitLog("创建 BLE 会话失败（${candidate.source.displayName}）：${e.message}")
+                }
+            }
+            val activeCandidate = initializedCandidate
+            if (activeCandidate == null) {
                 userWantsConnection = false
                 clearConnectionRequestIfCurrentGeneration()
-                setState(NinebotBLEConnectionState.Error("蓝牙会话初始化失败，请检查离线凭证"))
-                emitLog("创建 BLE 会话失败：${e.message}")
+                credentialCandidates.clear()
+                activeCandidateIndex = 0
+                activeCredentials = null
+                setActiveCredentialSource(null)
+                setActiveProtocolKind(null)
+                setState(NinebotBLEConnectionState.Error("蓝牙会话初始化失败，请检查车辆凭证"))
+                lastSessionError?.let { emitLog("所有候选 BLE 会话均初始化失败：${it.message}") }
                 return@execute
             }
 
-            framer.reset()
+            val credentials = activeCandidate.credentials
+            framer.reset(isEncryptedMode = session?.usesEncryptedFramingDuringHandshake ?: true)
             inFlight = null
             handshakePhase = HandshakePhase.IDLE
             isReconnectingDisconnect = false
             resetTFTProjectionSession()
             setState(NinebotBLEConnectionState.Connecting)
-            emitLog("正在连接九号 BLE：SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · 协议=V2(0x5B/0x5D)")
+            if (validCandidates.size > 1) {
+                val orderText = validCandidates.joinToString(" → ") { it.source.displayName }
+                emitLog("正在连接九号 BLE（读取顺序：$orderText）：优先尝试${activeCandidate.source.displayName} · SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · 握手=${credentials.protocolKind.shortLogTag}")
+            } else {
+                emitLog("正在连接九号 BLE（${activeCandidate.source.displayName}）：SN=${credentials.normalizedSN} · 密钥=${credentials.maskedBLEKey} · 握手=${credentials.protocolKind.shortLogTag}")
+            }
             transport.connect(credentials.preferredDeviceAddress, credentials.normalizedSN)
         }
     }
@@ -361,7 +560,18 @@ class NinebotBLETelemetryClient(
             session?.reset()
             inFlight = null
             handshakePhase = HandshakePhase.IDLE
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            shortHandshakeFallbackActive = false
+            shortHandshakeExplicitlyRejected = false
+            shortHandshakeKeyExpired = false
+            consecutiveShortHandshakeTimeouts = 0
+            credentialCandidates.clear()
+            activeCandidateIndex = 0
+            activeCredentials = null
+            setActiveCredentialSource(null)
+            setActiveProtocolKind(null)
             isReconnectingDisconnect = false
             resetTFTProjectionSession()
             lastSpeedSuccessUptime = 0.0
@@ -373,6 +583,10 @@ class NinebotBLETelemetryClient(
             lastNosPollUptime = 0.0
             consecutiveZeroNosReads = 0
             loggedFactoryNosDetected = false
+            lastGearPollUptime = 0.0
+            lastGearChangeUptime = 0.0
+            lastKnownSpeedKmh = 0.0
+            lastLoggedGearRaw = null
             val cleared = synchronized(stateLock) {
                 _telemetry = _telemetry.clearLiveReadings()
                 _measuredSpeedHz = 0.0
@@ -422,6 +636,7 @@ class NinebotBLETelemetryClient(
                 return@execute
             }
             val targetMode = mode ?: tftProjectionDefaultMode
+            tftProjectionSessionEpoch += 1L
             tftRetryFuture?.cancel(false); tftRetryFuture = null
             enqueueProjectionCommand(
                 command = NinebotTFTProjectionCommand.Start(targetMode),
@@ -434,6 +649,8 @@ class NinebotBLETelemetryClient(
 
     fun requestTFTProjectionStop() {
         executor.execute {
+            tftProjectionSessionEpoch += 1L
+            activeProjectionMode = null
             tftRetryFuture?.cancel(false); tftRetryFuture = null
             pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
             if (!tftProjectionEnabled) return@execute
@@ -451,7 +668,37 @@ class NinebotBLETelemetryClient(
     }
 
     /**
-     * Configures the opt-in whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
+     * Cancels any queued `0x23:0x71` start command even while [tftProjectionState] is still `Idle`
+     * (e.g. queued behind an in-flight telemetry read), and only transmits a wire `[0x00]` stop
+     * command if a start is already in-flight or active.
+     */
+    fun cancelPendingOrStopTFTProjection() {
+        executor.execute {
+            tftProjectionSessionEpoch += 1L
+            tftRetryFuture?.cancel(false); tftRetryFuture = null
+            pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start }
+            val isStartInFlight = (inFlight as? InFlightTask.ProjectionCommand)?.cmd?.command is NinebotTFTProjectionCommand.Start
+            val needsWireStop = tftProjectionState.isActiveOrStarting || isStartInFlight || activeProjectionMode != null
+            activeProjectionMode = null
+            if (!tftProjectionEnabled || !userWantsConnection || session?.isAuthenticated != true) {
+                setTFTProjectionState(NinebotTFTProjectionState.Idle)
+                return@execute
+            }
+            if (needsWireStop) {
+                enqueueProjectionCommand(
+                    command = NinebotTFTProjectionCommand.Stop,
+                    front = false,
+                    attempt = 1,
+                    maxAttempts = 1
+                )
+            } else {
+                setTFTProjectionState(NinebotTFTProjectionState.Idle)
+            }
+        }
+    }
+
+    /**
+     * Configures the opt-in whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`, default null / OFF).
      * Updates desired state synchronously under `stateLock` so disabling (`null`) immediately blocks any concurrent
      * in-flight auth completion from emitting stale frames. Same-value non-forced updates return early without bumping
      * `_naviThemeEpoch` so an already-queued theme transition is never swallowed.
@@ -539,34 +786,64 @@ class NinebotBLETelemetryClient(
     }
 
     private fun handleConnected() {
-        val s = session ?: return
+        val creds = activeCredentials ?: return
         if (!userWantsConnection) return
         cancelTimers()
-        framer.reset()
+        if (session?.kind != creds.protocolKind) {
+            try {
+                val restored = sessionFactory(creds)
+                session = restored
+                setActiveProtocolKind(restored.kind)
+            } catch (_: Exception) {
+            }
+        }
+        val s = session ?: return
+        framer.reset(isEncryptedMode = s.usesEncryptedFramingDuringHandshake)
         s.reset()
         inFlight = null
-        handshakePhase = HandshakePhase.AWAITING_PRE_COMM
+        shortHandshakeFallbackActive = false
         isReconnectingDisconnect = false
         consecutiveTimeouts = 0
         consecutiveMACErrors = 0
         lastSpeedSuccessUptime = 0.0
         speedWindowStart = 0.0
         speedWindowCount = 0
+        lastGearPollUptime = 0.0
+        lastGearChangeUptime = 0.0
+        lastKnownSpeedKmh = 0.0
+        lastLoggedGearRaw = null
 
         try {
-            val preComm5B = s.makePreCommChallenge(activeProfile.bleBoard)
-            setState(NinebotBLEConnectionState.Authenticating)
-            emitLog(
-                String.format(
-                    Locale.US,
-                    "蓝牙已建链，发送 V2 0x5B 预通信请求帧（%dB，bleBoard=0x%02X）",
-                    preComm5B.size, activeProfile.bleBoard
+            if (s.kind == NinebotBLEProtocolKind.SHORT_FRAME_AUTH) {
+                handshakePhase = HandshakePhase.AWAITING_SHORT_HANDSHAKE
+                val req = s.makeShortHandshakeChallenge(activeProfile.bleBoard)
+                setState(NinebotBLEConnectionState.Authenticating)
+                emitLog(
+                    String.format(
+                        Locale.US,
+                        "蓝牙已建链，发送 0x60/0x05 握手请求帧（%dB，bleBoard=0x%02X）",
+                        req.size, activeProfile.bleBoard
+                    )
                 )
-            )
-            transport.writeWithoutResponse(preComm5B)
-            scheduleTimeout(timing.authTimeoutSec) { handleAuthTimeout() }
+                transport.writeWithoutResponse(req)
+                val probeTimeout = min(0.8, timing.authTimeoutSec)
+                scheduleTimeout(probeTimeout) { handleAuthTimeout() }
+            } else {
+                handshakePhase = HandshakePhase.AWAITING_PRE_COMM
+                val preComm5B = s.makePreCommChallenge(activeProfile.bleBoard)
+                setState(NinebotBLEConnectionState.Authenticating)
+                emitLog(
+                    String.format(
+                        Locale.US,
+                        "蓝牙已建链，发送 V2 0x5B 预通信请求帧（%dB，bleBoard=0x%02X）",
+                        preComm5B.size, activeProfile.bleBoard
+                    )
+                )
+                transport.writeWithoutResponse(preComm5B)
+                scheduleTimeout(timing.authTimeoutSec) { handleAuthTimeout() }
+            }
         } catch (e: Exception) {
-            emitLog("构造 V2 0x5B 预通信帧失败：${e.message}")
+            emitLog("构造握手帧失败：${e.message}")
             userWantsConnection = false
             clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
@@ -589,6 +866,10 @@ class NinebotBLETelemetryClient(
         lastSpeedSuccessUptime = 0.0
         speedWindowStart = 0.0
         speedWindowCount = 0
+        lastGearPollUptime = 0.0
+        lastGearChangeUptime = 0.0
+        lastKnownSpeedKmh = 0.0
+        lastLoggedGearRaw = null
         val cleared = synchronized(stateLock) {
             _telemetry = _telemetry.clearLiveReadings()
             _measuredSpeedHz = 0.0
@@ -612,11 +893,99 @@ class NinebotBLETelemetryClient(
         while (true) {
             val frame = framer.extractNextFrame() ?: break
             when (handshakePhase) {
+                HandshakePhase.AWAITING_SHORT_HANDSHAKE -> handleShortHandshakeFrame(frame)
                 HandshakePhase.AWAITING_PRE_COMM -> handlePreCommFrame(frame)
                 HandshakePhase.AWAITING_AUTH -> handleAuthFrame(frame)
                 HandshakePhase.AUTHENTICATED -> handleEncryptedFrame(frame)
                 HandshakePhase.IDLE -> Unit
             }
+        }
+    }
+
+    private fun handleShortHandshakeFrame(frame: ByteArray) {
+        val s = session ?: return
+        cancelTimeoutTimer()
+
+        try {
+            if (!isCurrentGenerationConnected()) return
+            val info = s.handleShortHandshakeResponse(frame)
+            framer.isEncryptedMode = true
+            handshakePhase = HandshakePhase.AUTHENTICATED
+            reconnectAttempt = 0
+            consecutiveTimeouts = 0
+            consecutiveMACErrors = 0
+            consecutivePreCommMACErrors = 0
+            consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            shortHandshakeFallbackActive = false
+            shortHandshakeExplicitlyRejected = false
+            shortHandshakeKeyExpired = false
+            consecutiveShortHandshakeTimeouts = 0
+            setActiveProtocolKind(NinebotBLEProtocolKind.SHORT_FRAME_AUTH)
+            val sourceName = activeCredentialSource?.displayName ?: NinebotBLECredentialSource.MANUAL_OFFLINE.displayName
+            val snDisplay = info.sn.ifEmpty { activeCredentials?.normalizedSN ?: "" }
+            setState(NinebotBLEConnectionState.Connected(snDisplay, info.pn))
+            val diagSuffix = if (info.diagnosticSummary.isNotEmpty()) " | ${info.diagnosticSummary}" else ""
+            emitLog("0x60/0x06 握手通过（$sourceName）！SN=$snDisplay，已切换加密只读会话$diagSuffix")
+            val gen = activeConnectionGeneration
+            val (stillWanted, liveAppearance) = synchronized(stateLock) {
+                (_isConnectionRequested && _connectionGeneration == gen) to _desiredTFTNaviTheme
+            }
+            if (!stillWanted) return
+            liveAppearance?.let { pendingTFTNaviTheme = PendingTFTNaviTheme(it, isPostOpenRefresh = false) }
+            sendNextPollIfIdle()
+        } catch (e: NinebotV2CryptoException.CredentialExpiredOrMismatch) {
+            val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x60/0x06摘要：$it" } ?: ""
+            shortHandshakeExplicitlyRejected = true
+            shortHandshakeKeyExpired = true
+            if (beginSameLinkV2Fallback("0x60/0x06 未通过，尝试 0x5B/0x5D 兼容握手", diagSuffix)) {
+                return
+            }
+            emitLog("0x60/0x06 握手校验失败：${e.message}$diagSuffix")
+            forceReconnect("车辆验证未通过")
+        } catch (e: NinebotV2CryptoException) {
+            val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x60/0x06摘要：$it" } ?: ""
+            if (e is NinebotV2CryptoException.ShortHandshakeRejected ||
+                e is NinebotV2CryptoException.MissingHandshakeSignature ||
+                e is NinebotV2CryptoException.HandshakeSignatureMismatch
+            ) {
+                shortHandshakeExplicitlyRejected = true
+                if (beginSameLinkV2Fallback("0x60/0x06 未匹配，尝试 0x5B/0x5D 兼容握手", diagSuffix)) {
+                    return
+                }
+            }
+            emitLog("0x60/0x06 握手校验失败：${e.message}$diagSuffix")
+            forceReconnect("车辆验证未通过")
+        } catch (e: Exception) {
+            val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x60/0x06摘要：$it" } ?: ""
+            emitLog("0x60/0x06 握手异常：${e.message}$diagSuffix")
+            forceReconnect("车辆验证异常")
+        }
+    }
+
+    private fun beginSameLinkV2Fallback(reason: String, diagSuffix: String): Boolean {
+        if (shortHandshakeFallbackActive) return false
+        val creds = activeCredentials ?: return false
+        val bleKey = creds.bleKeyData ?: return false
+        val v2Session = try {
+            NinebotV2ReadOnlySession(creds.effectiveBLEName, creds.normalizedSN, bleKey, creds.advertisedSNLength)
+        } catch (_: Exception) {
+            return false
+        }
+        return try {
+            val preComm5B = v2Session.makePreCommChallenge(activeProfile.bleBoard)
+            session = v2Session
+            setActiveProtocolKind(NinebotBLEProtocolKind.V2_AUTH)
+            shortHandshakeFallbackActive = true
+            framer.reset(isEncryptedMode = true)
+            handshakePhase = HandshakePhase.AWAITING_PRE_COMM
+            emitLog("$reason$diagSuffix，同链发送 0x5B 预通信请求帧（${preComm5B.size}B）")
+            transport.writeWithoutResponse(preComm5B)
+            scheduleTimeout(timing.authTimeoutSec) { handleAuthTimeout() }
+            true
+        } catch (e: Exception) {
+            emitLog("切换 0x5B 兼容握手失败：${e.message}")
+            false
         }
     }
 
@@ -632,16 +1001,51 @@ class NinebotBLETelemetryClient(
             transport.writeWithoutResponse(auth5D)
             scheduleTimeout(timing.authTimeoutSec) { handleAuthTimeout() }
         } catch (e: NinebotV2CryptoException.VehicleNotPaired) {
-            // Vehicle reports no V2 key paired (`idx == 0`); never send 0x5C and never loop retries.
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5B摘要：$it" } ?: ""
+            if (shortHandshakeFallbackActive) {
+                if (!shortHandshakeExplicitlyRejected && consecutiveShortHandshakeTimeouts < 2) {
+                    emitLog("0x60/0x05 首轮无应答且 0x5B 未配对$diagSuffix，重连重试短帧验证")
+                    forceReconnect("重试连接验证", min(0.35, timing.reconnectBaseDelaySec))
+                    return
+                }
+                if (shortHandshakeExplicitlyRejected) {
+                    if (tryAdvanceCredentialCandidate("离线凭证未通过验证", diagSuffix)) {
+                        return
+                    }
+                    userWantsConnection = false
+                    clearConnectionRequestIfCurrentGeneration()
+                    handshakePhase = HandshakePhase.IDLE
+                    cancelTimers()
+                    val msg = keyInvalidMessageForExhaustedCandidates()
+                    setActiveCredentialSource(null)
+                    setActiveProtocolKind(null)
+                    setState(NinebotBLEConnectionState.KeyInvalid(msg))
+                    emitLog("离线凭证经 0x60/0x06 与 0x5B 双重验证未通过$diagSuffix，已停止自动重连")
+                    transport.disconnect()
+                    return
+                }
+            }
+            // Vehicle reports no V2 key paired (`idx == 0`); never send 0x5C and never loop retries.
             userWantsConnection = false
             clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             cancelTimers()
+            setActiveCredentialSource(null)
+            setActiveProtocolKind(null)
             val msg = "车辆尚未完成蓝牙配对，无法进行只读验证"
             setState(NinebotBLEConnectionState.KeyInvalid(msg))
             emitLog("0x5B 预通信拒绝：${e.message}$diagSuffix，已停止自动重连")
             transport.disconnect()
+        } catch (e: NinebotV2CryptoException.MacVerificationFailed) {
+            val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5B摘要：$it" } ?: ""
+            consecutivePreCommMACErrors += 1
+            if (consecutivePreCommMACErrors >= 2 &&
+                tryAdvanceCredentialCandidate("车辆标识与当前候选不匹配", diagSuffix)
+            ) {
+                return
+            }
+            emitLog("0x5B 预通信校验失败：${e.message}$diagSuffix")
+            forceReconnect("车辆验证未通过")
         } catch (e: NinebotV2CryptoException) {
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5B摘要：$it" } ?: ""
             emitLog("0x5B 预通信校验失败：${e.message}$diagSuffix")
@@ -664,11 +1068,32 @@ class NinebotBLETelemetryClient(
             reconnectAttempt = 0
             consecutiveTimeouts = 0
             consecutiveMACErrors = 0
+            consecutivePreCommMACErrors = 0
             consecutiveAuthMACErrors = 0
+            consecutiveAuthTimeouts = 0
+            val resolvedFromFallback = shortHandshakeFallbackActive
+            shortHandshakeFallbackActive = false
+            shortHandshakeExplicitlyRejected = false
+            shortHandshakeKeyExpired = false
+            consecutiveShortHandshakeTimeouts = 0
+            setActiveProtocolKind(NinebotBLEProtocolKind.V2_AUTH)
+            if (resolvedFromFallback) {
+                val cur = activeCredentials
+                if (cur != null && cur.protocolKind != NinebotBLEProtocolKind.V2_AUTH) {
+                    val updated = cur.copy(protocolKind = NinebotBLEProtocolKind.V2_AUTH)
+                    activeCredentials = updated
+                    if (activeCandidateIndex in credentialCandidates.indices) {
+                        val src = credentialCandidates[activeCandidateIndex].source
+                        credentialCandidates[activeCandidateIndex] = NinebotBLECredentialCandidate(src, updated)
+                        onCredentialProtocolResolved?.invoke(src, NinebotBLEProtocolKind.V2_AUTH)
+                    }
+                }
+            }
+            val sourceName = activeCredentialSource?.displayName ?: NinebotBLECredentialSource.MANUAL_OFFLINE.displayName
             val snDisplay = info.sn.ifEmpty { activeCredentials?.normalizedSN ?: "" }
             setState(NinebotBLEConnectionState.Connected(snDisplay, ""))
             val diagSuffix = if (info.diagnosticSummary.isNotEmpty()) " | ${info.diagnosticSummary}" else ""
-            emitLog("V2 0x5D 认证通过！SN=${info.sn}，已切换加密只读会话$diagSuffix")
+            emitLog("V2 0x5D 认证通过（$sourceName）！SN=${info.sn}，已切换加密只读会话$diagSuffix")
             val gen = activeConnectionGeneration
             val (stillWanted, liveAppearance) = synchronized(stateLock) {
                 (_isConnectionRequested && _connectionGeneration == gen) to _desiredTFTNaviTheme
@@ -678,11 +1103,21 @@ class NinebotBLETelemetryClient(
             sendNextPollIfIdle()
         } catch (e: NinebotV2CryptoException.AuthRejected) {
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5D摘要：$it" } ?: ""
+            if (shortHandshakeFallbackActive && !shortHandshakeExplicitlyRejected && consecutiveShortHandshakeTimeouts < 2) {
+                emitLog("0x60/0x05 首轮无应答且 0x5D 未匹配$diagSuffix，重连重试短帧验证")
+                forceReconnect("重试连接验证", min(0.35, timing.reconnectBaseDelaySec))
+                return
+            }
+            if (tryAdvanceCredentialCandidate("车辆拒绝该密钥", diagSuffix)) {
+                return
+            }
             userWantsConnection = false
             clearConnectionRequestIfCurrentGeneration()
             handshakePhase = HandshakePhase.IDLE
             cancelTimers()
-            val msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+            val msg = keyInvalidMessageForExhaustedCandidates()
+            setActiveCredentialSource(null)
+            setActiveProtocolKind(null)
             setState(NinebotBLEConnectionState.KeyInvalid(msg))
             emitLog("0x5D 认证拒绝：${e.message}$diagSuffix，已停止自动重连")
             transport.disconnect()
@@ -690,11 +1125,16 @@ class NinebotBLETelemetryClient(
             val diagSuffix = s.lastAuthDiagnosticSummary?.let { " | 0x5D摘要：$it" } ?: ""
             consecutiveAuthMACErrors += 1
             if (consecutiveAuthMACErrors >= 2) {
+                if (tryAdvanceCredentialCandidate("连续校验不匹配", diagSuffix)) {
+                    return
+                }
                 userWantsConnection = false
                 clearConnectionRequestIfCurrentGeneration()
                 handshakePhase = HandshakePhase.IDLE
                 cancelTimers()
-                val msg = "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+                val msg = keyInvalidMessageForExhaustedCandidates()
+                setActiveCredentialSource(null)
+                setActiveProtocolKind(null)
                 setState(NinebotBLEConnectionState.KeyInvalid(msg))
                 emitLog("0x5D 连续 MAC 校验失败（第 $consecutiveAuthMACErrors 次），判定凭证不匹配并停止重连$diagSuffix")
                 transport.disconnect()
@@ -732,6 +1172,12 @@ class NinebotBLETelemetryClient(
             cancelTimeoutTimer()
             inFlight = null
             consecutiveTimeouts = 0
+
+            // Discard late in-flight gear replies if demand-driven gear polling was turned OFF mid-request.
+            if (current.field == NinebotTelemetryField.GEAR && gearPollingMode == NinebotGearPollingMode.OFF) {
+                scheduleNextPoll()
+                return
+            }
 
             val nowUptime = uptimeSec()
             val hadPriorTireSamples = synchronized(stateLock) { _telemetry.tirePressure.hasSamples }
@@ -779,6 +1225,7 @@ class NinebotBLETelemetryClient(
                     }
                 } else if (current.field == NinebotTelemetryField.SPEED) {
                     lastSpeedSuccessUptime = nowUptime
+                    lastKnownSpeedKmh = updatedSnap?.speedKmh ?: 0.0
                     if (speedWindowStart == 0.0) {
                         speedWindowStart = nowUptime
                         speedWindowCount = 0
@@ -809,6 +1256,34 @@ class NinebotBLETelemetryClient(
                         }
                     } else {
                         consecutiveZeroNosReads = min(consecutiveZeroNosReads + 1, 100)
+                    }
+                } else if (current.field == NinebotTelemetryField.GEAR) {
+                    val raw = synchronized(stateLock) { _telemetry.gearRaw }
+                    if (raw != null) {
+                        val label = VehicleGearReading.ninebotLabel(raw) ?: "G$raw"
+                        val prev = lastLoggedGearRaw
+                        if (prev != null) {
+                            if (prev != raw) {
+                                lastGearChangeUptime = nowUptime
+                                val prevLabel = VehicleGearReading.ninebotLabel(prev) ?: "G$prev"
+                                emitLog(
+                                    String.format(
+                                        Locale.US,
+                                        "原厂档位切换 (0x%02X:0x%02X)：raw=%d(%s) -> raw=%d(%s)",
+                                        current.spec.board, current.spec.register, prev, prevLabel, raw, label
+                                    )
+                                )
+                            }
+                        } else {
+                            emitLog(
+                                String.format(
+                                    Locale.US,
+                                    "原厂档位 (0x%02X:0x%02X) 已识别：raw=%d -> %s",
+                                    current.spec.board, current.spec.register, raw, label
+                                )
+                            )
+                        }
+                        lastLoggedGearRaw = raw
                     }
                 }
             } else if (current.field == NinebotTelemetryField.VOLTAGE) {
@@ -851,10 +1326,12 @@ class NinebotBLETelemetryClient(
             delayOverrideSec.coerceAtLeast(0.001)
         } else {
             val hasPendingTFT = pendingProjectionCommands.isNotEmpty() || pendingTFTNaviTheme != null
-            if (externalControllerYieldMode && !hasPendingTFT) {
-                maxOf(timing.pollIntervalSec, 1.2)
-            } else {
-                timing.pollIntervalSec
+            when {
+                backgroundStandbyMode && !hasPendingTFT ->
+                    maxOf(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
+                externalControllerYieldMode && !hasPendingTFT ->
+                    maxOf(timing.pollIntervalSec, 1.2)
+                else -> timing.pollIntervalSec
             }
         }
         val delayMs = (intervalSec * 1000.0).toLong().coerceAtLeast(1L)
@@ -886,7 +1363,7 @@ class NinebotBLETelemetryClient(
             return
         }
 
-        // Priority 2: Whitelisted 5-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
+        // Priority 2: Whitelisted 5-inch / 7-inch TFT overlay font color (`0x23:0x06 idx=0xF7`, `writeNR`).
         pendingTFTNaviTheme?.let { pending ->
             pendingTFTNaviTheme = null
             sendTFTNaviTheme(pending.appearance, s)
@@ -953,7 +1430,7 @@ class NinebotBLETelemetryClient(
                 pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.ExitAck }
             }
         }
-        val item = PendingProjectionCommand(command, attempt, maxAttempts)
+        val item = PendingProjectionCommand(command, attempt, maxAttempts, tftProjectionSessionEpoch)
         if (front) pendingProjectionCommands.addFirst(item) else pendingProjectionCommands.addLast(item)
         sendNextPollIfIdle()
     }
@@ -979,7 +1456,8 @@ class NinebotBLETelemetryClient(
                         counter = enc.counter,
                         attempt = pending.attempt,
                         maxAttempts = pending.maxAttempts,
-                        sentAt = now
+                        sentAt = now,
+                        sessionEpoch = pending.sessionEpoch
                     )
                 )
                 when (val cmd = pending.command) {
@@ -1058,7 +1536,7 @@ class NinebotBLETelemetryClient(
         }
         val tftBoard = activeProfile.tftBoard and 0xFF
         if (tftBoard != 0x23) {
-            emitLog(String.format(Locale.US, "安全拦截：5 寸仪表字体颜色仅允许目标板址 0x23，已跳过自定义板址 0x%02X", tftBoard))
+            emitLog(String.format(Locale.US, "安全拦截：TFT 仪表字体颜色仅允许目标板址 0x23，已跳过自定义板址 0x%02X", tftBoard))
             scheduleNextPoll()
             return
         }
@@ -1119,20 +1597,24 @@ class NinebotBLETelemetryClient(
                     val rttMs = ((uptimeSec() - proj.sentAt) * 1000.0).coerceAtLeast(0.0)
                     when (val cmd = proj.command) {
                         is NinebotTFTProjectionCommand.Start -> {
-                            tftRetryFuture?.cancel(false); tftRetryFuture = null
-                            dashboardExitedProjection = false
-                            activeProjectionMode = cmd.mode
-                            activeSessionKeepaliveReplies = 0
-                            synchronized(stateLock) {
-                                _tftProjectionStats = _tftProjectionStats.copy(
-                                    lastEventSummary = String.format(Locale.US, "0x23 毫秒级开屏应答 (%.0fms · data=%s)", rttMs, hexStr)
-                                )
-                            }
-                            setTFTProjectionState(NinebotTFTProjectionState.Active(cmd.mode, 0))
-                            emitLog(String.format(Locale.US, "✅ TFT 开屏成功（%s，%.0f ms 收到 0x23 加密应答 data=%s）", cmd.mode.shortName, rttMs, hexStr))
-                            synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
-                                pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
-                                emitLog("0x71 开屏成功，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
+                            if (proj.sessionEpoch != tftProjectionSessionEpoch) {
+                                emitLog("忽略已取消会话的延迟 TFT 0x71 开屏应答（即将发送退屏）")
+                            } else {
+                                tftRetryFuture?.cancel(false); tftRetryFuture = null
+                                dashboardExitedProjection = false
+                                activeProjectionMode = cmd.mode
+                                activeSessionKeepaliveReplies = 0
+                                synchronized(stateLock) {
+                                    _tftProjectionStats = _tftProjectionStats.copy(
+                                        lastEventSummary = String.format(Locale.US, "0x23 毫秒级开屏应答 (%.0fms · data=%s)", rttMs, hexStr)
+                                    )
+                                }
+                                setTFTProjectionState(NinebotTFTProjectionState.Active(cmd.mode, 0))
+                                emitLog(String.format(Locale.US, "✅ TFT 开屏成功（%s，%.0f ms 收到 0x23 加密应答 data=%s）", cmd.mode.shortName, rttMs, hexStr))
+                                synchronized(stateLock) { _desiredTFTNaviTheme }?.let { appearance ->
+                                    pendingTFTNaviTheme = PendingTFTNaviTheme(appearance, isPostOpenRefresh = true)
+                                    emitLog("0x71 开屏成功，已排队补发 TFT 仪表字体颜色（${appearance.displayName}）")
+                                }
                             }
                         }
                         NinebotTFTProjectionCommand.Stop -> {
@@ -1152,7 +1634,9 @@ class NinebotBLETelemetryClient(
                     scheduleNextPoll()
                 } else if (tftProjectionEnabled && !dashboardExitedProjection) {
                     val curState = synchronized(stateLock) { _tftProjectionState }
-                    if (curState is NinebotTFTProjectionState.Starting || curState is NinebotTFTProjectionState.NoAckFallback) {
+                    if ((curState is NinebotTFTProjectionState.Starting || curState is NinebotTFTProjectionState.NoAckFallback) &&
+                        activeProjectionMode != null
+                    ) {
                         tftRetryFuture?.cancel(false); tftRetryFuture = null
                         // Cancel retries (`attempt > 1`) WITHOUT deleting a newer user-requested `attempt == 1` start.
                         pendingProjectionCommands.removeAll { it.command is NinebotTFTProjectionCommand.Start && it.attempt > 1 }
@@ -1218,6 +1702,7 @@ class NinebotBLETelemetryClient(
                         clearedInFlight = true
                     }
                     dashboardExitedProjection = true
+                    tftProjectionSessionEpoch += 1L
                     activeProjectionMode = null
                     activeSessionKeepaliveReplies = 0
                     setTFTProjectionState(NinebotTFTProjectionState.DashboardExited)
@@ -1250,7 +1735,9 @@ class NinebotBLETelemetryClient(
 
         when (val cmd = proj.command) {
             is NinebotTFTProjectionCommand.Start -> {
-                if (proj.attempt < proj.maxAttempts && tftProjectionEnabled && !dashboardExitedProjection) {
+                if (proj.sessionEpoch != tftProjectionSessionEpoch) {
+                    // This start was already cancelled/stopped while in-flight; never schedule a retry or overwrite state.
+                } else if (proj.attempt < proj.maxAttempts && tftProjectionEnabled && !dashboardExitedProjection) {
                     emitLog(
                         String.format(
                             Locale.US,
@@ -1260,9 +1747,15 @@ class NinebotBLETelemetryClient(
                     )
                     tftRetryFuture?.cancel(false)
                     val nextAttempt = proj.attempt + 1
+                    val expectedEpoch = proj.sessionEpoch
                     val delayMs = (timing.tftRetryDelaySec.coerceAtLeast(0.05) * 1000.0).toLong().coerceAtLeast(10L)
                     tftRetryFuture = executor.schedule({
-                        if (userWantsConnection && session?.isAuthenticated == true && tftProjectionEnabled && !dashboardExitedProjection) {
+                        if (tftProjectionSessionEpoch == expectedEpoch &&
+                            userWantsConnection &&
+                            session?.isAuthenticated == true &&
+                            tftProjectionEnabled &&
+                            !dashboardExitedProjection
+                        ) {
                             enqueueProjectionCommand(
                                 command = NinebotTFTProjectionCommand.Start(cmd.mode),
                                 front = false,
@@ -1297,6 +1790,7 @@ class NinebotBLETelemetryClient(
     }
 
     private fun resetTFTProjectionSession() {
+        tftProjectionSessionEpoch += 1L
         tftRetryFuture?.cancel(false); tftRetryFuture = null
         pendingProjectionCommands.clear()
         pendingTFTNaviTheme = null
@@ -1326,10 +1820,56 @@ class NinebotBLETelemetryClient(
             return true
         }
 
+        if (backgroundStandbyMode) {
+            // Scheme A low-power background standby: poll power/lock status registers so auto-cast
+            // on vehicle power-on still triggers within ~2s with minimal radio wakeups.
+            // If DIS (0x01:0xB2) has not yet succeeded on this scooter, alternate DIS & VCU mainPower
+            // so models without 0x01:0xB2 hit VCU immediately instead of waiting for cooldown.
+            val step = standbyPollStep
+            standbyPollStep += 1
+            val standbyOrder = if (everSucceededFields.contains(NinebotTelemetryField.DIS_STATUS)) {
+                if (step % 6 == 5) {
+                    listOf(
+                        NinebotTelemetryField.BATTERY,
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER
+                    )
+                } else {
+                    listOf(
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.BATTERY
+                    )
+                }
+            } else {
+                if (step % 2 == 0) {
+                    listOf(
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.BATTERY
+                    )
+                } else {
+                    listOf(
+                        NinebotTelemetryField.MAIN_POWER,
+                        NinebotTelemetryField.DIS_STATUS,
+                        NinebotTelemetryField.BATTERY
+                    )
+                }
+            }
+            for (candidate in standbyOrder) {
+                if (isReady(candidate)) return candidate
+            }
+            return null
+        }
+
         if (externalControllerYieldMode) {
             if (nitroPollingEnabled && isReady(NinebotTelemetryField.NOS) && (lastNosPollUptime == 0.0 || now - lastNosPollUptime >= 1.2)) {
                 lastNosPollUptime = now
                 return NinebotTelemetryField.NOS
+            }
+            if (gearPollingMode != NinebotGearPollingMode.OFF && isReady(NinebotTelemetryField.GEAR) && (lastGearPollUptime == 0.0 || now - lastGearPollUptime >= 2.4)) {
+                lastGearPollUptime = now
+                return NinebotTelemetryField.GEAR
             }
             for (offset in lowFreqOrder.indices) {
                 val idx = (lowFreqIndex + offset) % lowFreqOrder.size
@@ -1355,6 +1895,31 @@ class NinebotBLETelemetryClient(
                 lastNosPollUptime = now
                 pollsSinceLastLowFreq += 1
                 return NinebotTelemetryField.NOS
+            }
+        }
+
+        // Demand-driven adaptive gear polling (`DIS 0x01:0x09`):
+        // - OFF (default for non-gear themes or when external controller supplies live gear): 0 BLE reads!
+        // - STANDARD: ~0.42s (~2.3 Hz) + 3.0s post-shift burst (0.15s stationary / 0.20s riding);
+        // - FAST (gear-FX themes like `gearshift`): 0.15s stationary / 0.20s riding (~3.5–5.5 Hz).
+        if (gearPollingMode != NinebotGearPollingMode.OFF &&
+            isReady(NinebotTelemetryField.GEAR) &&
+            (everSucceededFields.contains(NinebotTelemetryField.GEAR) ||
+                everSucceededFields.contains(NinebotTelemetryField.SPEED) ||
+                pollsSinceLastLowFreq >= 3)
+        ) {
+            val inShiftBurst = lastGearChangeUptime > 0.0 && (now - lastGearChangeUptime) < 3.0
+            val gearInterval = if (everSucceededFields.contains(NinebotTelemetryField.GEAR) &&
+                (gearPollingMode == NinebotGearPollingMode.FAST || inShiftBurst)
+            ) {
+                if (lastKnownSpeedKmh < 0.5) 0.15 else 0.20
+            } else {
+                0.42
+            }
+            if (lastGearPollUptime == 0.0 || (now - lastGearPollUptime) >= gearInterval) {
+                lastGearPollUptime = now
+                pollsSinceLastLowFreq += 1
+                return NinebotTelemetryField.GEAR
             }
         }
 
@@ -1399,9 +1964,44 @@ class NinebotBLETelemetryClient(
     }
 
     private fun handleAuthTimeout() {
-        if (handshakePhase != HandshakePhase.AWAITING_PRE_COMM && handshakePhase != HandshakePhase.AWAITING_AUTH) return
-        val stage = if (handshakePhase == HandshakePhase.AWAITING_PRE_COMM) "0x5B 预通信" else "0x5D 认证"
+        if (handshakePhase != HandshakePhase.AWAITING_SHORT_HANDSHAKE &&
+            handshakePhase != HandshakePhase.AWAITING_PRE_COMM &&
+            handshakePhase != HandshakePhase.AWAITING_AUTH
+        ) return
+        val timedOutPhase = handshakePhase
+        if (timedOutPhase == HandshakePhase.AWAITING_SHORT_HANDSHAKE) {
+            handshakePhase = HandshakePhase.IDLE
+            consecutiveShortHandshakeTimeouts += 1
+            if (beginSameLinkV2Fallback("0x60/0x05 握手无应答，尝试 0x5B/0x5D 兼容握手", "")) {
+                return
+            }
+            emitLog("0x60/0x05 握手应答超时，准备断连重连")
+            forceReconnect("认证超时")
+            return
+        }
+        val stage = if (timedOutPhase == HandshakePhase.AWAITING_PRE_COMM) "0x5B 预通信" else "0x5D 认证"
         handshakePhase = HandshakePhase.IDLE
+
+        if (timedOutPhase == HandshakePhase.AWAITING_AUTH && (credentialCandidates.size > 1 || shortHandshakeExplicitlyRejected)) {
+            consecutiveAuthTimeouts += 1
+            if (activeCandidateIndex + 1 < credentialCandidates.size) {
+                if (tryAdvanceCredentialCandidate("验证无应答", "")) {
+                    return
+                }
+            } else if (consecutiveAuthTimeouts >= 2) {
+                userWantsConnection = false
+                clearConnectionRequestIfCurrentGeneration()
+                cancelTimers()
+                val msg = keyInvalidMessageForExhaustedCandidates()
+                setActiveCredentialSource(null)
+                setActiveProtocolKind(null)
+                setState(NinebotBLEConnectionState.KeyInvalid(msg))
+                emitLog("V2 0x5D 认证连续无应答（第 $consecutiveAuthTimeouts 次），所有候选密钥均未通过验证，已停止自动重连")
+                transport.disconnect()
+                return
+            }
+        }
+
         emitLog(String.format(Locale.US, "V2 %s应答超时（%.1fs），准备断连重连", stage, timing.authTimeoutSec))
         forceReconnect("认证超时")
     }
@@ -1460,6 +2060,12 @@ class NinebotBLETelemetryClient(
 
         if (consecutiveTimeouts >= timing.maxConsecutiveTimeouts) {
             forceReconnect("连续超时，请关闭官方「九号出行」后台")
+        } else if (backgroundStandbyMode &&
+            current.field == NinebotTelemetryField.DIS_STATUS &&
+            !everSucceededFields.contains(NinebotTelemetryField.DIS_STATUS)
+        ) {
+            // Model may not expose DIS 0x01:0xB2: immediately try VCU 0x09:0x03 instead of sleeping a full standby cycle.
+            scheduleNextPoll(delayOverrideSec = min(0.05, timing.pollIntervalSec))
         } else {
             scheduleNextPoll()
         }
@@ -1486,7 +2092,50 @@ class NinebotBLETelemetryClient(
         }
     }
 
-    private fun forceReconnect(reason: String) {
+    private fun tryAdvanceCredentialCandidate(reason: String, diagSuffix: String): Boolean {
+        if (activeCandidateIndex + 1 >= credentialCandidates.size) return false
+        val failedSource = credentialCandidates[activeCandidateIndex].source
+        var nextIndex = activeCandidateIndex + 1
+        while (nextIndex < credentialCandidates.size) {
+            val nextCandidate = credentialCandidates[nextIndex]
+            try {
+                session = sessionFactory(nextCandidate.credentials)
+                activeCandidateIndex = nextIndex
+                activeCredentials = nextCandidate.credentials
+                setActiveCredentialSource(nextCandidate.source)
+                setActiveProtocolKind(nextCandidate.credentials.protocolKind)
+                consecutivePreCommMACErrors = 0
+                consecutiveAuthMACErrors = 0
+                consecutiveAuthTimeouts = 0
+                shortHandshakeFallbackActive = false
+                shortHandshakeExplicitlyRejected = false
+                shortHandshakeKeyExpired = false
+                consecutiveShortHandshakeTimeouts = 0
+                consecutiveMACErrors = 0
+                consecutiveTimeouts = 0
+                reconnectAttempt = 0
+                emitLog("${failedSource.displayName}未通过车辆验证（$reason）$diagSuffix，自动切换尝试下一顺位：${nextCandidate.source.displayName}（SN=${nextCandidate.credentials.normalizedSN} · 密钥=${nextCandidate.credentials.maskedBLEKey}）")
+                forceReconnect(
+                    reason = "切换尝试${nextCandidate.source.displayName}",
+                    overrideDelaySec = min(0.35, timing.reconnectBaseDelaySec)
+                )
+                return true
+            } catch (e: Exception) {
+                emitLog("切换候选${nextCandidate.source.displayName}失败：${e.message}")
+                nextIndex += 1
+            }
+        }
+        return false
+    }
+
+    private fun keyInvalidMessageForExhaustedCandidates(): String = when {
+        credentialCandidates.size > 1 -> "离线凭证与本机配对密钥均与车辆不匹配，请重新配对或核对离线凭证"
+        activeCredentialSource == NinebotBLECredentialSource.ONE_CLICK_PAIRED -> "本机配对密钥与车辆不匹配，请重新配对或左滑删除"
+        shortHandshakeKeyExpired -> "离线蓝牙凭证已过期或与车辆不匹配，请核对后重新导入"
+        else -> "离线蓝牙凭证与车辆不匹配，请核对后重新导入"
+    }
+
+    private fun forceReconnect(reason: String, overrideDelaySec: Double? = null) {
         cancelTimers()
         framer.reset()
         session?.reset()
@@ -1497,6 +2146,10 @@ class NinebotBLETelemetryClient(
         lastSpeedSuccessUptime = 0.0
         speedWindowStart = 0.0
         speedWindowCount = 0
+        lastGearPollUptime = 0.0
+        lastGearChangeUptime = 0.0
+        lastKnownSpeedKmh = 0.0
+        lastLoggedGearRaw = null
         val cleared = synchronized(stateLock) {
             _telemetry = _telemetry.clearLiveReadings()
             _measuredSpeedHz = 0.0
@@ -1508,13 +2161,13 @@ class NinebotBLETelemetryClient(
             isReconnectingDisconnect = false
             return
         }
-        scheduleReconnect(reason)
+        scheduleReconnect(reason, overrideDelaySec)
     }
 
-    private fun scheduleReconnect(reason: String) {
+    private fun scheduleReconnect(reason: String, overrideDelaySec: Double? = null) {
         reconnectFuture?.cancel(false)
         reconnectAttempt += 1
-        val delay = min(
+        val delay = overrideDelaySec ?: min(
             timing.reconnectMaxDelaySec,
             timing.reconnectBaseDelaySec * 2.0.pow(min(reconnectAttempt - 1, 4).toDouble())
         )
@@ -1552,6 +2205,25 @@ class NinebotBLETelemetryClient(
     private fun setState(newState: NinebotBLEConnectionState) {
         synchronized(stateLock) { _state = newState }
         onStateChanged?.invoke(newState)
+    }
+
+    private fun setActiveCredentialSource(newSource: NinebotBLECredentialSource?) {
+        val changed = synchronized(stateLock) {
+            if (_activeCredentialSource == newSource) false
+            else {
+                _activeCredentialSource = newSource
+                true
+            }
+        }
+        if (changed) {
+            onActiveCredentialSourceChanged?.invoke(newSource)
+        }
+    }
+
+    private fun setActiveProtocolKind(newKind: NinebotBLEProtocolKind?) {
+        synchronized(stateLock) {
+            _activeProtocolKind = newKind
+        }
     }
 
     private fun emitLog(msg: String) {

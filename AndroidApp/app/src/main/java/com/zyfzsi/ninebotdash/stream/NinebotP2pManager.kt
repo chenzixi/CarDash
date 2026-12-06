@@ -103,6 +103,44 @@ class NinebotP2pManager(private val appContext: Context) {
         private const val PEER_POLL_INTERVAL_MS = 2_500L
         private const val AUTO_CONNECT_DISCOVER_REFRESH_MS = 10_000L
         private const val MANUAL_DISCOVER_REFRESH_MS = 12_000L
+        private const val CHANNEL_REINIT_DELAY_MS = 1_500L
+        private const val CHANNEL_REINIT_MAX_ATTEMPTS = 3
+
+        /**
+         * Stepped delay before attempting automatic Wi-Fi Direct reconnect when the P2P group drops
+         * mid-stream: starts with a 1.5s settle delay so Android's `WifiP2pService` finishes tearing
+         * down the previous group cleanly without returning `BUSY`, then backs off up to 20s.
+         */
+        fun streamRecoveryDelayMs(attempt: Int): Long = when {
+            attempt <= 0 -> 1_500L
+            attempt == 1 -> 3_000L
+            attempt == 2 -> 6_000L
+            attempt == 3 -> 12_000L
+            else -> 20_000L
+        }
+
+        /**
+         * Pure JVM-testable guard deciding whether active Ninebot P2P streaming should automatically
+         * scan & reconnect to the saved dashboard after an unexpected Wi-Fi Direct drop.
+         */
+        fun shouldAutoRecoverDuringStream(
+            isNinebotBrand: Boolean,
+            isStreamingToNinebot: Boolean,
+            isP2pLinkMode: Boolean,
+            isGroupFormed: Boolean,
+            isStreamHeartbeatConnected: Boolean,
+            isP2pConnecting: Boolean,
+            hasSavedDashboard: Boolean,
+            hasP2pPermissions: Boolean,
+            vehiclePoweredOn: Boolean?,
+            userCancelledRecovery: Boolean
+        ): Boolean {
+            if (!isNinebotBrand || !isStreamingToNinebot || !isP2pLinkMode) return false
+            if (isGroupFormed || isStreamHeartbeatConnected || isP2pConnecting) return false
+            if (!hasSavedDashboard || !hasP2pPermissions) return false
+            if (vehiclePoweredOn == false || userCancelledRecovery) return false
+            return true
+        }
 
         fun requiredPermissions(): Array<String> =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -217,7 +255,11 @@ class NinebotP2pManager(private val appContext: Context) {
     private var channel: WifiP2pManager.Channel? = null
     private var receiverRegistered = false
     private var requestedTargetPeer: P2pPeerItem? = null
+    @Volatile
     private var pendingAutoConnectSaved: SavedP2pDashboard? = null
+
+    val hasPendingAutoReconnect: Boolean
+        get() = pendingAutoConnectSaved != null || (_state.value.isConnecting && !_state.value.isGroupFormed)
     private var errorDiscoverRetriedForMac: String? = null
     private var connectTimeoutRunnable: Runnable? = null
     private var ipReadyRunnable: Runnable? = null
@@ -226,6 +268,8 @@ class NinebotP2pManager(private val appContext: Context) {
     private var autoConnectDiscoverRetryRunnable: Runnable? = null
     private var peerPollRunnable: Runnable? = null
     private var discoverRefreshRunnable: Runnable? = null
+    private var channelReinitRunnable: Runnable? = null
+    private var channelReinitAttempts: Int = 0
     private var lastLoggedPeerSummary: String? = null
     private var lastNotifiedGoKey: String? = null
     @Volatile
@@ -263,14 +307,55 @@ class NinebotP2pManager(private val appContext: Context) {
                 }
 
                 WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> {
-                    @Suppress("DEPRECATION")
-                    val netInfo = intent.getParcelableExtra<NetworkInfo>(WifiP2pManager.EXTRA_NETWORK_INFO)
-                    if (netInfo == null || netInfo.isConnected) {
-                        refreshConnectionInfo()
+                    val p2pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_INFO, WifiP2pInfo::class.java)
                     } else {
-                        handleDisconnected()
+                        @Suppress("DEPRECATION")
+                        intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_INFO)
+                    }
+                    if (p2pInfo != null) {
+                        if (p2pInfo.groupFormed) {
+                            refreshConnectionInfo()
+                        } else {
+                            handleDisconnected()
+                        }
+                    } else {
+                        // Fallback when EXTRA_WIFI_P2P_INFO is omitted by an OEM ROM: query live state
+                        // authoritatively instead of trusting deprecated NetworkInfo blindly.
+                        @Suppress("DEPRECATION")
+                        val netInfo = intent.getParcelableExtra<NetworkInfo>(WifiP2pManager.EXTRA_NETWORK_INFO)
+                        if (netInfo != null && !netInfo.isConnected && !hasPermissions(appContext)) {
+                            handleDisconnected()
+                        } else {
+                            refreshConnectionInfo()
+                        }
                     }
                 }
+            }
+        }
+    }
+
+    private fun initChannel(mgr: WifiP2pManager): WifiP2pManager.Channel? {
+        return mgr.initialize(appContext, Looper.getMainLooper()) {
+            channel = null
+            if (!receiverRegistered) return@initialize
+            if (channelReinitAttempts < CHANNEL_REINIT_MAX_ATTEMPTS) {
+                channelReinitAttempts += 1
+                val attempt = channelReinitAttempts
+                onLog?.invoke("Wi-Fi Direct 通道已断开，${CHANNEL_REINIT_DELAY_MS}ms 后自动重新初始化（第 $attempt/$CHANNEL_REINIT_MAX_ATTEMPTS 次）")
+                channelReinitRunnable?.let { mainHandler.removeCallbacks(it) }
+                val task = Runnable {
+                    channelReinitRunnable = null
+                    if (!receiverRegistered || channel != null) return@Runnable
+                    channel = initChannel(mgr)
+                    if (channel != null && hasPermissions(appContext)) {
+                        refreshConnectionInfo(forceRenotify = true)
+                    }
+                }
+                channelReinitRunnable = task
+                mainHandler.postDelayed(task, CHANNEL_REINIT_DELAY_MS)
+            } else {
+                onLog?.invoke("⚠️ Wi-Fi Direct 系统通道多次断开，等待下次连接/刷新时再初始化")
             }
         }
     }
@@ -280,11 +365,10 @@ class NinebotP2pManager(private val appContext: Context) {
             _state.value = _state.value.copy(statusText = "当前设备不支持 Wi-Fi Direct")
             return
         }
+        channelReinitRunnable?.let { mainHandler.removeCallbacks(it) }
+        channelReinitRunnable = null
         if (channel == null) {
-            channel = mgr.initialize(appContext, Looper.getMainLooper()) {
-                onLog?.invoke("Wi-Fi Direct 通道已断开，将重新初始化")
-                channel = null
-            }
+            channel = initChannel(mgr)
         }
         if (!receiverRegistered) {
             val filter = IntentFilter().apply {
@@ -309,6 +393,9 @@ class NinebotP2pManager(private val appContext: Context) {
         cancelIpReadyWait()
         cancelBusyRetry()
         clearPendingAutoConnect()
+        channelReinitRunnable?.let { mainHandler.removeCallbacks(it) }
+        channelReinitRunnable = null
+        channelReinitAttempts = 0
         errorDiscoverRetriedForMac = null
         stopDiscovery()
         if (receiverRegistered) {
@@ -564,11 +651,11 @@ class NinebotP2pManager(private val appContext: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun reconnectLastSaved() {
+    fun reconnectLastSaved(forceFreshDiscover: Boolean = false) {
         val saved = _state.value.savedDashboard ?: return
         val cur = _state.value
         if (cur.isGroupFormed && !cur.isGroupOwner && cur.isVerifiedNinebotGo) {
-            refreshConnectionInfo()
+            refreshConnectionInfo(forceRenotify = true)
             return
         }
         if (!hasPermissions(appContext)) {
@@ -581,16 +668,21 @@ class NinebotP2pManager(private val appContext: Context) {
             requestPeers()
             return
         }
-        val cachedHit = findReconnectTarget(cur.allPeers, saved, knownVehicleBleMac)
-        if (cachedHit != null) {
-            errorDiscoverRetriedForMac = null
-            connectToPeer(cachedHit)
-            return
+        if (!forceFreshDiscover) {
+            val cachedHit = findReconnectTarget(cur.allPeers, saved, knownVehicleBleMac)
+            if (cachedHit != null) {
+                errorDiscoverRetriedForMac = null
+                connectToPeer(cachedHit)
+                return
+            }
         }
-        // Cold-start / evicted peer cache: Android's WifiP2pService rejects connect() with ERROR
-        // within 2-3ms unless the peer is present in live discovery cache. Discover first, then connect!
+        // Cold-start / evicted / post-disconnect peer cache: Android's WifiP2pService rejects or hangs
+        // connect() unless the peer is present in live discovery cache. Discover first, then connect!
         errorDiscoverRetriedForMac = saved.address.uppercase()
-        startDiscoverThenConnect(saved, reason = "未命中实时扫描缓存，先扫描刷新设备")
+        startDiscoverThenConnect(
+            saved = saved,
+            reason = if (forceFreshDiscover) "组网断开后刷新扫描并自动重连" else "未命中实时扫描缓存，先扫描刷新设备"
+        )
     }
 
     @SuppressLint("MissingPermission")
@@ -915,11 +1007,16 @@ class NinebotP2pManager(private val appContext: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun refreshConnectionInfo() {
+    fun refreshConnectionInfo(forceRenotify: Boolean = false) {
         val mgr = manager ?: return
-        val ch = channel ?: return
+        val ch = channel ?: run {
+            if (!receiverRegistered) return
+            channel = initChannel(mgr)
+            channel
+        } ?: return
         if (!hasPermissions(appContext)) return
         mgr.requestConnectionInfo(ch) { info: WifiP2pInfo? ->
+            channelReinitAttempts = 0
             if (info == null || !info.groupFormed) {
                 handleDisconnected()
                 return@requestConnectionInfo
@@ -928,6 +1025,9 @@ class NinebotP2pManager(private val appContext: Context) {
             cancelBusyRetry()
             clearPendingAutoConnect()
             errorDiscoverRetriedForMac = null
+            if (forceRenotify) {
+                lastNotifiedGoKey = null
+            }
             val goIp = info.groupOwnerAddress?.hostAddress
             if (info.isGroupOwner) {
                 cancelIpReadyWait()

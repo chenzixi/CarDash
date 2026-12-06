@@ -62,6 +62,7 @@ object BMSDriverRegistry {
         BMSKind.TIANPOWER -> TianPowerBMSDriver()
         BMSKind.YANYANG -> YanyangBMSDriver()
         BMSKind.LANBAO -> LanbaoBMSDriver(lanbaoMatchCode)
+        BMSKind.LUXING -> LuxingBMSDriver()
     }
 
     fun profile(kind: BMSKind): BMSBLEProfile = when (kind) {
@@ -73,6 +74,7 @@ object BMSDriverRegistry {
         BMSKind.TIANPOWER -> TianPowerBMSDriver.BLE_PROFILE
         BMSKind.YANYANG -> YanyangBMSDriver.BLE_PROFILE
         BMSKind.LANBAO -> LanbaoBMSDriver.BLE_PROFILE
+        BMSKind.LUXING -> LuxingBMSDriver.BLE_PROFILE
     }
 
     fun inferKind(device: BLEDiscoveredDevice): Pair<BMSKind, Int>? {
@@ -112,10 +114,11 @@ class AutoDetectBMSDriver(
             fallbackServiceUUIDs = emptyList(),
             preferredNotifyUUIDs = listOf("FFE1", "FF01", "FFF1"),
             preferredWriteUUIDs = listOf("FFE1", "FF02", "FFF2", "FFE2"),
-            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝"),
+            nameHintPrefixes = listOf("JK-", "JK_", "JKBMS", "JBD-", "ANT-BLE", "ANT_BLE", "DL-", "TP_", "YY-", "YY_", "YYBMS", "YANYANG", "彦阳", "NIU_", "BLUEBABE", "BLUE", "LB", "蓝宝", "EM2APP", "EM02"),
             manufacturerIds = listOf(0x0B65, 0x4B4A, 0x0102, 0x0104, 0x0107, 0x0302, 0x0303, 0x0402),
             skipMtuRequest = true,
-            allowAnyNotifyCharacteristicFallback = true
+            allowAnyNotifyCharacteristicFallback = true,
+            additionalChannels = ANTBMSDriver.ADDITIONAL_CHANNELS
         )
 
         private val BLE_PROFILE_PREFER_FFE2_WRITE = BLE_PROFILE.copy(
@@ -142,7 +145,11 @@ class AutoDetectBMSDriver(
             upperName.contains("YYBMS") || upperName.contains("YANYANG") ||
             upperName.contains("YYBCU") || rawName.contains("彦阳") ||
             upperName.startsWith("NIU_") || upperName.contains("HELTEC")
-        return if (LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName) || looksYanyang) {
+        return if (
+            LuxingBMSDriver.looksLikeLuxingDeviceName(rawName) ||
+            LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName) ||
+            looksYanyang
+        ) {
             BLE_PROFILE_PREFER_FFE2_WRITE
         } else {
             BLE_PROFILE
@@ -160,7 +167,8 @@ class AutoDetectBMSDriver(
             DalyBMSDriver(),
             TianPowerBMSDriver(),
             YanyangBMSDriver(),
-            LanbaoBMSDriver(lanbaoMatchCode)
+            LanbaoBMSDriver(lanbaoMatchCode),
+            LuxingBMSDriver(requireActiveProbeBeforeLock = true)
         )
     }
 
@@ -172,13 +180,17 @@ class AutoDetectBMSDriver(
         val rawName = deviceName.trim()
         val upperName = rawName.uppercase()
         val normSvc = activeServiceUUID?.let { BMSChecksum.normalizeUUID(it) }.orEmpty()
+        val looksLuxing = LuxingBMSDriver.looksLikeLuxingDeviceName(rawName)
+        val excludeLuxing = LuxingBMSDriver.isExcludedDeviceName(rawName)
         val looksLanbao = LanbaoBMSDriver.looksLikeLanbaoDeviceName(rawName)
         val looksYanyang = upperName.startsWith("YY-") || upperName.startsWith("YY_") ||
             upperName.contains("YYBMS") || upperName.contains("YANYANG") ||
             upperName.contains("YYBCU") || rawName.contains("彦阳") ||
             upperName.startsWith("NIU_") || upperName.contains("HELTEC")
 
-        val orderedKinds = when {
+        val baseOrderedKinds = when {
+            listOf("FFE2", "FFE4").any { BMSChecksum.uuidMatches(normSvc, it) } ->
+                listOf(BMSKind.ANT)
             BMSChecksum.uuidMatches(normSvc, "FF00") -> when {
                 looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JBD, BMSKind.TIANPOWER)
                 upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD)
@@ -188,26 +200,34 @@ class AutoDetectBMSDriver(
                 if (looksYanyang) listOf(BMSKind.YANYANG, BMSKind.DALY, BMSKind.JBD)
                 else listOf(BMSKind.DALY, BMSKind.JBD, BMSKind.YANYANG)
             BMSChecksum.uuidMatches(normSvc, "FFE0") -> when {
-                looksLanbao -> listOf(BMSKind.LANBAO, BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
-                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.LANBAO)
-                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
-                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT, BMSKind.YANYANG, BMSKind.LANBAO)
-                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
+                looksLuxing -> listOf(BMSKind.LUXING, BMSKind.LANBAO, BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY)
+                looksLanbao -> listOf(BMSKind.LANBAO, BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.LUXING)
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.LANBAO, BMSKind.LUXING)
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.ANT, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
+                else -> listOf(BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
             }
             else -> when {
-                looksLanbao -> listOf(BMSKind.LANBAO, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
-                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.LANBAO)
-                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO)
+                looksLuxing -> listOf(BMSKind.LUXING, BMSKind.LANBAO, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG)
+                looksLanbao -> listOf(BMSKind.LANBAO, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LUXING)
+                looksYanyang -> listOf(BMSKind.YANYANG, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.LANBAO, BMSKind.LUXING)
+                upperName.startsWith("ANT") -> listOf(BMSKind.ANT, BMSKind.JIKONG, BMSKind.JBD, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
                 upperName.startsWith("JBD") || upperName.contains("XIAOXIANG") ->
-                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
-                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO)
-                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO)
-                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO)
+                    listOf(BMSKind.JBD, BMSKind.TIANPOWER, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
+                upperName.startsWith("DL-") -> listOf(BMSKind.DALY, BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
+                upperName.startsWith("TP_") -> listOf(BMSKind.TIANPOWER, BMSKind.JBD, BMSKind.JIKONG, BMSKind.ANT, BMSKind.DALY, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
+                else -> listOf(BMSKind.JIKONG, BMSKind.JBD, BMSKind.ANT, BMSKind.DALY, BMSKind.TIANPOWER, BMSKind.YANYANG, BMSKind.LANBAO, BMSKind.LUXING)
             }
         }
+        val orderedKinds = if (excludeLuxing) baseOrderedKinds.filter { it != BMSKind.LUXING } else baseOrderedKinds
 
         candidates = orderedKinds.map { k ->
-            BMSDriverRegistry.makeDriver(k, lanbaoMatchCode).also { it.onConnected(deviceName, activeServiceUUID) }
+            val d = if (k == BMSKind.LUXING) {
+                LuxingBMSDriver(requireActiveProbeBeforeLock = true)
+            } else {
+                BMSDriverRegistry.makeDriver(k, lanbaoMatchCode)
+            }
+            d.also { it.onConnected(deviceName, activeServiceUUID) }
         }
     }
 
@@ -236,7 +256,10 @@ class AutoDetectBMSDriver(
         if (candidates.isEmpty()) return emptyList()
 
         val probeRef = if (lastProbeSwitchUptimeSec > 0.0) lastProbeSwitchUptimeSec else connectedAtUptimeSec
-        if (uptimeSec - probeRef >= 2.0) {
+        if (candidates.size > 1 && uptimeSec - probeRef >= 2.0) {
+            if (candidates[probeIndex].kind == BMSKind.LUXING) {
+                candidates[probeIndex].reset()
+            }
             lastProbeSwitchUptimeSec = uptimeSec
             probeIndex = (probeIndex + 1) % candidates.size
             val active = candidates[probeIndex]

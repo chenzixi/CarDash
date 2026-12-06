@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -371,28 +373,33 @@ private fun pocketVehicleReadings(canvas: DashCanvas, bounds: DashRect, ctx: Das
     val cell = dMin(box.width / 36.0, box.height / 27.0)
     val body = DashRect(x = box.x + box.width * 0.08, y = box.y + box.height * 0.36 - 3.0 * cell, width = 12.0 * cell, height = 6.0 * cell)
     val muted = pocketPalette.textMuted
-    canvas.fillRect(rect = body, color = muted)
-    canvas.fillRect(rect = DashRect(x = body.maxX, y = body.y + 2.0 * cell, width = cell, height = 2.0 * cell), color = muted)
-    canvas.fillRect(rect = body.insetBy(dx = cell, dy = cell), color = pocketRail)
-    val pct = ctx.battery.percent ?: 0
-    val color = if (pct <= 15) pocketPalette.accentDanger else pocketMint
-    for (i in 0 until 4) {
-        if (pct > i * 25) {
-            canvas.fillRect(rect = DashRect(x = body.x + (1.5 + 2.5 * toDouble(i)) * cell, y = body.y + cell * 1.5, width = cell * 1.75, height = cell * 3.0), color = color)
-        }
-    }
     val voltage = ctx.battery.voltageText
-    val percentBox = if (voltage == null) pocketBox(box, 0.35, 0.25, 0.60, 0.22) else pocketBox(box, 0.31, 0.25, 0.34, 0.22)
-    pocketLabel(canvas, ctx.battery.percentText, percentBox, muted)
-    val _opt2 = voltage
+    val _opt2 = ctx.battery.percent
     if (_opt2 != null) {
-        val volts = _opt2
-        canvas.drawText(text = volts, x = box.x + box.width * 0.83, y = box.y + box.height * 0.36, size = dMin(box.height * 0.17, box.width * 0.10), weight = DashFontWeight.SEMIBOLD, color = muted, align = DashTextAlign.CENTER, monoDigits = true)
+        val pct = _opt2
+        canvas.fillRect(rect = body, color = muted)
+        canvas.fillRect(rect = DashRect(x = body.maxX, y = body.y + 2.0 * cell, width = cell, height = 2.0 * cell), color = muted)
+        canvas.fillRect(rect = body.insetBy(dx = cell, dy = cell), color = pocketRail)
+        val color = if (pct <= 15) pocketPalette.accentDanger else pocketMint
+        for (i in 0 until 4) {
+            if (pct > i * 25) {
+                canvas.fillRect(rect = DashRect(x = body.x + (1.5 + 2.5 * toDouble(i)) * cell, y = body.y + cell * 1.5, width = cell * 1.75, height = cell * 3.0), color = color)
+            }
+        }
+        val percentBox = if (voltage == null) pocketBox(box, 0.35, 0.25, 0.60, 0.22) else pocketBox(box, 0.31, 0.25, 0.34, 0.22)
+        pocketLabel(canvas, ctx.battery.percentText, percentBox, muted)
+    }
+    val _opt3 = voltage
+    if (_opt3 != null) {
+        val volts = _opt3
+        val x = if (ctx.battery.percent == null) box.midX else box.x + box.width * 0.83
+        canvas.drawText(text = volts, x = x, y = box.y + box.height * 0.36, size = dMin(box.height * 0.17, box.width * 0.10), weight = DashFontWeight.SEMIBOLD, color = muted, align = DashTextAlign.CENTER, monoDigits = true)
     }
     val range = ctx.s.vehicleRangeKm ?: -1.0
-    val value = if (range >= 0.0 && range < 6553.5) "${fmt0(range)} KM" else "-- KM"
-    canvas.drawText(text = "续航", x = body.midX, y = box.y + box.height * 0.74, size = box.height * 0.18, weight = DashFontWeight.SEMIBOLD, color = muted, align = DashTextAlign.CENTER)
-    pocketLabel(canvas, value, pocketBox(box, 0.34, 0.63, 0.62, 0.22), muted)
+    if (range >= 0.0 && range < 6553.5) {
+        canvas.drawText(text = "续航", x = body.midX, y = box.y + box.height * 0.74, size = box.height * 0.18, weight = DashFontWeight.SEMIBOLD, color = muted, align = DashTextAlign.CENTER)
+        pocketLabel(canvas, "${fmt0(range)} KM", pocketBox(box, 0.34, 0.63, 0.62, 0.22), muted)
+    }
 }
 
 fun drawPocketArcadeTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {

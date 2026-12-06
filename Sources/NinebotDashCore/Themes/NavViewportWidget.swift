@@ -545,7 +545,7 @@ private func drawNavHeaderOverlay(
     if nav.status == NavigationStatus.planning {
         primary = "规划中"
         primarySize = 31.0 * tScale
-        secondary = truncateLabel(nav.destinationName.isEmpty ? "计算骑行路线" : nav.destinationName, 8)
+        secondary = truncateLabel(nav.destinationName.isEmpty ? "计算导航路线" : nav.destinationName, 8)
         secondarySize = 18.0 * tScale
     } else if nav.status == NavigationStatus.arrived {
         primary = "已到达"

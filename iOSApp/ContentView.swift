@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
 // SPDX-License-Identifier: GPL-3.0-only
 // Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+// Modified 2026-12-04 by chang797 for upstream review.
 
 #if os(iOS)
 import SwiftUI
@@ -155,13 +156,12 @@ struct ContentView: View {
     @Namespace private var tabNamespace
     @Namespace private var primaryTabNamespace
     @State private var showSettings = false
-    @State private var showBLESettings = false
+    @State private var vehicleBluetoothPage: BLESettingsView.Page?
     @State private var showControllerSettings = false
     @State private var showBatterySettings = false
     @State private var showNavigationSheet = false
     @State private var showLogs = false
     @State private var confirmResetTrip = false
-    @State private var copiedURLHint = false
     @State private var copiedLogHint = false
     @State private var exportedShareItem: ShareableURL?
     @State private var homeViewportHeight: CGFloat = 0
@@ -255,16 +255,12 @@ struct ContentView: View {
                 SettingsSheet(
                     controller: controller,
                     appearance: $panelAppearance,
-                    onOpenBLESettings: { presentAfterSettings { showBLESettings = true } },
-                    onOpenControllerSettings: { presentAfterSettings { showControllerSettings = true } },
-                    onOpenBatterySettings: { presentAfterSettings { showBatterySettings = true } },
-                    onOpenNavigationSettings: { presentAfterSettings { showNavigationSheet = true } },
                     onOpenWhatsNew: { presentAfterSettings { controller.reopenWhatsNew() } },
                     onOpenWelcomeNotice: { presentAfterSettings { controller.reopenWelcomeNotice() } }
                 )
             }
-            .sheet(isPresented: $showBLESettings) {
-                BLESettingsView(controller: controller)
+            .sheet(item: $vehicleBluetoothPage) { page in
+                BLESettingsView(controller: controller, initialPage: page)
             }
             .sheet(isPresented: $showControllerSettings) {
                 ExternalControllerSettingsView(controller: controller)
@@ -321,7 +317,7 @@ struct ContentView: View {
         }
         .onChange(of: controller.dashboardModel) { model in
             if model.brand == .zeeho {
-                showBLESettings = false
+                vehicleBluetoothPage = nil
             }
         }
     }
@@ -490,7 +486,7 @@ struct ContentView: View {
                         title: "模拟骑行（驱动投屏）",
                         subtitle: controller.isDemoMode
                             ? "正在用模拟数据驱动实车投屏，上车前请关闭"
-                            : "无车桌面测试投屏或网页预览时开启；挑表盘可在顶部「主题」页试看",
+                            : "无车桌面测试投屏时开启；挑表盘可在顶部「主题」页试看",
                         icon: "gauge.with.dots.needle.67percent",
                         tint: DS.purple,
                         accent: DS.purple,
@@ -516,8 +512,6 @@ struct ContentView: View {
                             isOn: $controller.nitroEnabled
                         )
                     }
-                    RowDivider()
-                    webPreviewRows
                     RowDivider()
                     ListRow(
                         title: "清零 App 行程统计",
@@ -783,18 +777,18 @@ struct ContentView: View {
                 HStack(spacing: 8) {
                     MetricTile(label: "车速", value: d.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
-                    MetricTile(label: "电量", value: battery.value, unit: battery.unit, accent: DS.green)
+                    MetricTile(label: controller.resolvedBattery.isEstimated ? "电量(估)" : "电量", value: battery.value, unit: battery.unit, accent: DS.green)
                     MetricTile(label: "续航", value: rangeVal.map { String(format: "%.1f", $0) } ?? "--", unit: "km")
                 }
                 if d.tirePressure.hasSamples || d.tripDistanceKm != nil || d.tripDurationSec != nil {
                     HStack(spacing: 8) {
                         if d.tirePressure.hasSamples {
                             let fp = d.tirePressure.frontPressureBar.map { String(format: "%.1f", $0) } ?? "--"
-                            let ft = d.tirePressure.frontTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
+                            let ft = d.tirePressure.frontTemperatureC.map { String(format: "%.0f℃", $0) } ?? ""
                             let rp = d.tirePressure.rearPressureBar.map { String(format: "%.1f", $0) } ?? "--"
-                            let rt = d.tirePressure.rearTemperatureC.map { String(format: " · %.0f℃", $0) } ?? ""
-                            MetricTile(label: "前轮胎压", value: fp, unit: "bar\(ft)", accent: DS.accentText)
-                            MetricTile(label: "后轮胎压", value: rp, unit: "bar\(rt)", accent: DS.accentText)
+                            let rt = d.tirePressure.rearTemperatureC.map { String(format: "%.0f℃", $0) } ?? ""
+                            MetricTile(label: "前轮胎压", value: fp, unit: ft, accent: DS.accentText)
+                            MetricTile(label: "后轮胎压", value: rp, unit: rt, accent: DS.accentText)
                         }
                         if let gDist = d.tripDistanceKm {
                             MetricTile(label: "原车里程", value: String(format: "%.1f", gDist), unit: "km", accent: DS.green)
@@ -936,14 +930,14 @@ struct ContentView: View {
         let needsSetup = !controller.hasValidBLECredentials && !controller.isBLEActive
         return ListRow(
             title: "九号车辆蓝牙",
-            subtitle: needsSetup ? "未导入凭证，不影响手机测速" : controller.bleState.statusText,
+            subtitle: needsSetup ? "与车辆配对后，iPhone 会自动保存蓝牙凭证" : controller.bleState.statusText,
             subtitleColor: bleSubtitleColor,
             icon: "antenna.radiowaves.left.and.right",
             tint: bleTint,
-            action: { showBLESettings = true }
+            action: { vehicleBluetoothPage = needsSetup ? .pairing : .settings }
         ) {
             if needsSetup {
-                PillButton(title: "配置", filled: false) { showBLESettings = true }
+                PillButton(title: "配对") { vehicleBluetoothPage = .pairing }
             } else if controller.isBLEActive {
                 PillButton(title: "断开", color: DS.red, filled: false) { controller.toggleBLEConnection() }
             } else {
@@ -1027,6 +1021,8 @@ struct ContentView: View {
             subtitleColor: info.1,
             icon: "battery.75percent",
             tint: DS.green,
+            badge: b.isEstimated ? "估算" : nil,
+            badgeColor: DS.amber,
             action: { showBatterySettings = true }
         ) {
             if !controller.bmsConfig.enabled || !controller.bmsConfig.isDeviceConfigured {
@@ -1040,58 +1036,6 @@ struct ContentView: View {
     }
 
     // MARK: Tools
-
-    @ViewBuilder
-    private var webPreviewRows: some View {
-        SwitchRow(
-            title: "网页预览",
-            subtitle: controller.isPreviewServerRunning ? "同一局域网的浏览器可查看画面、切主题、下载日志" : "在电脑浏览器查看实时画面与诊断日志",
-            icon: "globe",
-            tint: DS.accent,
-            accent: DS.accent,
-            isOn: Binding(
-                get: { controller.isPreviewServerRunning },
-                set: { _ in controller.togglePreviewServer() }
-            )
-        )
-        if controller.isPreviewServerRunning {
-            HStack(spacing: 6) {
-                Text(controller.httpPreviewURLString)
-                    .font(.footnote.monospaced())
-                    .foregroundStyle(DS.accentText)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(DS.bg)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
-                Button {
-                    UIPasteboard.general.string = controller.httpPreviewURLString
-                    copiedURLHint = true
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedURLHint = false }
-                } label: {
-                    Image(systemName: copiedURLHint ? "checkmark" : "doc.on.doc")
-                        .font(.subheadline)
-                        .foregroundStyle(copiedURLHint ? DS.green : DS.textSecondary)
-                        .frame(width: 36, height: 36)
-                }
-                .accessibilityLabel("复制地址")
-                if let url = URL(string: "http://127.0.0.1:\(controller.activeHttpPort)") {
-                    Link(destination: url) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.subheadline)
-                            .foregroundStyle(DS.textSecondary)
-                            .frame(width: 36, height: 36)
-                    }
-                    .accessibilityLabel("本机打开")
-                }
-            }
-            .padding(.leading, 64)
-            .padding(.trailing, 10)
-            .padding(.bottom, 12)
-        }
-    }
 
     @ViewBuilder
     private var logsRows: some View {
@@ -1789,10 +1733,10 @@ private struct WelcomeNoticeOverlay: View {
     let onConfirm: () -> Void
 
     private let steps: [(number: String, title: String, detail: String)] = [
-        ("1", "连接仪表 Wi-Fi", "手机先连上九号仪表发出的 Wi-Fi 热点。"),
-        ("2", "先打开 NinebotDash", "保持官方「九号出行」处于完全关闭状态，先打开本 App。"),
-        ("3", "打开九号出行进投屏", "再打开「九号出行」进入仪表投屏，等待仪表屏幕出现画面。"),
-        ("4", "划掉九号出行并投屏", "仪表出画后，立即在后台彻底划掉「九号出行」，切回本 App 点击「开始投屏」。")
+        ("1", "一键配对车辆蓝牙（推荐 · 免开九号出行）", "彻底关闭官方「九号出行」后台，车辆通电靠近车头；在首页点击「九号车辆蓝牙 → 配对」选中车辆，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
+        ("2", "连接仪表 Wi-Fi", "手机连上仪表发出的 Wi-Fi 热点。"),
+        ("3", "点击「开始投屏」自动开屏", "回到首页点「开始投屏」，仪表会自动进入投屏画面，并同步读取实车车速、功率与电量。"),
+        ("4", "暂不配对蓝牙也能用（备用）", "若不想配对蓝牙，可先连仪表 Wi-Fi，用「九号出行」开启仪表投屏出画后彻底划掉其后台，再切回本 App 点「开始投屏」（极核仪表连上仪表 Wi-Fi 后可直接投屏）。")
     ]
 
     var body: some View {
@@ -1947,19 +1891,25 @@ private struct SettingsNavRow: View {
 }
 
 private struct SettingsSheet: View {
+    private enum Subpage: Hashable {
+        case navigation
+        case battery
+        case ble
+        case bikeLaunchAutomation
+        case externalController
+    }
+
     @Environment(\.openURL) private var openURL
     @ObservedObject var controller: DashboardController
     @Binding var appearance: PanelAppearance
-    let onOpenBLESettings: () -> Void
-    let onOpenControllerSettings: () -> Void
-    let onOpenBatterySettings: () -> Void
-    let onOpenNavigationSettings: () -> Void
     let onOpenWhatsNew: () -> Void
     let onOpenWelcomeNotice: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @State private var navigationPath: [Subpage] = []
+    @State private var copiedURLHint = false
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $navigationPath) {
             Form {
                 Section("面板外观") {
                     Picker("面板外观", selection: $appearance) {
@@ -1988,43 +1938,78 @@ private struct SettingsSheet: View {
                         action: onOpenBatterySettings
                     )
                     if controller.dashboardModel.brand != .zeeho {
-                        SettingsNavRow(
-                            title: "九号车辆蓝牙",
-                            subtitle: controller.hasValidBLECredentials
-                                ? "已导入凭证，\(controller.bleState.statusText)"
-                                : "车辆 SN、离线凭证与车型",
-                            icon: "antenna.radiowaves.left.and.right",
-                            tint: DS.blue,
-                            action: onOpenBLESettings
+                        NavigationLink(value: Subpage.ble) {
+                            SettingsLabel(
+                                title: "九号车辆蓝牙",
+                                subtitle: controller.hasValidBLECredentials
+                                    ? "已保存凭证，\(controller.bleState.statusText)"
+                                    : "按车上 P 键配对，或导入已有凭证",
+                                icon: "antenna.radiowaves.left.and.right",
+                                tint: DS.blue
+                            )
+                        }
+                        NavigationLink(value: Subpage.bikeLaunchAutomation) {
+                            SettingsLabel(
+                                title: "连接车辆蓝牙时打开 App",
+                                subtitle: "通过系统「快捷指令」上车自动拉起 App",
+                                icon: "bolt.circle.fill",
+                                tint: DS.amber
+                            )
+                        }
+                    }
+                    NavigationLink(value: Subpage.externalController) {
+                        SettingsLabel(
+                            title: "外接控制器",
+                            subtitle: controller.externalControllerConfig.enabled
+                                ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
+                                : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
+                            icon: "cpu",
+                            tint: DS.purple
                         )
                     }
-                    SettingsNavRow(
-                        title: "外接控制器",
-                        subtitle: controller.externalControllerConfig.enabled
-                            ? "\(controller.externalControllerConfig.kind.displayName)，\(controller.controllerState.statusText)"
-                            : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
-                        icon: "cpu",
-                        tint: DS.purple,
-                        action: onOpenControllerSettings
-                    )
                 }
 
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("仪表尺寸")
-                        Picker("仪表尺寸", selection: $controller.dashboardModel) {
-                            ForEach(NinebotDashboardModel.allCases) { model in
-                                Text(model.shortBadge).tag(model)
+                    Menu {
+                        ForEach(NinebotDashboardModel.groupedByBrand) { group in
+                            Section(group.brand.displayName) {
+                                ForEach(group.models) { model in
+                                    Button {
+                                        controller.dashboardModel = model
+                                    } label: {
+                                        Text(model.compactTitle)
+                                        Text(model.pickerSubtitle)
+                                        if model == controller.dashboardModel {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                        Text(controller.dashboardModel.specSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+                    } label: {
+                        HStack(spacing: 12) {
+                            SettingsLabel(
+                                title: "仪表尺寸",
+                                subtitle: controller.dashboardModel.pickerSubtitle,
+                                icon: "display",
+                                tint: DS.accent
+                            )
+                            Spacer(minLength: 8)
+                            HStack(spacing: 4) {
+                                Text(controller.dashboardModel.compactTitle)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(DS.accentText)
+                                    .lineLimit(1)
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .fixedSize(horizontal: true, vertical: false)
+                        }
+                        .padding(.vertical, 2)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 4)
+                    .tint(.primary)
 
                     HStack {
                         Text("仪表地址")
@@ -2059,6 +2044,14 @@ private struct SettingsSheet: View {
 
                     Toggle(isOn: $controller.keepAliveEnabled) {
                         SettingsLabel(title: "锁屏后台保活", subtitle: "息屏装兜骑行时保持仪表画面不断连", icon: "lock.iphone", tint: DS.accent)
+                    }
+                    Toggle(isOn: $controller.powerSavingEnabled) {
+                        SettingsLabel(
+                            title: "省电模式",
+                            subtitle: "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
+                            icon: "leaf.fill",
+                            tint: DS.green
+                        )
                     }
                     if controller.dashboardModel.brand != .zeeho && controller.hasEverConnectedBLE {
                         Toggle(isOn: $controller.autoConnectAndCastOnDashboardWiFi) {
@@ -2098,15 +2091,72 @@ private struct SettingsSheet: View {
                     Toggle(isOn: $controller.weatherAlertEnabled) {
                         SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
                     }
+                    let nitroRGB = controller.nitroColorPreset.swatchRGB
+                    let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
+                    let nitroImmediate = controller.nitroStrobeDelaySec <= 0.01
+                    let nitroDelayBrief = nitroImmediate
+                        ? "检测到触发立即进入纯氮气"
+                        : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec)
                     Toggle(isOn: $controller.nitroEnabled) {
                         SettingsLabel(
                             title: "氮气加速特效",
-                            subtitle: "触发原厂氮气或满把爆发加速时，全表盘叠加紫色线条穿梭与双侧爆闪",
+                            subtitle: "触发原厂氮气或爆发加速时，\(nitroDelayBrief)",
                             icon: "bolt.horizontal.fill",
-                            tint: DS.purple
+                            tint: nitroTint
                         )
                     }
                     if controller.nitroEnabled {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("氮气特效配色")
+                            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
+                                ForEach(NitroColorPreset.allCases) { preset in
+                                    let rgb = preset.swatchRGB
+                                    let swatch = Color(red: rgb.r / 255.0, green: rgb.g / 255.0, blue: rgb.b / 255.0)
+                                    let isSel = controller.nitroColorPreset == preset
+                                    Button {
+                                        controller.nitroColorPreset = preset
+                                    } label: {
+                                        HStack(spacing: 5) {
+                                            if preset.isRainbow {
+                                                Circle()
+                                                    .fill(
+                                                        AngularGradient(
+                                                            colors: [.cyan, .purple, .pink, .orange, .yellow, .green, .cyan],
+                                                            center: .center
+                                                        )
+                                                    )
+                                                    .frame(width: 9, height: 9)
+                                            } else {
+                                                Circle()
+                                                    .fill(swatch)
+                                                    .frame(width: 9, height: 9)
+                                            }
+                                            Text(preset.shortLabel)
+                                                .font(.caption.weight(isSel ? .semibold : .medium))
+                                                .foregroundStyle(isSel ? .primary : .secondary)
+                                                .lineLimit(1)
+                                        }
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 8)
+                                        .padding(.horizontal, 4)
+                                        .background(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .fill(isSel ? swatch.opacity(0.18) : Color.secondary.opacity(0.08))
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                                .strokeBorder(isSel ? swatch.opacity(0.85) : Color.secondary.opacity(0.22), lineWidth: 1)
+                                        )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            Text(controller.nitroColorPreset.displayName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+
                         VStack(alignment: .leading, spacing: 8) {
                             Text("氮气触发方式")
                             Picker("氮气触发方式", selection: $controller.nitroMode) {
@@ -2122,15 +2172,47 @@ private struct SettingsSheet: View {
                         }
                         .padding(.vertical, 4)
 
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text("爆闪延迟")
+                                Spacer()
+                                Text(nitroImmediate
+                                    ? "0.0 秒 · 立即进入"
+                                    : String(format: "%.1f 秒", controller.nitroStrobeDelaySec))
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(nitroTint)
+                            }
+                            Slider(
+                                value: $controller.nitroStrobeDelaySec,
+                                in: NitroBoostConfig.minStrobeDelaySec...NitroBoostConfig.maxStrobeDelaySec,
+                                step: 0.1
+                            ) { editing in
+                                if !editing {
+                                    controller.logNitroStrobeDelayChange()
+                                }
+                            }
+                            .tint(nitroTint)
+                            Text(nitroImmediate
+                                ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
+                                : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）", controller.nitroStrobeDelaySec))
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
+
                         if controller.nitroMode != .factoryOnly {
                             Toggle(isOn: $controller.nitroAlgorithmCooldownEnabled) {
                                 SettingsLabel(
                                     title: "算法氮气蓄力冷却",
                                     subtitle: controller.nitroAlgorithmCooldownEnabled
-                                        ? "满管约喷 5 秒，巡航/回收自动回充（耗尽冷却）"
-                                        : "已关闭冷却：每次猛加速即刻无限触发紫色穿梭",
+                                        ? (nitroImmediate
+                                            ? "触发立即进纯氮气，静置 3 秒后回充"
+                                            : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec))
+                                        : (nitroImmediate
+                                            ? "已关闭冷却：加速触发后立即进入纯氮气"
+                                            : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec)),
                                     icon: "flame.fill",
-                                    tint: DS.purple
+                                    tint: nitroTint
                                 )
                             }
                             VStack(alignment: .leading, spacing: 8) {
@@ -2142,6 +2224,9 @@ private struct SettingsSheet: View {
                                 }
                                 .pickerStyle(.segmented)
                                 .labelsHidden()
+                                Text(controller.nitroSensitivity.displayName)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
                             }
                             .padding(.vertical, 4)
                         }
@@ -2177,17 +2262,57 @@ private struct SettingsSheet: View {
                 }
 
                 Section("网页预览服务") {
-                    HStack {
-                        Text("服务端口")
-                        Spacer()
-                        TextField("9888", value: $controller.httpPort, format: .number.grouping(.never))
-                            .multilineTextAlignment(.trailing)
-                            .keyboardType(.numberPad)
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
+                    Toggle(isOn: Binding(
+                        get: { controller.isPreviewServerRunning },
+                        set: { controller.setPreviewServerEnabled($0) }
+                    )) {
+                        SettingsLabel(
+                            title: "网页预览",
+                            subtitle: controller.isPreviewServerRunning
+                                ? "同一局域网浏览器可查看画面与导出日志"
+                                : "默认关闭，调试时开启局域网浏览器预览与日志下载",
+                            icon: "globe",
+                            tint: DS.accent
+                        )
                     }
-                    Button("应用端口并重启预览服务") {
-                        controller.startPreviewServer()
+                    if controller.isPreviewServerRunning {
+                        HStack(spacing: 8) {
+                            Text(controller.httpPreviewURLString)
+                                .font(.footnote.monospaced())
+                                .foregroundStyle(DS.accentText)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Button {
+                                UIPasteboard.general.string = controller.httpPreviewURLString
+                                copiedURLHint = true
+                                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copiedURLHint = false }
+                            } label: {
+                                Image(systemName: copiedURLHint ? "checkmark" : "doc.on.doc")
+                                    .foregroundStyle(copiedURLHint ? DS.green : DS.textSecondary)
+                            }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("复制地址")
+                            if let url = URL(string: "http://127.0.0.1:\(controller.activeHttpPort)") {
+                                Link(destination: url) {
+                                    Image(systemName: "arrow.up.right.square")
+                                        .foregroundStyle(DS.textSecondary)
+                                }
+                                .accessibilityLabel("本机打开")
+                            }
+                        }
+                        HStack {
+                            Text("服务端口")
+                            Spacer()
+                            TextField("9888", value: $controller.httpPort, format: .number.grouping(.never))
+                                .multilineTextAlignment(.trailing)
+                                .keyboardType(.numberPad)
+                                .font(.body.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        Button("应用端口并重启预览服务") {
+                            controller.startPreviewServer()
+                        }
                     }
                 }
 
@@ -2240,12 +2365,53 @@ private struct SettingsSheet: View {
                         .fontWeight(.semibold)
                 }
             }
+            .navigationDestination(for: Subpage.self) { subpage in
+                switch subpage {
+                case .navigation:
+                    NavigationSheetView(
+                        controller: controller,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .battery:
+                    BatterySettingsView(
+                        controller: controller,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .ble:
+                    BLESettingsView(
+                        controller: controller,
+                        initialPage: .settings,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .bikeLaunchAutomation:
+                    BikeLaunchAutomationView(onDone: popSubpage)
+                case .externalController:
+                    ExternalControllerSettingsView(
+                        controller: controller,
+                        embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                }
+            }
         }
         .tint(DS.accent)
+        .onChange(of: controller.dashboardModel) { model in
+            if model.brand == .zeeho {
+                navigationPath.removeAll { $0 == .ble || $0 == .bikeLaunchAutomation }
+            }
+        }
+    }
+
+    private func popSubpage() {
+        guard !navigationPath.isEmpty else { return }
+        navigationPath.removeLast()
     }
 
     private var fpsHintIsWarning: Bool {
-        if controller.dashboardModel == .zeehoSixTwoInch {
+        if controller.dashboardModel.brand == .zeeho {
             return controller.targetFps >= 60
         }
         return controller.targetFps > 15
@@ -2258,6 +2424,11 @@ private struct SettingsSheet: View {
                 return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
             }
             return "极核 6.2 寸支持最高 60 FPS（常用 25 / 30 FPS，可切换 60 FPS 测试）。"
+        case .zeehoAE3FiveInch:
+            if controller.targetFps >= 60 {
+                return "60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。"
+            }
+            return "极核 AE3 支持最高 60 FPS（推荐 30 FPS，1600×770 原生渲染）。"
         case .fourThreeInch:
             if controller.targetFps > 15 {
                 return "高于 15 FPS 会明显增加仪表画面与车速显示延迟；4.3 寸仪表最高自动限制为 10 FPS。"
@@ -2273,6 +2444,58 @@ private struct SettingsSheet: View {
                 return "高于 15 FPS 会明显增加仪表画面与车速显示延迟，建议切回 15。"
             }
             return "推荐 15 FPS，延迟最低。"
+        }
+    }
+}
+
+private struct BikeLaunchAutomationView: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    var onDone: (() -> Void)? = nil
+    @State private var showShortcutsUnavailable = false
+
+    var body: some View {
+        Form {
+            Section("选择车辆的媒体控制蓝牙") {
+                Text("九号车辆有「媒体控制」和「车机控制」两路蓝牙。先确认 iPhone「设置 → 蓝牙」里已配对车辆的媒体控制蓝牙（与本 App 的车机蓝牙互不冲突）。")
+                Text("打开「快捷指令 → 自动化」轻点 +，选择「蓝牙」，选中车辆的媒体控制蓝牙并设为「连接时」触发。")
+            }
+            Section("添加打开 App 的操作") {
+                Text("在 iOS 17 及以上建议选择「立即运行」（iOS 16 需轻点通知确认）。添加「打开 NinebotDash」操作并保存；自签安装包若暂时搜不到该操作，可直接选用系统自带的「打开 App → NinebotDash」。")
+            }
+            Section("备用：改用仪表 Wi-Fi 触发") {
+                Text("如果未配对媒体控制蓝牙或在列表中找不到车辆，可将触发条件改为「无线局域网」，选择加入仪表 Wi-Fi 时运行。")
+            }
+            Section {
+                Button("打开快捷指令") {
+                    guard let url = URL(string: "shortcuts://") else { return }
+                    openURL(url) { opened in
+                        if !opened {
+                            showShortcutsUnavailable = true
+                        }
+                    }
+                }
+            } footer: {
+                Text("受 iOS 系统限制，手机锁屏时无法直接将 App 拉到前台，需解锁后运行。如需上车自动投屏，请先在「九号车辆蓝牙」成功连接一次车辆，再返回设置开启「连上仪表 Wi-Fi 自动投屏」。")
+            }
+        }
+        .navigationTitle("连接车辆蓝牙时打开 App")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                Button("完成") {
+                    if let onDone {
+                        onDone()
+                    } else {
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .alert("无法打开快捷指令", isPresented: $showShortcutsUnavailable) {
+            Button("好", role: .cancel) {}
+        } message: {
+            Text("请在 iPhone 上安装或打开 Apple 的「快捷指令」，然后在「自动化」中添加车辆。")
         }
     }
 }

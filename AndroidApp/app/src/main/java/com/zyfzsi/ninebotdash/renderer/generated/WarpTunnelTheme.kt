@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -265,11 +267,8 @@ fun drawWarpTunnelTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: R
     val idleBreath = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 0.55)
     val redPulse = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 1.9)
 
-    // 1. Pure pitch-black outer canvas so every keep-out zone stays strictly R+G+B == 0
+    // 1. Full-bleed outer backdrop
     canvas.fillRect(rect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height), color = pal.bgPrimary)
-
-    canvas.save()
-    canvas.clipOutKeepouts()
 
     // Compute adaptive core & vanishing-point coordinates clear of all vehicle keepouts
     val hero = stage.upperHeroSlot.rect
@@ -279,8 +278,12 @@ fun drawWarpTunnelTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: R
     val coreCx = if (hero.width > arcMargin * 2.0) dClamp(desiredCoreX, hero.minX + arcMargin, hero.maxX - arcMargin) else hero.midX
     val coreCy = hero.minY + hero.height * 0.58
 
-    // 2. Full 3D Hyperspace Warp Tunnel Scene
+    // 2. Full-Screen 3D Hyperspace Warp Tunnel Scene (Spec v3.3: dynamic FX expands across 0..sp.width x 0..sp.height, ignoring keepouts!)
     drawWarpTunnelScene( canvas = canvas, coreCx = coreCx, coreCy = coreCy, stage = stage, ctx = ctx, wp = wp, idleBreath = idleBreath, redPulse = redPulse )
+
+    // Clip all HUD text, gauges, telemetry & navigation strictly outside native keepouts
+    canvas.save()
+    canvas.clipOutKeepouts()
 
     // 3. Pluggable OLED Navigation Viewport (seamless cyan HUD)
     drawNavViewportWidget( canvas = canvas, slot = stage.navSlot, slideOffsetX = stage.navSlideOffsetX, ctx = ctx, pal = pal, frameStyle = NavFrameStyle.SEAMLESS_VIGNETTE )
@@ -300,26 +303,27 @@ fun drawWarpTunnelTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: R
 private fun drawWarpTunnelScene(canvas: DashCanvas, coreCx: Double, coreCy: Double, stage: ResponsiveStage, ctx: DashThemeContext, wp: WarpPalette, idleBreath: Double, redPulse: Double) {
     val m = ctx.metrics
     val fx = ctx.fx
-    val work = stage.workRect
+    val sp = ctx.screen
+    val fullRect = DashRect(x = 0.0, y = 0.0, width = sp.width, height = sp.height)
     val vpX = coreCx + fx.rollOffset * m.geomScale
     val vpY = coreCy + mHy(m, 6.0)
     val accent = warpReactiveAccent(fx = fx, pal = wp)
     val farAccent = if (fx.loadRegenFrac > 0.08) mixColor(wp.cyan, wp.emerald, 0.35 + fx.loadRegenFrac * 0.55) else (if (fx.redlineGlow > 0.12) mixColor(wp.violet, wp.crimson, fx.redlineGlow * 0.75) else mixColor(wp.cobalt, wp.violet, dClamp(fx.warpSurge * 0.65, 0.0, 0.65)))
 
     canvas.save()
-    canvas.clipRect(rect = work)
+    canvas.clipRect(rect = fullRect)
 
-    canvas.fillLinearGradient( rect = work, x1 = work.midX, y1 = work.minY, x2 = work.midX, y2 = work.maxY, colors = listOf(rgba(2.0, 5.0, 14.0), rgba(4.0, 13.0, 30.0), rgba(3.0, 8.0, 20.0)), locations = listOf(0.0, 0.42, 1.0) )
+    canvas.fillLinearGradient( rect = fullRect, x1 = fullRect.midX, y1 = 0.0, x2 = fullRect.midX, y2 = sp.height, colors = listOf(rgba(2.0, 5.0, 14.0), rgba(4.0, 13.0, 30.0), rgba(3.0, 8.0, 20.0)), locations = listOf(0.0, 0.42, 1.0) )
 
     val nebulaAlpha = 0.24 + 0.22 * fx.warpSurge + 0.06 * idleBreath + 0.14 * fx.redlineGlow * redPulse
-    canvas.drawRadialGradient( cx = vpX, cy = vpY, radius = work.width * 0.50, colors = listOf(withAlpha(accent, dMin(0.60, nebulaAlpha)), withAlpha(farAccent, dMin(0.30, nebulaAlpha * 0.48)), rgba(2.0, 6.0, 18.0, 0.0)), locations = listOf(0.0, 0.44, 1.0) )
+    canvas.drawRadialGradient( cx = vpX, cy = vpY, radius = sp.width * 0.56, colors = listOf(withAlpha(accent, dMin(0.60, nebulaAlpha)), withAlpha(farAccent, dMin(0.30, nebulaAlpha * 0.48)), rgba(2.0, 6.0, 18.0, 0.0)), locations = listOf(0.0, 0.44, 1.0) )
 
-    // Converging 3D perspective corridor rails
-    val baseRx = work.width * 0.415
-    val baseRy = work.height * 0.48
+    // Converging 3D perspective corridor rails spanning full-bleed canvas
+    val baseRx = sp.width * 0.45
+    val baseRy = sp.height * 0.52
     val railXs: List<Double> = listOf(-0.48, 0.48, 1.0, 1.0, 0.48, -0.48, -1.0, -1.0, -1.0, 1.0, -0.20, 0.20)
     val railYs: List<Double> = listOf(-1.0, -1.0, -0.44, 0.44, 1.0, 1.0, 0.44, -0.44, 0.0, 0.0, 1.0, 1.0)
-    val nearS = 1.48
+    val nearS = 1.72
     val midS = 0.56
     val farS = 0.16
 
@@ -369,7 +373,7 @@ private fun drawWarpTunnelScene(canvas: DashCanvas, coreCx: Double, coreCy: Doub
         val u = dRem(hashUnit(i, 43) + fx.starPhase * laneSpeed, 1.0)
         val dx = dCos(theta) * 1.50
         val dy = dSin(theta) * 0.94
-        val r0 = mPx(m, 34.0) * dExp(u * 2.38)
+        val r0 = mPx(m, 38.0) * dExp(u * 2.52)
         val streakLen = mPx(m, (5.0 + 15.0 * u) + (28.0 + 118.0 * u) * fx.warpSurge * laneSpeed)
         val starAlpha = dClamp((u - 0.08) / 0.22, 0.0, 1.0) * dClamp((1.0 - u) / 0.10, 0.0, 1.0) * (0.36 + 0.60 * u) * (0.64 + 0.46 * fx.warpSurge)
         if (starAlpha > 0.02) {
@@ -384,10 +388,7 @@ private fun drawWarpTunnelScene(canvas: DashCanvas, coreCx: Double, coreCy: Doub
 
     // Dark translucent cockpit floor veil below midLoadSlot for crystal-clear telemetry contrast
     val veilTop = stage.midLoadSlot.rect.minY - mHy(m, 8.0)
-    canvas.fillLinearGradient( rect = DashRect(x = work.minX, y = veilTop, width = work.width, height = dMax(20.0, work.maxY - veilTop)), x1 = work.midX, y1 = veilTop, x2 = work.midX, y2 = work.maxY, colors = listOf(rgba(2.0, 5.0, 14.0, 0.0), rgba(2.0, 6.0, 16.0, 0.72), rgba(1.0, 4.0, 12.0, 0.90)), locations = listOf(0.0, 0.40, 1.0) )
-
-    // Soft top feather along workRect.minY
-    canvas.fillLinearGradient( rect = DashRect(x = work.minX, y = work.minY, width = work.width, height = mHy(m, 24.0)), x1 = work.midX, y1 = work.minY, x2 = work.midX, y2 = work.minY + mHy(m, 24.0), colors = listOf(rgba(0.0, 0.0, 0.0, 0.92), rgba(0.0, 0.0, 0.0, 0.0)) )
+    canvas.fillLinearGradient( rect = DashRect(x = 0.0, y = veilTop, width = sp.width, height = dMax(20.0, stage.workRect.maxY - veilTop)), x1 = fullRect.midX, y1 = veilTop, x2 = fullRect.midX, y2 = stage.workRect.maxY, colors = listOf(rgba(2.0, 5.0, 14.0, 0.0), rgba(2.0, 6.0, 16.0, 0.72), rgba(1.0, 4.0, 12.0, 0.88)), locations = listOf(0.0, 0.40, 1.0) )
 
     canvas.restore()
 }
@@ -609,7 +610,8 @@ private fun drawWarpTelemetryDeck(canvas: DashCanvas, stage: ResponsiveStage, ct
     canvas.drawLine(x1 = leftWingL, y1 = barY, x2 = leftWingR, y2 = barY, color = withAlpha(wp.cyan, 0.28), width = mLine(m, 2.0), cap = DashLineCap.ROUND)
 
     if (tm > 0.02) {
-        val tpRect = DashRect(x = leftWingL, y = barY + mHy(m, 6.0), width = dMax(wingW, mWx(m, 214.0)), height = mHy(m, 22.0))
+        val tpH = dMax(15.0, mHy(m, 25.0))
+        val tpRect = DashRect(x = leftWingL, y = barY + mHy(m, 5.0), width = dMax(wingW, dMax(mWx(m, 214.0), mSp(m, 198.0))), height = tpH)
         drawTirePressureWidget(canvas = canvas, rect = tpRect, ctx = ctx, pal = pal, showFrame = false)
     }
     if (sm > 0.02) {

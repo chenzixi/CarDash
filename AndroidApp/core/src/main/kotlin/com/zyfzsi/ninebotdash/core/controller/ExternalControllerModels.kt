@@ -8,6 +8,7 @@ import com.zyfzsi.ninebotdash.core.ble.BLEAdapterState
 import com.zyfzsi.ninebotdash.core.ble.BLEDiscoveredDevice
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.round
 
 /**
@@ -19,14 +20,90 @@ enum class ExternalControllerKind(
     val displayName: String,
     val shortBadge: String,
     val subtitle: String,
-    val supportsAutoReadParams: Boolean
+    val supportsAutoReadParams: Boolean,
+    val usesPolePairsForSpeed: Boolean,
+    val isAPTVariant: Boolean
 ) {
     FARDRIVER(
         rawValue = "fardriver",
         displayName = "远驱控制器",
         shortBadge = "远驱蓝牙",
         subtitle = "支持主流远驱型号实时车速、功率、电压与参数自动读取",
-        supportsAutoReadParams = true
+        supportsAutoReadParams = true,
+        usesPolePairsForSpeed = true,
+        isAPTVariant = false
+    ),
+    LINGBO(
+        rawValue = "lingbo",
+        displayName = "凌博控制器",
+        shortBadge = "凌博蓝牙",
+        subtitle = "支持凌博主流型号实时车速、功率、电压与温度读取（支持可选配对密码）",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
+    SUNIU(
+        rawValue = "suniu",
+        displayName = "速牛控制器",
+        shortBadge = "速牛蓝牙",
+        subtitle = "支持速牛主流型号实时车速、功率、电压、温度与档位读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
+    SPD(
+        rawValue = "spd",
+        displayName = "SPD 控制器",
+        shortBadge = "SPD蓝牙",
+        subtitle = "支持 SPD（好盈方案）实时车速、功率、电压、温度、档位与型号读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
+    AUSI(
+        rawValue = "ausi",
+        displayName = "AUSI 控制器",
+        shortBadge = "AUSI蓝牙",
+        subtitle = "支持 AUSI（玉铖科技）实时车速、功率、电压与温度读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
+    APT_AUTO(
+        rawValue = "apt_auto",
+        displayName = "APT 自动识别",
+        shortBadge = "APT自动",
+        subtitle = "连接后依次尝试新版 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = true
+    ),
+    APT_LEGACY(
+        rawValue = "apt_legacy",
+        displayName = "APT 旧版控制器",
+        shortBadge = "APT旧版",
+        subtitle = "支持 APT / 安沛旧版（自动兼容 V6.0 以下与 V6.0 以上）实时车速、功率与温度读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = true
+    ),
+    APT_A8(
+        rawValue = "apt_a8",
+        displayName = "APT 新版控制器",
+        shortBadge = "APT新版",
+        subtitle = "支持 APT / 安沛新版实时车速、功率、电压与温度读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = true
+    ),
+    APT_AUSI(
+        rawValue = "apt_ausi",
+        displayName = "APT（AUSI 版）",
+        shortBadge = "APT-AUSI",
+        subtitle = "支持 APT（AUSI 定制版）实时车速、功率、电压与温度读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = true
     );
 
     companion object {
@@ -150,7 +227,8 @@ data class ExternalControllerConfig(
     val motorPolePairs: Int = 20,
     val gearRatio: Double = 1.0,
     val speedCalibrationFactor: Double = 1.0,
-    val lastAutoSyncedSummary: String? = null
+    val lastAutoSyncedSummary: String? = null,
+    val lingboBondPassword: String = ""
 ) {
     companion object {
         val DEFAULT = ExternalControllerConfig()
@@ -159,15 +237,20 @@ data class ExternalControllerConfig(
     val isDeviceConfigured: Boolean
         get() = deviceNameHint.trim().isNotEmpty() || !preferredDeviceID.isNullOrBlank()
 
-    fun normalized(): ExternalControllerConfig = copy(
-        deviceNameHint = deviceNameHint.trim(),
-        preferredDeviceID = preferredDeviceID?.trim()?.takeIf { it.isNotEmpty() },
-        wheelCircumferenceMeters = wheelCircumferenceMeters.coerceIn(0.50, 3.00),
-        motorPolePairs = motorPolePairs.coerceIn(1, 64),
-        gearRatio = gearRatio.coerceIn(0.2, 20.0),
-        speedCalibrationFactor = speedCalibrationFactor.coerceIn(0.70, 1.30),
-        lastAutoSyncedSummary = lastAutoSyncedSummary?.trim()?.takeIf { it.isNotEmpty() }
-    )
+    fun normalized(): ExternalControllerConfig {
+        val trimmedPin = lingboBondPassword.trim()
+        val validPin = if (trimmedPin.length == 6 && trimmedPin.all { it in '0'..'9' }) trimmedPin else ""
+        return copy(
+            deviceNameHint = deviceNameHint.trim(),
+            preferredDeviceID = preferredDeviceID?.trim()?.takeIf { it.isNotEmpty() },
+            wheelCircumferenceMeters = wheelCircumferenceMeters.coerceIn(0.50, 3.00),
+            motorPolePairs = motorPolePairs.coerceIn(1, 64),
+            gearRatio = gearRatio.coerceIn(0.2, 20.0),
+            speedCalibrationFactor = speedCalibrationFactor.coerceIn(0.70, 1.30),
+            lastAutoSyncedSummary = lastAutoSyncedSummary?.trim()?.takeIf { it.isNotEmpty() },
+            lingboBondPassword = validPin
+        )
+    }
 
     fun applyingAutoParams(
         params: ExternalControllerAutoParams,
@@ -256,6 +339,20 @@ data class ExternalControllerTelemetry(
     val detectedProtocolLabel: String? = null,
     val autoParams: ExternalControllerAutoParams = ExternalControllerAutoParams()
 ) {
+    companion object {
+        const val SPEED_FRESHNESS_SEC: Double = 6.0
+    }
+
+    fun speedAgeSec(uptimeSec: Double, nowWallMs: Long = System.currentTimeMillis()): Double? {
+        lastSpeedUpdatedUptimeSec?.let { return max(0.0, uptimeSec - it) }
+        return lastSpeedUpdatedMs?.let { max(0.0, (nowWallMs - it) / 1000.0) }
+    }
+
+    fun freshSpeedKmh(uptimeSec: Double, nowWallMs: Long = System.currentTimeMillis()): Double? {
+        val age = speedAgeSec(uptimeSec = uptimeSec, nowWallMs = nowWallMs) ?: return null
+        return if (age < SPEED_FRESHNESS_SEC) speedKmh else null
+    }
+
     fun clearLiveReadings(): ExternalControllerTelemetry = copy(
         speedKmh = null,
         motorRpm = null,
@@ -293,38 +390,82 @@ data class ControllerBLEProfile(
     val nameHintPrefixes: List<String> = emptyList(),
     val skipMtuRequest: Boolean = true,
     val usesRandomAddressPerBoot: Boolean = true,
-    val allowAnyNotifyCharacteristicFallback: Boolean = true
+    val allowAnyNotifyCharacteristicFallback: Boolean = true,
+    val auxiliaryWriteServiceUUIDs: List<String> = emptyList(),
+    val preSubscribeAuxiliaryPayload: ByteArray? = null,
+    val preSubscribeDelayMs: Int = 120
 ) {
     val allCandidateServiceUUIDs: List<String>
         get() = preferredServiceUUIDs + fallbackServiceUUIDs
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is ControllerBLEProfile) return false
+        return preferredServiceUUIDs == other.preferredServiceUUIDs &&
+            fallbackServiceUUIDs == other.fallbackServiceUUIDs &&
+            preferredNotifyUUIDs == other.preferredNotifyUUIDs &&
+            preferredWriteUUIDs == other.preferredWriteUUIDs &&
+            nameHintPrefixes == other.nameHintPrefixes &&
+            skipMtuRequest == other.skipMtuRequest &&
+            usesRandomAddressPerBoot == other.usesRandomAddressPerBoot &&
+            allowAnyNotifyCharacteristicFallback == other.allowAnyNotifyCharacteristicFallback &&
+            auxiliaryWriteServiceUUIDs == other.auxiliaryWriteServiceUUIDs &&
+            (preSubscribeAuxiliaryPayload?.contentEquals(other.preSubscribeAuxiliaryPayload)
+                ?: (other.preSubscribeAuxiliaryPayload == null)) &&
+            preSubscribeDelayMs == other.preSubscribeDelayMs
+    }
+
+    override fun hashCode(): Int {
+        var result = preferredServiceUUIDs.hashCode()
+        result = 31 * result + fallbackServiceUUIDs.hashCode()
+        result = 31 * result + preferredNotifyUUIDs.hashCode()
+        result = 31 * result + preferredWriteUUIDs.hashCode()
+        result = 31 * result + nameHintPrefixes.hashCode()
+        result = 31 * result + skipMtuRequest.hashCode()
+        result = 31 * result + usesRandomAddressPerBoot.hashCode()
+        result = 31 * result + allowAnyNotifyCharacteristicFallback.hashCode()
+        result = 31 * result + auxiliaryWriteServiceUUIDs.hashCode()
+        result = 31 * result + (preSubscribeAuxiliaryPayload?.contentHashCode() ?: 0)
+        result = 31 * result + preSubscribeDelayMs
+        return result
+    }
 }
 
 interface ControllerBLETransport {
     val adapterState: BLEAdapterState
     var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Unit)?
-    var onConnected: ((deviceName: String, deviceID: String) -> Unit)?
-    var onDisconnected: ((String?) -> Unit)?
-    var onNotification: ((ByteArray) -> Unit)?
+    /** All link-scoped callbacks carry the `attemptToken` passed into `connect(...)` so stale events cannot cross sessions. */
+    var onConnected: ((attemptToken: Long, deviceName: String, deviceID: String) -> Unit)?
+    var onDisconnected: ((attemptToken: Long, reason: String?) -> Unit)?
+    var onNotification: ((attemptToken: Long, payload: ByteArray) -> Unit)?
     var onLog: ((String) -> Unit)?
 
     fun startScan()
     fun stopScan()
-    fun connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile)
+    fun connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: Long = 0L)
     fun disconnect()
     fun writeWithoutResponse(data: ByteArray)
+    fun write(data: ByteArray, preferWithResponse: Boolean) {
+        writeWithoutResponse(data)
+    }
 }
 
 class MockControllerBLETransport : ControllerBLETransport {
     override var adapterState: BLEAdapterState = BLEAdapterState.POWERED_ON
     override var onDiscoveredDevice: ((BLEDiscoveredDevice) -> Unit)? = null
-    override var onConnected: ((String, String) -> Unit)? = null
-    override var onDisconnected: ((String?) -> Unit)? = null
-    override var onNotification: ((ByteArray) -> Unit)? = null
+    override var onConnected: ((Long, String, String) -> Unit)? = null
+    override var onDisconnected: ((Long, String?) -> Unit)? = null
+    override var onNotification: ((Long, ByteArray) -> Unit)? = null
     override var onLog: ((String) -> Unit)? = null
 
     private val lock = Any()
     private val _writtenFrames = ArrayList<ByteArray>()
+    private val _writtenPreferWithResponseModes = ArrayList<Boolean>()
+    private var _activeAttemptToken: Long = 0L
     val writtenFrames: List<ByteArray> get() = synchronized(lock) { _writtenFrames.toList() }
+    val writtenPreferWithResponseModes: List<Boolean>
+        get() = synchronized(lock) { _writtenPreferWithResponseModes.toList() }
+    val lastAttemptToken: Long get() = synchronized(lock) { _activeAttemptToken }
     var connectCount: Int = 0
         private set
     var disconnectCount: Int = 0
@@ -333,53 +474,77 @@ class MockControllerBLETransport : ControllerBLETransport {
         private set
     var lastConnectedProfile: ControllerBLEProfile? = null
         private set
+    var lastConnectedDeviceID: String? = null
+        private set
     var lastConnectedNameHint: String? = null
         private set
     var simulatedDeviceName: String = "YuanQuFOC680"
     var simulatedDeviceID: String = "MOCK-FD-680"
     var onWriteHook: ((ByteArray) -> Unit)? = null
+    var onWriteWithModeHook: ((ByteArray, Boolean) -> Unit)? = null
 
     override fun startScan() {}
     override fun stopScan() {}
 
-    override fun connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile) {
+    override fun connect(deviceID: String?, nameHint: String, profile: ControllerBLEProfile, attemptToken: Long) {
         val (name, id) = synchronized(lock) {
             connectCount += 1
             isConnected = true
+            _activeAttemptToken = attemptToken
             lastConnectedProfile = profile
+            lastConnectedDeviceID = deviceID
             lastConnectedNameHint = nameHint
             (if (nameHint.isEmpty()) simulatedDeviceName else nameHint) to (deviceID ?: simulatedDeviceID)
         }
-        onConnected?.invoke(name, id)
+        onConnected?.invoke(attemptToken, name, id)
     }
 
     override fun disconnect() {
-        val wasConnected = synchronized(lock) {
+        val (wasConnected, token) = synchronized(lock) {
             val prev = isConnected
             isConnected = false
             disconnectCount += 1
-            prev
+            prev to _activeAttemptToken
         }
         if (wasConnected) {
-            onDisconnected?.invoke("主动断开")
+            onDisconnected?.invoke(token, "主动断开")
         }
     }
 
     override fun writeWithoutResponse(data: ByteArray) {
-        synchronized(lock) { _writtenFrames.add(data) }
+        write(data, preferWithResponse = false)
+    }
+
+    override fun write(data: ByteArray, preferWithResponse: Boolean) {
+        synchronized(lock) {
+            _writtenFrames.add(data)
+            _writtenPreferWithResponseModes.add(preferWithResponse)
+        }
         onWriteHook?.invoke(data)
+        onWriteWithModeHook?.invoke(data, preferWithResponse)
     }
 
     fun simulateNotification(chunk: ByteArray) {
-        onNotification?.invoke(chunk)
+        val token = synchronized(lock) { _activeAttemptToken }
+        onNotification?.invoke(token, chunk)
     }
 
     fun simulateUnexpectedDisconnect(reason: String = "模拟控制器断链") {
-        synchronized(lock) { isConnected = false }
-        onDisconnected?.invoke(reason)
+        val token = synchronized(lock) {
+            isConnected = false
+            _activeAttemptToken
+        }
+        onDisconnected?.invoke(token, reason)
+    }
+
+    fun simulateStaleConnected(attemptToken: Long, deviceName: String, deviceID: String) {
+        onConnected?.invoke(attemptToken, deviceName, deviceID)
     }
 
     fun clearRecordedWrites() {
-        synchronized(lock) { _writtenFrames.clear() }
+        synchronized(lock) {
+            _writtenFrames.clear()
+            _writtenPreferWithResponseModes.clear()
+        }
     }
 }

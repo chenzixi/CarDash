@@ -216,7 +216,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val navSimpleMode: Boolean,
         val weatherKey: String,
         val nitroActive: Boolean,
-        val nitroBucket: Int
+        val nitroBucket: Int,
+        val gearKey: String
     )
 
     private var lastSentState: VisualState? = null
@@ -225,6 +226,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
     private var lastNitroActiveUptime: Double = Double.NEGATIVE_INFINITY
     private var lastNavSessionActive: Boolean? = null
     private var lastNavTransitionUptime: Double = Double.NEGATIVE_INFINITY
+    private var lastGearKey: String? = null
+    private var lastGearTransitionUptime: Double = Double.NEGATIVE_INFINITY
 
     fun reset() {
         lastSentState = null
@@ -233,6 +236,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         lastNitroActiveUptime = Double.NEGATIVE_INFINITY
         lastNavSessionActive = null
         lastNavTransitionUptime = Double.NEGATIVE_INFINITY
+        lastGearKey = null
+        lastGearTransitionUptime = Double.NEGATIVE_INFINITY
     }
 
     fun shouldSend(
@@ -283,6 +288,15 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         lastNavSessionActive = navSessionActive
         val navTransitionActive = (uptime - lastNavTransitionUptime) < 0.65
 
+        val currentGearKey = "${snapshot.vehicleGear.source.rawValue}|${snapshot.vehicleGear.rawValue ?: -99}|${snapshot.vehicleGear.label}"
+        val prevGear = lastGearKey
+        if (prevGear != null && prevGear != currentGearKey) {
+            lastGearTransitionUptime = uptime
+        }
+        lastGearKey = currentGearKey
+        val gearHoldWindow = if (theme.capabilities.requiresNinebotBLE) 1.25 else 0.90
+        val gearTransitionActive = (uptime - lastGearTransitionUptime) < gearHoldWindow
+
         val current = VisualState(
             theme = theme,
             isSimulated = snapshot.isSimulated,
@@ -312,7 +326,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false,
             weatherKey = "${snapshot.weather.rainAlert}|${snapshot.weather.alertText}",
             nitroActive = nitroActiveNow,
-            nitroBucket = if (snapshot.nitro.isEnabled) snapshot.nitro.levelPercent.roundToInt() else -1
+            nitroBucket = if (snapshot.nitro.isEnabled) snapshot.nitro.levelPercent.roundToInt() else -1,
+            gearKey = currentGearKey
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         val weatherBannerActive = snapshot.weather.bannerActive(snapshot.timestampMs / 1000.0)
@@ -323,6 +338,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             powerDecayActive ||
             nitroFXActive ||
             navTransitionActive ||
+            gearTransitionActive ||
             redlineActive ||
             maxPowerStrobe ||
             significantG ||
@@ -364,7 +380,10 @@ class NinebotHeartbeatPacer(
         val snapSmoothedRtt: Boolean,
         val startedDrainSkipTicks: Int,
         val lagPackets: Int,
-        val finishedDrain: Boolean
+        val finishedDrain: Boolean,
+        val effectiveRttMs: Double = 0.0,
+        val pinnedPipelineLag: Int = 0,
+        val newlyPinnedPipelineLag: Boolean = false
     )
 
     private val clampedMinSendInterval = max(0.2, minSendIntervalSec)
@@ -373,27 +392,60 @@ class NinebotHeartbeatPacer(
     private val clampedCooldown = max(2.0, drainCooldownSec)
 
     private var lastSentAt: Double = Double.NEGATIVE_INFINITY
+    private val sentTimestamps = LinkedHashMap<Long, Double>()
     private var skipTicksRemaining: Int = 0
     private var consecutiveBacklogReplies: Int = 0
     private var lastDrainStartedAt: Double = Double.NEGATIVE_INFINITY
     private var drainingUntil: Double = Double.NEGATIVE_INFINITY
     private var drainingActive: Boolean = false
+    private var lagAtDrainStart: Int = 0
+    private var repliesDuringSkip: Int = 0
+    private var resumedSendAfterSkip: Boolean = false
+    private var unshrunkSilentDrainCount: Int = 0
+    private var lastUnshrunkLag: Int = 0
     private var awaitingDeepBacklogContinuation: Boolean = false
+    var pinnedPipelineLag: Int = 0
+        private set
 
     val isDraining: Boolean get() = drainingActive || skipTicksRemaining > 0
 
     fun reset() {
         lastSentAt = Double.NEGATIVE_INFINITY
+        clearInFlightHistory()
+    }
+
+    /**
+     * Clears counter-indexed history and active drain state across socket rebuilds while keeping
+     * [lastSentAt] intact so the 0.85s minimum send-spacing guard still protects immediate recovery.
+     */
+    fun clearInFlightHistory() {
+        sentTimestamps.clear()
         skipTicksRemaining = 0
         consecutiveBacklogReplies = 0
         lastDrainStartedAt = Double.NEGATIVE_INFINITY
         drainingUntil = Double.NEGATIVE_INFINITY
         drainingActive = false
+        lagAtDrainStart = 0
+        repliesDuringSkip = 0
+        resumedSendAfterSkip = false
+        unshrunkSilentDrainCount = 0
+        lastUnshrunkLag = 0
         awaitingDeepBacklogContinuation = false
+        pinnedPipelineLag = 0
     }
 
-    fun recordSent(now: Double) {
+    fun recordSent(now: Double, counter: Long? = null) {
         lastSentAt = now
+        if (drainingActive && skipTicksRemaining == 0) {
+            resumedSendAfterSkip = true
+        }
+        if (counter != null) {
+            sentTimestamps[counter and 0xFFFF_FFFFL] = now
+            while (sentTimestamps.size > 20) {
+                val firstKey = sentTimestamps.keys.firstOrNull() ?: break
+                sentTimestamps.remove(firstKey)
+            }
+        }
     }
 
     fun remainingDelayUntilNextSend(now: Double): Double {
@@ -420,6 +472,26 @@ class NinebotHeartbeatPacer(
         return true
     }
 
+    private fun resolveEffectiveRtt(
+        rawRttMs: Double,
+        echoed: Long,
+        currentCounter: Long,
+        lagPackets: Int,
+        now: Double
+    ): Double {
+        if (pinnedPipelineLag <= 0 || echoed == 0L || lagPackets <= 0) return rawRttMs
+        val offset = min(pinnedPipelineLag, lagPackets)
+        val triggerCounter = (echoed + offset.toLong()) and 0xFFFF_FFFFL
+        val triggerSentAt = sentTimestamps[triggerCounter]
+        if (triggerSentAt != null) {
+            return max(0.0, (now - triggerSentAt) * 1000.0)
+        }
+        if (triggerCounter == (currentCounter and 0xFFFF_FFFFL) && lastSentAt.isFinite() && now >= lastSentAt) {
+            return max(0.0, (now - lastSentAt) * 1000.0)
+        }
+        return max(0.0, rawRttMs - offset.toDouble() * 1000.0)
+    }
+
     fun recordReply(
         echoed: Long,
         currentCounter: Long,
@@ -429,45 +501,127 @@ class NinebotHeartbeatPacer(
         val delta = (currentCounter - echoed) and 0xFFFF_FFFFL
         val lagPackets = if (echoed == 0L || delta >= 16L) 0 else delta.toInt()
 
+        if (pinnedPipelineLag > 0 && lagPackets < pinnedPipelineLag) {
+            pinnedPipelineLag = lagPackets
+            if (lagPackets == 0) {
+                unshrunkSilentDrainCount = 0
+                lastUnshrunkLag = 0
+            }
+        }
+
         if (drainingActive) {
             if (lagPackets == 0 && rttMs < cleanRttThresholdMs) {
                 drainingActive = false
                 awaitingDeepBacklogContinuation = false
                 skipTicksRemaining = 0
                 consecutiveBacklogReplies = 0
+                lagAtDrainStart = 0
+                repliesDuringSkip = 0
+                resumedSendAfterSkip = false
+                unshrunkSilentDrainCount = 0
+                lastUnshrunkLag = 0
+                pinnedPipelineLag = 0
                 return ReplyDecision(
                     feedCongestionGovernor = true,
                     snapSmoothedRtt = true,
                     startedDrainSkipTicks = 0,
                     lagPackets = 0,
-                    finishedDrain = true
+                    finishedDrain = true,
+                    effectiveRttMs = rttMs,
+                    pinnedPipelineLag = 0,
+                    newlyPinnedPipelineLag = false
                 )
             }
-            if (skipTicksRemaining > 0 || now < drainingUntil) {
+            if (!resumedSendAfterSkip && (skipTicksRemaining > 0 || now < drainingUntil)) {
+                repliesDuringSkip += 1
+                val effRtt = resolveEffectiveRtt(rttMs, echoed, currentCounter, lagPackets, now)
                 return ReplyDecision(
                     feedCongestionGovernor = false,
                     snapSmoothedRtt = false,
                     startedDrainSkipTicks = 0,
                     lagPackets = lagPackets,
-                    finishedDrain = false
+                    finishedDrain = false,
+                    effectiveRttMs = effRtt,
+                    pinnedPipelineLag = pinnedPipelineLag,
+                    newlyPinnedPipelineLag = false
                 )
             }
             drainingActive = false
-            // If a single drain window ended with a deep backlog still queued (e.g. 7-inch 11-packet lag),
-            // allow rapid follow-up drain cycles instead of stalling for the full 12s cooldown.
-            if (lagPackets >= 2 && rttMs >= backlogRttThresholdMs) {
-                awaitingDeepBacklogContinuation = true
+            val startedLag = lagAtDrainStart
+            val didShrink = lagPackets < startedLag
+            val wasSilentDuringSkip = (repliesDuringSkip == 0)
+            lagAtDrainStart = 0
+            repliesDuringSkip = 0
+            resumedSendAfterSkip = false
+
+            val wakeTriggerCounter = (echoed + max(0, lagPackets).toLong()) and 0xFFFF_FFFFL
+            val wakeTriggerRttMs: Double? = sentTimestamps[wakeTriggerCounter]?.let {
+                max(0.0, (now - it) * 1000.0)
+            } ?: if (wakeTriggerCounter == (currentCounter and 0xFFFF_FFFFL) && lastSentAt.isFinite() && now >= lastSentAt) {
+                max(0.0, (now - lastSentAt) * 1000.0)
+            } else {
+                null
+            }
+
+            if (!didShrink &&
+                wasSilentDuringSkip &&
+                lagPackets >= 1 &&
+                lagPackets == startedLag &&
+                wakeTriggerRttMs != null &&
+                wakeTriggerRttMs < 180.0
+            ) {
+                if (lastUnshrunkLag == lagPackets) {
+                    unshrunkSilentDrainCount += 1
+                } else {
+                    lastUnshrunkLag = lagPackets
+                    unshrunkSilentDrainCount = 1
+                }
+                // Require 2 independent drain probes (spaced by the 12s cooldown) with identical
+                // invariant lag, 0 replies during silence, and <180ms wake-trigger RTT so transient
+                // Wi-Fi stalls can never falsely pin a pipeline offset.
+                awaitingDeepBacklogContinuation = false
+                consecutiveBacklogReplies = 0
+                if (unshrunkSilentDrainCount >= 2) {
+                    pinnedPipelineLag = lagPackets
+                    val effRtt = resolveEffectiveRtt(rttMs, echoed, currentCounter, lagPackets, now)
+                    return ReplyDecision(
+                        feedCongestionGovernor = true,
+                        snapSmoothedRtt = true,
+                        startedDrainSkipTicks = 0,
+                        lagPackets = lagPackets,
+                        finishedDrain = true,
+                        effectiveRttMs = effRtt,
+                        pinnedPipelineLag = pinnedPipelineLag,
+                        newlyPinnedPipelineLag = true
+                    )
+                }
+            } else {
+                unshrunkSilentDrainCount = 0
+                lastUnshrunkLag = 0
+                val effAfterDrain = resolveEffectiveRtt(rttMs, echoed, currentCounter, lagPackets, now)
+                // If a single drain window shrank a deep backlog (e.g. 7-inch 11 -> 8 packets),
+                // allow rapid follow-up drain cycles instead of stalling for the full 12s cooldown.
+                val excessAfterDrain = max(0, lagPackets - pinnedPipelineLag)
+                if (didShrink && excessAfterDrain >= 2 && effAfterDrain >= backlogRttThresholdMs) {
+                    awaitingDeepBacklogContinuation = true
+                }
             }
         }
 
-        if (lagPackets >= 1 && rttMs >= backlogRttThresholdMs) {
+        val effectiveRtt = resolveEffectiveRtt(rttMs, echoed, currentCounter, lagPackets, now)
+        val excessLag = max(0, lagPackets - pinnedPipelineLag)
+
+        if (excessLag >= 1 && effectiveRtt >= backlogRttThresholdMs) {
             consecutiveBacklogReplies += 1
             val requiredTrigger = if (awaitingDeepBacklogContinuation) min(2, clampedTriggerCount) else clampedTriggerCount
             val cooldownSatisfied = awaitingDeepBacklogContinuation || (now - lastDrainStartedAt) >= clampedCooldown
             if (consecutiveBacklogReplies >= requiredTrigger && cooldownSatisfied) {
-                val skip = min(max(lagPackets, 1), clampedMaxSkip)
+                val skip = min(max(excessLag, 1), clampedMaxSkip)
                 skipTicksRemaining = skip
                 drainingActive = true
+                lagAtDrainStart = lagPackets
+                repliesDuringSkip = 0
+                resumedSendAfterSkip = false
                 lastDrainStartedAt = now
                 drainingUntil = now + skip.toDouble() + 1.5
                 consecutiveBacklogReplies = 0
@@ -476,19 +630,26 @@ class NinebotHeartbeatPacer(
                     snapSmoothedRtt = false,
                     startedDrainSkipTicks = skip,
                     lagPackets = lagPackets,
-                    finishedDrain = false
+                    finishedDrain = false,
+                    effectiveRttMs = effectiveRtt,
+                    pinnedPipelineLag = pinnedPipelineLag,
+                    newlyPinnedPipelineLag = false
                 )
             }
+            val suspectingFixedPipeline = (unshrunkSilentDrainCount >= 1 && lagPackets == lastUnshrunkLag)
             return ReplyDecision(
-                feedCongestionGovernor = !awaitingDeepBacklogContinuation,
+                feedCongestionGovernor = !awaitingDeepBacklogContinuation && !suspectingFixedPipeline,
                 snapSmoothedRtt = false,
                 startedDrainSkipTicks = 0,
                 lagPackets = lagPackets,
-                finishedDrain = false
+                finishedDrain = false,
+                effectiveRttMs = effectiveRtt,
+                pinnedPipelineLag = pinnedPipelineLag,
+                newlyPinnedPipelineLag = false
             )
         }
 
-        if (lagPackets == 0 || rttMs < cleanRttThresholdMs) {
+        if (excessLag == 0 || effectiveRtt < cleanRttThresholdMs) {
             val wasContinuing = awaitingDeepBacklogContinuation
             awaitingDeepBacklogContinuation = false
             consecutiveBacklogReplies = 0
@@ -498,7 +659,10 @@ class NinebotHeartbeatPacer(
                     snapSmoothedRtt = true,
                     startedDrainSkipTicks = 0,
                     lagPackets = lagPackets,
-                    finishedDrain = true
+                    finishedDrain = true,
+                    effectiveRttMs = effectiveRtt,
+                    pinnedPipelineLag = pinnedPipelineLag,
+                    newlyPinnedPipelineLag = false
                 )
             }
         }
@@ -507,7 +671,52 @@ class NinebotHeartbeatPacer(
             snapSmoothedRtt = false,
             startedDrainSkipTicks = 0,
             lagPackets = lagPackets,
-            finishedDrain = false
+            finishedDrain = false,
+            effectiveRttMs = effectiveRtt,
+            pinnedPipelineLag = pinnedPipelineLag,
+            newlyPinnedPipelineLag = false
         )
     }
+}
+
+/**
+ * Centralized cross-platform background power & on-demand rendering policy.
+ * Mirrors Swift `BackgroundPowerPolicy` 1:1.
+ */
+object BackgroundPowerPolicy {
+    /**
+     * Returns true only when at least one consumer needs rendered frames right now:
+     * - App UI is in the foreground, OR
+     * - At least one LAN browser is actively reading `/stream`, OR
+     * - Dashboard streaming is enabled AND the underlying streamer is ready to accept video frames.
+     */
+    fun shouldRunRenderLoop(
+        appForeground: Boolean,
+        isStreaming: Boolean,
+        streamerAcceptsVideoFrames: Boolean,
+        hasHttpStreamClients: Boolean
+    ): Boolean = appForeground || hasHttpStreamClients || (isStreaming && streamerAcceptsVideoFrames)
+
+    /**
+     * Returns true when vehicle BLE should throttle down to low-power background standby
+     * (0.5 Hz power/lock register polling, balanced connection priority, no background connect scan).
+     */
+    fun shouldUseBleBackgroundStandby(
+        appForeground: Boolean,
+        isStreaming: Boolean,
+        hasHttpStreamClients: Boolean,
+        powerSavingEnabled: Boolean
+    ): Boolean = powerSavingEnabled && !appForeground && !isStreaming && !hasHttpStreamClients
+
+    /**
+     * Returns true when GPS + 50 Hz IMU sensors should pause in background.
+     * Pauses only when Power Saving Mode is enabled, app is backgrounded, not streaming to a
+     * dashboard, and no LAN HTTP `/stream` viewer is actively consuming live telemetry.
+     */
+    fun shouldPauseSensorsInBackground(
+        appForeground: Boolean,
+        isStreaming: Boolean,
+        hasHttpStreamClients: Boolean = false,
+        powerSavingEnabled: Boolean = true
+    ): Boolean = powerSavingEnabled && !appForeground && !isStreaming && !hasHttpStreamClients
 }

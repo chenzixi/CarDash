@@ -23,13 +23,25 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
     case fourThreeInch = "4.3inch"
     case sevenInch = "7inch"
     case zeehoSixTwoInch = "zeeho6.2inch"
+    case zeehoAE3FiveInch = "zeehoae3"
 
     public var id: String { rawValue }
 
     public var brand: DashboardBrand {
         switch self {
-        case .zeehoSixTwoInch: return .zeeho
+        case .zeehoSixTwoInch, .zeehoAE3FiveInch: return .zeeho
         case .fiveInch, .fourThreeInch, .sevenInch: return .ninebot
+        }
+    }
+
+    /// Whether this dashboard hardware supports the whitelisted BLE `0x23:0x06 idx=0xF7` (`setDashNaviTheme`)
+    /// native projection overlay font color switch (verified on Ninebot 5-inch and 7-inch TFT dashboards).
+    public var supportsTFTNaviTheme: Bool {
+        switch self {
+        case .fiveInch, .sevenInch:
+            return true
+        case .fourThreeInch, .zeehoSixTwoInch, .zeehoAE3FiveInch:
+            return false
         }
     }
 
@@ -38,7 +50,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return .fiveInch
         case .fourThreeInch: return .fourThreeInch
         case .sevenInch: return .sevenInch
-        case .zeehoSixTwoInch: return .sixTwoInch
+        case .zeehoSixTwoInch, .zeehoAE3FiveInch: return .sixTwoInch
         }
     }
 
@@ -48,6 +60,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return "九号 4.3 寸（实验）"
         case .sevenInch: return "九号 7 寸（实验）"
         case .zeehoSixTwoInch: return "极核 6.2 寸（实验）"
+        case .zeehoAE3FiveInch: return "极核 AE3 5 寸（实验）"
         }
     }
 
@@ -57,6 +70,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return "4.3 寸"
         case .sevenInch: return "7 寸"
         case .zeehoSixTwoInch: return "极核 6.2\""
+        case .zeehoAE3FiveInch: return "极核 AE3"
         }
     }
 
@@ -66,6 +80,58 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return "九号 4.3 寸仪表"
         case .sevenInch: return "九号 7 寸仪表"
         case .zeehoSixTwoInch: return "极核 6.2 寸仪表"
+        case .zeehoAE3FiveInch: return "极核 AE3 5 寸仪表"
+        }
+    }
+
+    /// Clean brand + size label without experimental suffixes, used in compact Settings rows and grouped pickers.
+    public var compactTitle: String {
+        switch self {
+        case .fiveInch: return "九号 5 寸"
+        case .fourThreeInch: return "九号 4.3 寸"
+        case .sevenInch: return "九号 7 寸"
+        case .zeehoSixTwoInch: return "极核 6.2 寸"
+        case .zeehoAE3FiveInch: return "极核 AE3 5 寸"
+        }
+    }
+
+    /// Canonical `W×H` pixel resolution label (e.g. `848×480`, `1600×770`).
+    public var resolutionText: String {
+        "\(width)×\(height)"
+    }
+
+    /// Concise, scannable `<resolution> · <trait>` subtitle shown in Settings rows and grouped model pickers.
+    public var pickerSubtitle: String {
+        switch self {
+        case .fiveInch:
+            return "\(resolutionText) · 主力推荐（默认）"
+        case .fourThreeInch:
+            return "\(resolutionText) · 紧凑小屏（实验）"
+        case .sevenInch:
+            return "\(resolutionText) · 宽幅大屏（实验）"
+        case .zeehoSixTwoInch:
+            return "\(resolutionText) · 支持 60 FPS（实验）"
+        case .zeehoAE3FiveInch:
+            return "\(resolutionText) · 原生高清 60 FPS（实验）"
+        }
+    }
+
+    /// Brand-grouped model list in canonical `DashboardBrand` order for Settings menus and dialogs.
+    public struct BrandModelGroup: Identifiable, Equatable, Sendable {
+        public let brand: DashboardBrand
+        public let models: [NinebotDashboardModel]
+        public var id: DashboardBrand { brand }
+
+        public init(brand: DashboardBrand, models: [NinebotDashboardModel]) {
+            self.brand = brand
+            self.models = models
+        }
+    }
+
+    public static var groupedByBrand: [BrandModelGroup] {
+        DashboardBrand.allCases.compactMap { brand in
+            let models = allCases.filter { $0.brand == brand }
+            return models.isEmpty ? nil : BrandModelGroup(brand: brand, models: models)
         }
     }
 
@@ -75,6 +141,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return 480
         case .sevenInch: return 1024
         case .zeehoSixTwoInch: return 1024
+        case .zeehoAE3FiveInch: return 1600
         }
     }
 
@@ -84,6 +151,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return 272
         case .sevenInch: return 600
         case .zeehoSixTwoInch: return 480
+        case .zeehoAE3FiveInch: return 770
         }
     }
 
@@ -92,7 +160,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return .h264UDP
         case .fourThreeInch: return .jpegUDP
         case .sevenInch: return .h264KCP
-        case .zeehoSixTwoInch: return .h264ZeehoTCP
+        case .zeehoSixTwoInch, .zeehoAE3FiveInch: return .h264ZeehoTCP
         }
     }
 
@@ -103,6 +171,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return "192.168.169.1"
         case .sevenInch: return "192.168.1.1"
         case .zeehoSixTwoInch: return "192.168.0.1"
+        case .zeehoAE3FiveInch: return "192.168.49.1"
         }
     }
 
@@ -111,7 +180,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fiveInch: return 30
         case .fourThreeInch: return 10
         case .sevenInch: return 25
-        case .zeehoSixTwoInch: return 60
+        case .zeehoSixTwoInch, .zeehoAE3FiveInch: return 60
         }
     }
 
@@ -121,13 +190,14 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return 10
         case .sevenInch: return 20
         case .zeehoSixTwoInch: return 25
+        case .zeehoAE3FiveInch: return 30
         }
     }
 
-    /// Selectable FPS options exposed in Settings UI. ZEEHO 6.2" adds 60 FPS on top of the standard 12-30 choices.
+    /// Selectable FPS options exposed in Settings UI. ZEEHO models add 60 FPS on top of the standard 12-30 choices.
     public var availableFpsOptions: [Int] {
         switch self {
-        case .zeehoSixTwoInch: return [12, 15, 20, 25, 30, 60]
+        case .zeehoSixTwoInch, .zeehoAE3FiveInch: return [12, 15, 20, 25, 30, 60]
         case .fiveInch, .fourThreeInch, .sevenInch: return [12, 15, 20, 25, 30]
         }
     }
@@ -142,6 +212,8 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
             return "实验支持 · 原生大屏宽幅显示"
         case .zeehoSixTwoInch:
             return "实验测试 · 极核 6.2 寸 (1024×480) · PXC/TCP 直连，支持 60 FPS"
+        case .zeehoAE3FiveInch:
+            return "实验测试 · 极核 AE3 5 寸 (1600×770) · PXC/TCP 原生渲染，支持 60 FPS"
         }
     }
 
@@ -152,6 +224,7 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
         case .fourThreeInch: return .fourThreeInch
         case .sevenInch: return .sevenInch
         case .zeehoSixTwoInch: return .zeehoSixTwoInch
+        case .zeehoAE3FiveInch: return .zeehoAE3FiveInch
         }
     }
 
@@ -181,8 +254,9 @@ public enum NinebotDashboardModel: String, CaseIterable, Codable, Identifiable, 
             case 16...20: return 1_700_000
             default: return 2_100_000
             }
-        case .zeehoSixTwoInch:
-            // Aligned with CarWithin's verified 2.5 Mbps @ 25 FPS baseline, scaling smoothly to 6 Mbps @ 60 FPS.
+        case .zeehoSixTwoInch, .zeehoAE3FiveInch:
+            // Aligned with CarWithin's verified 2.5 Mbps @ 25 FPS baseline, scaling smoothly to 6 Mbps @ 60 FPS
+            // (higher-res negotiated panels like AE3 1600x770 scale up automatically by pixel area in the streamer).
             switch fps {
             case ...13: return 1_500_000
             case 14...17: return 1_800_000

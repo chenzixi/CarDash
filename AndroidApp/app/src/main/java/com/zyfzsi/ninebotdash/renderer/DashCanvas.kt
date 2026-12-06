@@ -142,6 +142,19 @@ data class DashScreenProfile(
             screenSize = DashboardScreenSize.SIX_TWO_INCH
         )
 
+        val ZEEHO_AE3_FIVE_INCH = DashScreenProfile(
+            id = "zeeho_ae3",
+            displayName = "极核 AE3 5 寸 (1600×770)",
+            width = 1600.0,
+            height = 770.0,
+            physicalInches = 5.0,
+            topInset = 0.0,
+            floatingAnchor = KeepoutAnchor.NONE,
+            floatingKeepout = null,
+            brand = DashboardBrand.ZEEHO,
+            screenSize = DashboardScreenSize.SIX_TWO_INCH
+        )
+
         val CLEAN_FULL_SCREEN = DashScreenProfile(
             id = "clean_full",
             displayName = "全宽无悬浮框 / 极核预适配 (1024×600)",
@@ -196,6 +209,7 @@ data class DashScreenProfile(
             FOUR_THREE_INCH,
             SEVEN_INCH,
             ZEEHO_SIX_TWO_INCH,
+            ZEEHO_AE3_FIVE_INCH,
             CLEAN_FULL_SCREEN,
             TOP_LEFT_KEEPOUT,
             BOTTOM_RIGHT_KEEPOUT,
@@ -209,6 +223,7 @@ data class DashScreenProfile(
                 "4.3inch", "4.3", "480x272" -> FOUR_THREE_INCH
                 "7inch", "7", "1024x600" -> SEVEN_INCH
                 "zeeho6.2inch", "zeeho_6.2inch", "zeeho62", "6.2inch", "6.2", "1024x480" -> ZEEHO_SIX_TWO_INCH
+                "zeehoae3", "zeeho_ae3", "ae3", "1600x770" -> ZEEHO_AE3_FIVE_INCH
                 "clean", "clean_full", "fullscreen", "zeeho" -> CLEAN_FULL_SCREEN
                 "topleft", "top_left", "top_left_dock" -> TOP_LEFT_KEEPOUT
                 "bottomright", "bottom_right", "bottom_right_card" -> BOTTOM_RIGHT_KEEPOUT
@@ -225,6 +240,7 @@ val NinebotDashboardModel.screenProfile: DashScreenProfile
         NinebotDashboardModel.FOUR_THREE_INCH -> DashScreenProfile.FOUR_THREE_INCH
         NinebotDashboardModel.SEVEN_INCH -> DashScreenProfile.SEVEN_INCH
         NinebotDashboardModel.ZEEHO_SIX_TWO_INCH -> DashScreenProfile.ZEEHO_SIX_TWO_INCH
+        NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH -> DashScreenProfile.ZEEHO_AE3_FIVE_INCH
     }
 
 enum class DashFontWeight {

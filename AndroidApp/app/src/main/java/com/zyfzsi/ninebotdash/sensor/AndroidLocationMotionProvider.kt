@@ -89,12 +89,19 @@ object LocationPermissionPolicy {
 class AndroidLocationMotionProvider(private val appContext: Context) : SensorEventListener, LocationListener {
 
     private val lock = Any()
+    private val lifecycleLock = Any()
     private val fusion = SpeedFusionEngine()
     private val sensorManager = appContext.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
     private val locationManager = appContext.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
     private var sensorThread: HandlerThread? = null
+    @Volatile
     private var started = false
+    @Volatile
+    private var pausedForBackground = false
+    @Volatile
+    private var imuListening = false
+    @Volatile
     private var locationListening = false
 
     private val rotMatrix = FloatArray(9)
@@ -167,24 +174,40 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
     }
 
     fun start() {
-        if (started) {
-            if (!locationListening && hasLocationPermission()) startGpsUpdates()
-            return
+        var missingPermLog = false
+        synchronized(lifecycleLock) {
+            if (started) {
+                if (!pausedForBackground && !locationListening && hasLocationPermission()) {
+                    startGpsUpdates()
+                }
+                return
+            }
+            started = true
+            val thread = HandlerThread("NinebotDash-Sensors").apply { start() }
+            sensorThread = thread
+            if (!pausedForBackground) {
+                startImuSensors(thread)
+                if (hasLocationPermission()) {
+                    startGpsUpdates()
+                } else {
+                    missingPermLog = true
+                }
+            }
         }
-        started = true
-        val thread = HandlerThread("NinebotDash-Sensors").apply { start() }
-        sensorThread = thread
-        startImuSensors(thread)
-        if (hasLocationPermission()) {
-            startGpsUpdates()
-        } else {
+        if (missingPermLog) {
             onLog?.invoke("尚未授予精确定位权限，暂无法读取 GPS 车速（可在设置或首页授权）")
         }
     }
 
     fun onPermissionGranted() {
-        if (started && !locationListening && hasLocationPermission()) {
-            startGpsUpdates()
+        var startedNow = false
+        synchronized(lifecycleLock) {
+            if (started && !pausedForBackground && !locationListening && hasLocationPermission()) {
+                startGpsUpdates()
+                startedNow = locationListening
+            }
+        }
+        if (startedNow) {
             val bgHint = if (hasBackgroundLocationPermission()) {
                 "后台始终允许已就绪"
             } else {
@@ -194,16 +217,83 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
         }
     }
 
-    fun stop() {
-        if (!started) return
-        started = false
-        runCatching { sensorManager?.unregisterListener(this) }
-        if (locationListening) {
-            runCatching { locationManager?.removeUpdates(this) }
-            locationListening = false
+    /**
+     * Pauses GPS and 50 Hz IMU sensor collection when entering background without active streaming,
+     * preserving trip totals while clearing transient fusion state.
+     */
+    fun pauseForBackground() {
+        var didPauseActiveSensors = false
+        synchronized(lifecycleLock) {
+            if (pausedForBackground) return
+            pausedForBackground = true
+            if (imuListening) {
+                runCatching { sensorManager?.unregisterListener(this) }
+                imuListening = false
+                didPauseActiveSensors = true
+            }
+            if (locationListening) {
+                runCatching { locationManager?.removeUpdates(this) }
+                locationListening = false
+                didPauseActiveSensors = true
+            }
         }
-        sensorThread?.quitSafely()
-        sensorThread = null
+        synchronized(lock) {
+            fusion.reset()
+            lastValidLocation = null
+            hasGpsFix = false
+            gpsAccuracyMeters = -1.0
+            hasRotationMatrix = false
+            latestGyroMag = 0.0
+            imuRateWindowStartSec = 0.0
+            imuRateWindowCount = 0
+            measuredImuHz = 0.0
+        }
+        if (didPauseActiveSensors) {
+            onLog?.invoke("未开启投屏，退入后台已暂停 GPS 与惯导采集")
+        }
+    }
+
+    /** Resumes GPS and 50 Hz IMU when returning to foreground or starting projection. */
+    fun resumeFromBackgroundIfNeeded() {
+        var didResume = false
+        synchronized(lifecycleLock) {
+            if (!pausedForBackground) return
+            pausedForBackground = false
+            if (!started) return
+            var thread = sensorThread
+            if (thread == null || !thread.isAlive) {
+                thread = HandlerThread("NinebotDash-Sensors").apply { start() }
+                sensorThread = thread
+            }
+            if (!imuListening) {
+                startImuSensors(thread)
+            }
+            if (!locationListening && hasLocationPermission()) {
+                startGpsUpdates()
+            }
+            didResume = true
+        }
+        if (didResume) {
+            onLog?.invoke("回到前台或开始投屏，已恢复 GPS 与惯导采集")
+        }
+    }
+
+    fun stop() {
+        synchronized(lifecycleLock) {
+            if (!started) return
+            started = false
+            pausedForBackground = false
+            if (imuListening) {
+                runCatching { sensorManager?.unregisterListener(this) }
+                imuListening = false
+            }
+            if (locationListening) {
+                runCatching { locationManager?.removeUpdates(this) }
+                locationListening = false
+            }
+            sensorThread?.quitSafely()
+            sensorThread = null
+        }
     }
 
     fun zeroLeanAngle() {
@@ -314,17 +404,20 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
         if (gyro != null) {
             sm.registerListener(this, gyro, periodUs, handler)
         }
+        imuListening = true
         onLog?.invoke("50Hz 六轴惯导已启动（GAME_ROTATION_VECTOR，免电机磁干扰）")
     }
 
     override fun onSensorChanged(event: SensorEvent) {
+        if (pausedForBackground) return
         when (event.sensor.type) {
             Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR -> {
                 SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
                 SensorManager.getOrientation(rotMatrix, orientation)
-                hasRotationMatrix = true
                 val rollDeg = Math.toDegrees(orientation[2].toDouble())
                 synchronized(lock) {
+                    if (pausedForBackground) return
+                    hasRotationMatrix = true
                     rawRollDeg = rollDeg
                     val rel = (rollDeg - rollZeroOffsetDeg).coerceIn(-65.0, 65.0)
                     smoothedLeanDeg = smoothedLeanDeg * 0.65 + rel * 0.35
@@ -335,22 +428,26 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
                 val gx = event.values[0].toDouble()
                 val gy = event.values[1].toDouble()
                 val gz = event.values[2].toDouble()
-                latestGyroMag = sqrt(gx * gx + gy * gy + gz * gz)
+                val mag = sqrt(gx * gx + gy * gy + gz * gz)
+                synchronized(lock) {
+                    if (pausedForBackground) return
+                    latestGyroMag = mag
+                }
             }
 
             Sensor.TYPE_LINEAR_ACCELERATION -> {
-                if (!hasRotationMatrix) return
                 val uptimeSec = event.timestamp / 1_000_000_000.0
                 // Android TYPE_LINEAR_ACCELERATION is already physical acceleration (m/s^2) in device frame.
                 val ax = event.values[0].toDouble()
                 val ay = event.values[1].toDouble()
                 val az = event.values[2].toDouble()
-                val worldX = rotMatrix[0] * ax + rotMatrix[1] * ay + rotMatrix[2] * az
-                val worldY = rotMatrix[3] * ax + rotMatrix[4] * ay + rotMatrix[5] * az
-                val rotMag = latestGyroMag
 
                 var firstLog: String? = null
                 synchronized(lock) {
+                    if (pausedForBackground || !hasRotationMatrix) return
+                    val worldX = rotMatrix[0] * ax + rotMatrix[1] * ay + rotMatrix[2] * az
+                    val worldY = rotMatrix[3] * ax + rotMatrix[4] * ay + rotMatrix[5] * az
+                    val rotMag = latestGyroMag
                     if (!loggedFirstImuSample) {
                         loggedFirstImuSample = true
                         imuRateWindowStartSec = uptimeSec
@@ -392,6 +489,7 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
 
     override fun onLocationChanged(loc: Location) {
+        if (pausedForBackground) return
         val acc = if (loc.hasAccuracy()) loc.accuracy.toDouble() else -1.0
         val validFix = acc >= 0.0 && acc <= 65.0
         val uptimeSec = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
@@ -399,6 +497,7 @@ class AndroidLocationMotionProvider(private val appContext: Context) : SensorEve
 
         var diagLog: String? = null
         synchronized(lock) {
+            if (pausedForBackground) return
             gpsAccuracyMeters = acc
             hasGpsFix = validFix
             if (!validFix) return

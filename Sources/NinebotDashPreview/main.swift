@@ -164,6 +164,10 @@ final class PreviewRunner {
     private var demoNavEnabled = false
     private var demoTpmsEnabled = true
     private var demoNitroState: String
+    private var demoGearOverrideRaw: Int? = nil
+    private var nitroColorPreset: NitroColorPreset = .purple
+    private var scriptedBurstClearUntilUptime: TimeInterval = 0
+    private var scriptedBurstEndUptime: TimeInterval = 0
     private var lastTick = ProcessInfo.processInfo.systemUptime
     private var frozenSnapshot: TelemetrySnapshot
     private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
@@ -184,7 +188,7 @@ final class PreviewRunner {
         self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
         self.activeScreen = screenOverride ?? dashboardModel.screenProfile
-        self.demoNitroState = forceNitro ? "force" : "off"
+        self.demoNitroState = forceNitro ? "force" : "auto"
         self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
     }
 
@@ -224,6 +228,8 @@ final class PreviewRunner {
                 self.recordLog("模拟胎压热插拔 -> \(enabled ? "开（挂载优先胎压组件）" : "关（拔出收起胎压组件）")", category: "UI")
             } else if action == "toggle_demo_nitro" {
                 let nextState = self.lock.withLock { () -> String in
+                    self.scriptedBurstClearUntilUptime = 0
+                    self.scriptedBurstEndUptime = 0
                     switch self.demoNitroState {
                     case "auto": self.demoNitroState = "force"
                     case "force": self.demoNitroState = "off"
@@ -231,8 +237,44 @@ final class PreviewRunner {
                     }
                     return self.demoNitroState
                 }
-                let label = nextState == "force" ? "常开爆发（穿梭流线+双侧爆闪持续演示）" : (nextState == "off" ? "关闭" : "自动跟随加减速")
+                let label = nextState == "force" ? "常开纯氮气稳态" : (nextState == "off" ? "关闭" : "自动跟随加减速")
                 self.recordLog("氮气预览模式 -> \(label)", category: "NOS")
+            } else if action == "replay_nitro_burst" {
+                let nowUp = ProcessInfo.processInfo.systemUptime
+                let colorName = self.lock.withLock { () -> String in
+                    if !self.demoEnabled { self.demoEnabled = true }
+                    // Briefly clear any active overlay for 0.45s so the 2s left/right pre-strobe visibly fires over the live theme
+                    self.scriptedBurstClearUntilUptime = nowUp + 0.45
+                    self.scriptedBurstEndUptime = nowUp + 0.45 + 12.82
+                    if self.demoNitroState == "force" {
+                        self.demoNitroState = "auto"
+                    }
+                    return self.nitroColorPreset.displayName
+                }
+                self.recordLog("开始演练完整氮气三段式（2s 双侧爆闪 -> 穿梭 -> 10s 纯氮气）| 配色=\(colorName)", category: "NOS")
+            } else if action.hasPrefix("nitro_color_") {
+                let rawKey = String(action.dropFirst("nitro_color_".count))
+                let preset = NitroColorPreset.fromRaw(rawKey)
+                let nowUp = ProcessInfo.processInfo.systemUptime
+                self.lock.withLock {
+                    self.nitroColorPreset = preset
+                    // If not already locked in steady force mode or mid-burst, kick off a burst so the rider sees the new color immediately
+                    if self.demoNitroState != "force" && nowUp >= self.scriptedBurstEndUptime {
+                        if !self.demoEnabled { self.demoEnabled = true }
+                        self.scriptedBurstClearUntilUptime = nowUp + 0.25
+                        self.scriptedBurstEndUptime = nowUp + 0.25 + 12.82
+                    }
+                }
+                self.recordLog("氮气配色切换 -> \(preset.displayName)", category: "NOS")
+            } else if action == "demo_gear_auto" {
+                self.lock.withLock { self.demoGearOverrideRaw = nil }
+                self.recordLog("模拟档位 -> 自动跟随车速", category: "GEAR")
+            } else if action.hasPrefix("demo_gear_") {
+                let rawStr = String(action.dropFirst("demo_gear_".count))
+                if let rawVal = Int(rawStr), let lbl = VehicleGearReading.ninebotLabel(forRaw: rawVal) {
+                    self.lock.withLock { self.demoGearOverrideRaw = rawVal }
+                    self.recordLog("模拟切档 -> \(lbl) (raw=\(rawVal))", category: "GEAR")
+                }
             }
         }
         previewServer.onRequestLogs = { [weak self] in
@@ -280,8 +322,8 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, screen, demo, demoNav, demoTpms, nitroPreview) = lock.withLock {
-            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState)
+        let (theme, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil, gearOverride) = lock.withLock {
+            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime, demoGearOverrideRaw)
         }
         let stats = streamer.stats
 
@@ -313,8 +355,17 @@ final class PreviewRunner {
         }
 
         var snapWithNitro = snap
+        if let rawG = gearOverride {
+            snapWithNitro.vehicleGear = VehicleGearReading.fromNinebotRaw(rawG)
+        }
         let autoNitro = nitroEngine.step(
-            config: NitroBoostConfig(enabled: nitroPreview != "off", mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
+            config: NitroBoostConfig(
+                enabled: nitroPreview != "off",
+                mode: .auto,
+                sensitivity: .standard,
+                algorithmCooldownEnabled: true,
+                colorPreset: nitroColor
+            ),
             dt: dt,
             speedKmh: snap.speedKmh,
             vehiclePowerWatts: snap.vehiclePowerWatts,
@@ -327,7 +378,21 @@ final class PreviewRunner {
             factoryNosUpdatedUptime: nil,
             isSimulated: demo
         )
-        if nitroPreview == "force" {
+        if now < clearUntil {
+            snapWithNitro.nitro = NitroReading(colorId: nitroColor.rawValue)
+        } else if now < burstUntil {
+            let remFrac = max(0.0, min(1.0, (burstUntil - now) / 12.82))
+            snapWithNitro.nitro = NitroReading(
+                isEnabled: true,
+                hasTank: true,
+                isOpen: true,
+                isActive: true,
+                levelPercent: remFrac * 100.0,
+                intensity: 1.0,
+                isFactorySource: false,
+                colorId: nitroColor.rawValue
+            )
+        } else if nitroPreview == "force" {
             snapWithNitro.nitro = NitroReading(
                 isEnabled: true,
                 hasTank: true,
@@ -335,7 +400,8 @@ final class PreviewRunner {
                 isActive: true,
                 levelPercent: 82.0,
                 intensity: 1.0,
-                isFactorySource: false
+                isFactorySource: false,
+                colorId: nitroColor.rawValue
             )
         } else {
             snapWithNitro.nitro = autoNitro
@@ -353,6 +419,7 @@ final class PreviewRunner {
                 demoNavEnabled: demoNav,
                 demoTirePressureEnabled: demoTpms,
                 demoNitroState: nitroPreview,
+                nitroColor: nitroColor.rawValue,
                 nitroActive: snapWithNitro.nitro.isActive,
                 speedKmh: snap.speedKmh,
                 maxSpeedKmh: snap.maxSpeedKmh,
@@ -368,6 +435,9 @@ final class PreviewRunner {
                 rearTireBar: snap.tirePressure.rearPressureBar,
                 frontTireTempC: snap.tirePressure.frontTemperatureC,
                 rearTireTempC: snap.tirePressure.rearTemperatureC,
+                vehicleGearLabel: snapWithNitro.vehicleGear.hasData ? snapWithNitro.vehicleGear.label : nil,
+                vehicleGearRaw: snapWithNitro.vehicleGear.rawValue,
+                vehicleGearSource: snapWithNitro.vehicleGear.source.rawValue,
                 bleConnected: snap.bleConnected,
                 telemetrySource: snap.telemetrySource.rawValue,
                 ninebotRunning: stats.isRunning,
@@ -441,7 +511,60 @@ private func runExternalControllerSelfTest(_ check: (Bool, String) -> Void) {
         lastHistoryUptime: &lastH
     )
     check(dual.snapshot.telemetrySource == .externalController && dual.snapshot.vehicleMainPowerOn == true && dual.snapshot.vehicleRangeKm == 52.0, "Dual-BLE arbiter coexistence")
-    print("[PASS] 19/19 External controller FarDriver driver, auto-params writeback & dual-BLE arbiter")
+
+    let ausiDriver = AUSIControllerDriver()
+    let ausiCfg = ExternalControllerConfig(enabled: true, kind: .ausi, wheelCircumferenceMeters: 1.50)
+    check(AUSIChecksum.isValidFrame(Array(AUSIBLEConstants.handshakePacket)), "AUSI handshake CRC16/MODBUS")
+    check(AUSIChecksum.makeHeartbeatPacket(seq: 0, ack: 0) == AUSIBLEConstants.zeroSeqHeartbeatPacket, "AUSI heartbeat CRC16/MODBUS")
+    let ausiFrags = MockAUSIFrameBuilder.buildFragmentedRealtimeFrames(
+        faultState: 0b1001,
+        voltageVolts: 72.0,
+        busCurrentAmps: 25.0,
+        rpm: 1200,
+        phaseCurrentAmps: 80.0,
+        mosTempC: 38.0,
+        motorTempC: 46.0,
+        gear: 3,
+        brake: true
+    )
+    check(ausiFrags.count == 3, "AUSI 44B payload splits into 3 fragments (0x33/0x33/0x31)")
+    var ausiTel = ExternalControllerTelemetry()
+    var ausiRes = ControllerDecodeResult()
+    for frag in ausiFrags {
+        ausiRes = ausiDriver.ingestNotification(frag, into: &ausiTel, config: ausiCfg, now: Date(), uptime: 12.0)
+    }
+    check(ausiRes.speedUpdated && abs((ausiTel.speedKmh ?? 0) - 108.0) < 0.05 && abs((ausiTel.powerWatts ?? 0) - 1800.0) < 0.5, "AUSI 3-fragment reassembly & realtime decode")
+
+    let suniuDriver = SuniuControllerDriver()
+    let suniuCfg = ExternalControllerConfig(enabled: true, kind: .suniu, wheelCircumferenceMeters: 1.50)
+    check(SuniuBLEConstants.cmdConnect == Data([0x28, 0x01, 0xD0, 0xD1, 0x29]) && SuniuBLEConstants.cmdRunRealtime == Data([0x28, 0x02, 0xD3, 0xF3, 0x22, 0x29]), "Suniu XOR command framing")
+    var suniuTel = ExternalControllerTelemetry()
+    _ = suniuDriver.ingestNotification(MockSuniuFrameBuilder.buildFuncGearReply(gearIndex: 2), into: &suniuTel, config: suniuCfg, now: Date(), uptime: 14.0)
+    let suniuRes = suniuDriver.ingestNotification(
+        MockSuniuFrameBuilder.buildRunRealtimeReply(voltageVolts: 72.0, busCurrentAmps: 20.0, phaseCurrentAmps: 55.0, mosTempC: 36.0, motorTempC: 48.0, rpm: 800),
+        into: &suniuTel, config: suniuCfg, now: Date(), uptime: 14.1
+    )
+    check(suniuRes.speedUpdated && abs((suniuTel.speedKmh ?? 0) - 72.0) < 0.05 && abs((suniuTel.powerWatts ?? 0) - 1440.0) < 0.5 && suniuTel.gear == 3, "Suniu 0x93 F1/F3 big-endian decode")
+
+    let aptA8Driver = APTControllerDriver(kind: .aptA8)
+    let aptA8Cfg = ExternalControllerConfig(enabled: true, kind: .aptA8, wheelCircumferenceMeters: 1.50)
+    check(APTBLEConstants.a8InitPacket == Data([0xA8, 0x02, 0x01, 0x22, 0x0A, 0x2A, 0x95, 0x8A]) && APTBLEConstants.a8RealtimePacket == Data([0xA8, 0x02, 0x01, 0x24, 0x01, 0x1B, 0x8C, 0x95]), "APT A8 binary S-Box checksums (SUM_R / SUM_T)")
+    var aptA8Tel = ExternalControllerTelemetry()
+    let aptBin = MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(prefixBytes: [0x24, 0x01, 0x1B], voltageVolts: 72.0, busCurrentAmps: 15.0, rpm: 600, mosTempC: 35, motorTempC: 45, phasePeakAmps: 50.0)
+    let aptA8Res = aptA8Driver.ingestNotification(aptBin, into: &aptA8Tel, config: aptA8Cfg, now: Date(), uptime: 15.0)
+    check(aptA8Res.speedUpdated && abs((aptA8Tel.speedKmh ?? 0) - 54.0) < 0.05, "APT A8 binary 24-01-1B realtime decode")
+
+    let spdDriver = SPDControllerDriver()
+    let spdCfg = ExternalControllerConfig(enabled: true, kind: .spd, wheelCircumferenceMeters: 1.50)
+    check(SPDBLEConstants.cmdRealtimeCore == Data([0x0A, 0x55, 0x01, 0x01, 0x02, 0x01, 0x06, 0x38, 0x6E]), "SPD 0A55 CRC16/MODBUS framing")
+    var spdTel = ExternalControllerTelemetry()
+    _ = spdDriver.ingestNotification(MockSPDFrameBuilder.buildStatusGearReply(statusBits: 0x0011, gear: 3), into: &spdTel, config: spdCfg, now: Date(), uptime: 16.0)
+    let spdRes = spdDriver.ingestNotification(
+        MockSPDFrameBuilder.buildCoreRealtimeReply(rpm: 2800, speedKmh: 62, voltageVolts: 75.0, busCurrentAmps: 24.0, phaseCurrentAmps: 70.0, mosTempC: 39),
+        into: &spdTel, config: spdCfg, now: Date(), uptime: 16.1
+    )
+    check(spdRes.speedUpdated && abs((spdTel.speedKmh ?? 0) - 62.0) < 0.05 && abs((spdTel.powerWatts ?? 0) - 1800.0) < 0.5 && spdTel.gear == 3 && spdTel.brakeActive == true, "SPD F1F0 0x01/0x0C LE decode")
+    print("[PASS] 25/25 External controller FarDriver + LingBo + Suniu + SPD + AUSI + APT drivers, auto-params writeback & dual-BLE arbiter")
 }
 
 if CommandLine.arguments.contains("--self-test") {
@@ -1082,6 +1205,14 @@ if CommandLine.arguments.contains("--self-test") {
                 var rejectedUnauthNavi = false
                 do { _ = try unauthNaviCipher.encryptTFTNaviThemeCommand(tftBoard: 0x23, appearance: .nightWhite) } catch { rejectedUnauthNavi = true }
                 check(rejectedUnauthNavi, "0x06/0xF7 must reject unauthenticated serial=0 cipher")
+                check(
+                    NinebotDashboardModel.fiveInch.supportsTFTNaviTheme &&
+                    NinebotDashboardModel.sevenInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.fourThreeInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.zeehoSixTwoInch.supportsTFTNaviTheme &&
+                    !NinebotDashboardModel.zeehoAE3FiveInch.supportsTFTNaviTheme,
+                    "0x06/0xF7 supportsTFTNaviTheme enabled for 5-inch and 7-inch only"
+                )
 
                 let d49 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.49.120", configuredTargetIP: "192.168.1.1")
                 let d1 = LocalNetworkAddress.detectDashboardWiFi(wifiIP: "192.168.1.50", configuredTargetIP: "192.168.1.1")
@@ -1200,10 +1331,10 @@ if CommandLine.arguments.contains("--self-test") {
                 )
                 check(!sBrake.isActive, "Factory Nitro cuts off immediately on regen braking")
 
-                // Algorithmic mode with cooldown vs zero-cooldown on 48V commuter e-bike
+                // Algorithmic mode with urban anti-blip commitment & cooldown on 48V commuter e-bike
                 let aEngine = NitroBoostEngine()
                 var lastRead = NitroReading()
-                for i in 0..<12 {
+                for i in 0..<22 {
                     lastRead = aEngine.step(
                         config: NitroBoostConfig(enabled: true, mode: .auto, sensitivity: .standard, algorithmCooldownEnabled: true),
                         dt: 0.05, speedKmh: 16.0 + Double(i) * 1.1, vehiclePowerWatts: 720, longitudinalG: 0.22,
@@ -1211,12 +1342,41 @@ if CommandLine.arguments.contains("--self-test") {
                         factoryNosPercent: 0, factoryNosOpen: false, factoryNosUpdatedUptime: 20.0 + Double(i) * 0.05, isSimulated: false
                     )
                 }
-                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on 48V 720W pull")
+                check(lastRead.isActive && !lastRead.isFactorySource, "Auto mode falls back to algorithm when 0x5E is [0,0] and fires on sustained 48V 720W pull")
 
-                // Full-bleed pure Nitro takeover audit: leftmost (x=0) & rightmost (x=847) lit top-to-bottom (0..<480),
-                // and dark & light themes produce the exact same pure Nitro takeover screen!
+                // Three-Stage Nitro Choreography Audit:
+                // 1) Stage 1 (0..2.0s): Left/right edges visibly flash ON and OFF at 15 FPS over uncovered original theme
+                // 2) Stage 3 (>=2.72s): Pure steady Nitro takeover (zero flashing, dark == light theme 100% identical)
+                let stageRenderer = DashboardRenderer()
+                var seqSnap = snap
+                seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                seqSnap.nitro = NitroReading()
+                _ = stageRenderer.renderPixelBuffer(snapshot: seqSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+
+                seqSnap.nitro = NitroReading(
+                    isEnabled: true, hasTank: true, isOpen: true, isActive: true,
+                    levelPercent: 90.0, intensity: 1.0, isFactorySource: true
+                )
+                var maxEdgeLumaStage1: Int = 0
+                var minEdgeLumaStage1: Int = 255
+                for f in 1...12 { // 0.8s @ 15 FPS inside Stage 1 (2.0s pre-strobe)
+                    seqSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0 + Double(f) / 15.0)
+                    let pb = stageRenderer.renderPixelBuffer(snapshot: seqSnap, theme: .cyberSport, screenProfile: .fiveInch, drawKeepoutGuides: false)!
+                    CVPixelBufferLockBaseAddress(pb, .readOnly)
+                    let p = CVPixelBufferGetBaseAddress(pb)!.assumingMemoryBound(to: UInt8.self)
+                    let rowBytes = CVPixelBufferGetBytesPerRow(pb)
+                    let oL = 240 * rowBytes + 2 * 4
+                    let oR = 240 * rowBytes + 845 * 4
+                    let luma = (Int(p[oL]) + Int(p[oL + 1]) + Int(p[oL + 2]) + Int(p[oR]) + Int(p[oR + 1]) + Int(p[oR + 2])) / 6
+                    if luma > maxEdgeLumaStage1 { maxEdgeLumaStage1 = luma }
+                    if luma < minEdgeLumaStage1 { minEdgeLumaStage1 = luma }
+                    CVPixelBufferUnlockBaseAddress(pb, .readOnly)
+                }
+                check(maxEdgeLumaStage1 > 185 && minEdgeLumaStage1 < 45, "Stage 1 left/right strobe visibly flashes ON (\(maxEdgeLumaStage1)) and OFF (\(minEdgeLumaStage1)) at 15 FPS")
+
+                // Static single-frame snapshot verifies steady Stage 3 Pure Nitro takeover (dark == light theme, zero edge strobe)
                 var nitroSnap = snap
-                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_100.0)
+                nitroSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_200.0)
                 nitroSnap.nitro = NitroReading(
                     isEnabled: true, hasTank: true, isOpen: true, isActive: true,
                     levelPercent: 74.0, intensity: 1.0, isFactorySource: true
@@ -1232,14 +1392,6 @@ if CommandLine.arguments.contains("--self-test") {
                 let baseC = CVPixelBufferGetBaseAddress(pbCyber)!.assumingMemoryBound(to: UInt8.self)
                 let baseD = CVPixelBufferGetBaseAddress(pbDaylight)!.assumingMemoryBound(to: UInt8.self)
                 let bpr = CVPixelBufferGetBytesPerRow(pbCyber)
-                // Verify top (y=4), middle (y=240), and bottom (y=475) on BOTH leftmost (x=1) and rightmost (x=846) are lit purple/lavender!
-                for sampleY in [4, 240, 475] {
-                    let oL = sampleY * bpr + 1 * 4
-                    let oR = sampleY * bpr + 846 * 4
-                    check(baseC[oL] > 120 && baseC[oL + 2] > 120, "Leftmost edge (x=1, y=\(sampleY)) full-height strobe lit")
-                    check(baseC[oR] > 120 && baseC[oR + 2] > 120, "Rightmost edge (x=846, y=\(sampleY)) full-height strobe lit")
-                }
-                // Verify pure takeover replaces underlying theme completely (daylight white theme produces identical pixels to cyberSport!)
                 var themeDiff = 0
                 for y in stride(from: 0, to: 480, by: 8) {
                     for x in stride(from: 0, to: 848, by: 8) {
@@ -1248,10 +1400,92 @@ if CommandLine.arguments.contains("--self-test") {
                     }
                 }
                 check(themeDiff == 0, "Pure Nitro takeover replaces underlying theme 100% (diff=\(themeDiff))")
-                print("[PASS] 20/20 Nitro Boost (0x01:0x5E EMA + cross-power algorithmic + full-bleed pure Nitro takeover HUD)")
+                // Realtime sensitivity & 0.0s immediate entry verification
+                let rtEngine = NitroBoostEngine()
+                var rtOut = NitroReading()
+                for i in 0..<8 {
+                    rtOut = rtEngine.step(
+                        config: NitroBoostConfig(enabled: true, mode: .algorithmOnly, sensitivity: .realtime, algorithmCooldownEnabled: false, strobeDelaySec: 0.0),
+                        dt: 0.05, speedKmh: 6.0 + Double(i) * 0.4, vehiclePowerWatts: 340.0 + Double(i) * 20.0, longitudinalG: 0.07,
+                        batteryNominalVoltage: 72, batteryVoltageVolts: 75.8, bleConnected: true,
+                        factoryNosPercent: nil, factoryNosOpen: nil, factoryNosUpdatedUptime: nil, isSimulated: false
+                    )
+                }
+                check(rtOut.isActive && rtOut.strobeDelaySec == 0.0, "Realtime sensitivity ignites on gentle acceleration and preserves 0.0s strobe delay")
+                let immFX = NitroOverlayFXState()
+                var immSnap = snap
+                immSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0)
+                immSnap.nitro = NitroReading(strobeDelaySec: 0.0)
+                stepNitroOverlayFX(fx: immFX, s: immSnap, themeKey: "cyber")
+                immSnap.timestamp = Date(timeIntervalSince1970: 1_700_000_500.0 + 1.0 / 15.0)
+                immSnap.nitro = NitroReading(isEnabled: true, hasTank: true, isOpen: true, isActive: true, levelPercent: 95.0, intensity: 1.0, isFactorySource: false, strobeDelaySec: 0.0)
+                stepNitroOverlayFX(fx: immFX, s: immSnap, themeKey: "cyber")
+                check(immFX.strobeMix == 0.0 && immFX.takeoverMix == 1.0, "0.0s strobe delay skips flashing and enters Pure Nitro on frame 1")
+                print("[PASS] 20/21 Nitro Boost (0..3s strobe delay, immediate entry, realtime sensitivity & urban algorithm)")
             }
 
-            print("ALL 20 SELF-TESTS PASSED!")
+            // 21. Vehicle gear data source (`DIS 0x01:0x09` + External Controller priority + parked frame gate)
+            do {
+                check(NinebotVehicleProfile.defaultTwoWheeler.gearReg == NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2), "Default gearReg is DIS 0x01:0x09")
+                var gTel = VehicleBLETelemetry()
+                check(gTel.applyDecodedPayload(Data([0x05, 0x00]), for: .gear, uptime: 10.0), "Decode 2B LE 0x01:0x09 [05, 00]")
+                check(gTel.gearRaw == 5 && gTel.gearReading.label == "X1" && gTel.gearReading.source == .ninebotBLE, "raw=5 maps to X1")
+                check(gTel.applyDecodedPayload(Data([0x00]), for: .gear, uptime: 11.0), "Decode 1B 0x01:0x09 [00]")
+                check(gTel.gearRaw == 0 && gTel.gearReading.label == "A", "raw=0 maps to A")
+                check(!gTel.applyDecodedPayload(Data([0xFF, 0xFF]), for: .gear, uptime: 12.0), "Reject 0xFFFF gear sentinel")
+                check(!gTel.applyDecodedPayload(Data([0x02, 0x01]), for: .gear, uptime: 12.0), "Reject non-zero high byte gear payload")
+                check(gTel.freshReadings(at: 26.5).gearRaw == nil, "Stale gear expires after 15s")
+
+                var nbForArb = VehicleBLETelemetry()
+                _ = nbForArb.applyDecodedPayload(Data([0x03, 0x00]), for: .gear, uptime: 30.0)
+                var hist: [Double] = []
+                var lastHist = 0.0
+                let nbOnly = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: true,
+                    ninebotTelemetry: nbForArb,
+                    ninebotSpeedHz: 6.0,
+                    controllerEnabled: false,
+                    useControllerSpeed: false,
+                    controllerConnected: false,
+                    controllerTelemetry: ExternalControllerTelemetry(),
+                    controllerSpeedHz: 0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(nbOnly.snapshot.vehicleGear.label == "S" && nbOnly.snapshot.vehicleGear.source == .ninebotBLE, "Arbiter surfaces Ninebot DIS:0x09 gear S")
+
+                var extTel = ExternalControllerTelemetry()
+                extTel.gear = 3
+                let extWins = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: true,
+                    ninebotTelemetry: nbForArb,
+                    ninebotSpeedHz: 6.0,
+                    controllerEnabled: true,
+                    useControllerSpeed: true,
+                    controllerConnected: true,
+                    controllerTelemetry: extTel,
+                    controllerSpeedHz: 10.0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                check(extWins.snapshot.vehicleGear.label == "3" && extWins.snapshot.vehicleGear.source == .externalController, "Arbiter prefers external controller gear when connected")
+
+                let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+                var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+                check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.0), "Initial parked frame sends")
+                check(!gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1), "Unchanged parked frame throttles")
+                parked.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+                check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15), "Parked gear change wakes frame gate immediately")
+                print("[PASS] 21/21 Vehicle Gear Data Source (DIS 0x01:0x09 + arbiter + parked frame gate)")
+            }
+
+            print("ALL 21 SELF-TESTS PASSED!")
             exit(0)
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -1454,7 +1688,8 @@ if let reviewDir = parseArg("--dump-review") {
         vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.84,
         speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48.2],
         timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
-        tirePressure: .samplePreview
+        tirePressure: .samplePreview,
+        vehicleGear: .samplePreview
     )
     let gpsOnlySnap = TelemetrySnapshot(
         speedKmh: 52.4, maxSpeedKmh: 61.8, avgSpeedKmh: 35.4, tripDistanceKm: 8.42,
@@ -1475,7 +1710,8 @@ if let reviewDir = parseArg("--dump-review") {
         batterySourceKind: .voltageEstimated, batteryNominalVoltage: 72, batteryIsEstimated: true,
         vehicleRangeKm: nil, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.92,
         speedHistory: [15, 24, 33, 39, 43, 41.8],
-        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+        vehicleGear: VehicleGearReading.fromNinebotRaw(2)
     )
     let extremeSnap = TelemetrySnapshot(
         speedKmh: 108.4, maxSpeedKmh: 112.0, avgSpeedKmh: 68.5, tripDistanceKm: 28.90,
@@ -1486,7 +1722,8 @@ if let reviewDir = parseArg("--dump-review") {
         vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.72,
         speedHistory: [54, 68, 82, 94, 102, 106, 108.4],
         timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 120,
-        tirePressure: .samplePreview
+        tirePressure: .samplePreview,
+        vehicleGear: VehicleGearReading.fromNinebotRaw(5)
     )
     var navTpmsSnap = bleTpmsSnap
     navTpmsSnap.navigation = demoNav
@@ -1533,6 +1770,137 @@ if let reviewDir = parseArg("--dump-review") {
             try sheetJPG.write(to: sheetURL)
             print("Wrote review sheet \(sheetURL.path) (\(sheetJPG.count) bytes, 9 tiles)")
         }
+    }
+    exit(0)
+}
+
+if let gearSeqDir = parseArg("--dump-gear-seq") {
+    let renderer = DashboardRenderer()
+    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "gearshift") ?? .gearShift
+    let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
+    try FileManager.default.createDirectory(atPath: gearSeqDir, withIntermediateDirectories: true)
+
+    let t0 = 1_700_002_000.0
+    var base = TelemetrySnapshot(
+        speedKmh: 52.0, maxSpeedKmh: 72.0, avgSpeedKmh: 38.4, tripDistanceKm: 14.2,
+        tripDurationSec: 1120, altitudeMeters: 42, headingDegrees: 118, gpsAccuracyMeters: 3.0,
+        hasGPSFix: true, longitudinalG: 0.36,
+        telemetrySource: .vehicleBLE, vehiclePowerWatts: 1860, peakPowerWatts: 3120,
+        peakRegenWatts: -640, vehicleBatteryPercent: 84, vehicleBatteryVoltage: 78.8,
+        batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+        vehicleRangeKm: 56.0, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.85,
+        speedHistory: [24, 30, 38, 44, 48, 51, 52],
+        timestamp: Date(timeIntervalSince1970: t0), isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+        tirePressure: .samplePreview,
+        vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+    )
+
+    // Warm up on D (raw=2)
+    _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    var curTime = t0
+    let stepDt = 1.0 / 30.0
+    for _ in 0..<10 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    }
+
+    var tiles: [(title: String, image: CGImage, covered: Bool)] = []
+    func saveFrame(_ slug: String, _ title: String, _ snap: TelemetrySnapshot) throws {
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: screen),
+              let cg = renderer.makeCGImage(from: pb),
+              let jpg = renderer.encodeJPEG(from: cg, quality: 0.92) else {
+            fputs("Failed to render gear seq frame \(slug)\n", stderr)
+            exit(1)
+        }
+        let outURL = URL(fileURLWithPath: gearSeqDir).appendingPathComponent("\(theme.rawValue)_\(slug).jpg")
+        try jpg.write(to: outURL)
+        tiles.append((title, cg, true))
+    }
+
+    // Tile 1: Steady D (Cyan) before shift
+    try saveFrame("01_steady_D", "1. 稳态 D 档 · 极电青蓝", base)
+
+    // Trigger upshift D -> S (Blazing Flame)
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+    base.speedKmh = 60.0
+    base.vehiclePowerWatts = 2480
+    let shiftCheckpoints: [(Int, String, String)] = [
+        (3,  "02_D_to_S_010s", "2. D→S t=0.10s · 巨字爆发 + 光刃"),
+        (8,  "03_D_to_S_027s", "3. D→S t=0.27s · 全屏冲击波展开变色"),
+        (15, "04_D_to_S_050s", "4. D→S t=0.50s · 冲击波抵边全屏变色"),
+        (23, "05_D_to_S_077s", "5. D→S t=0.77s · 巨字放大消散"),
+        (36, "06_steady_S",    "6. 稳态 S 档 · 炽焰赤橙锁定")
+    ]
+    var frameIdx = 0
+    for (targetF, slug, title) in shiftCheckpoints {
+        while frameIdx < targetF {
+            frameIdx += 1
+            curTime += stepDt
+            base.timestamp = Date(timeIntervalSince1970: curTime)
+            if frameIdx == targetF {
+                try saveFrame(slug, title, base)
+            } else {
+                _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+            }
+        }
+    }
+
+    // Trigger upshift S -> X1 (Plasma Violet) & capture mid-expansion
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(5)
+    base.speedKmh = 68.0
+    base.vehiclePowerWatts = 3100
+    for f in 1...10 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        if f == 10 {
+            try saveFrame("07_S_to_X1_033s", "7. S→X1 t=0.33s · 霓虹幻紫波前展开", base)
+        } else {
+            _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+        }
+    }
+    for _ in 11...40 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    }
+
+    // Trigger upshift X1 -> X2 (Molten Gold) & capture mid-expansion
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(6)
+    for f in 1...9 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        if f == 9 {
+            try saveFrame("08_X1_to_X2_030s", "8. X1→X2 t=0.30s · 鎏金红莲展开", base)
+        } else {
+            _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+        }
+    }
+    for _ in 10...40 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    }
+
+    // Trigger downshift X2 -> E (Quantum Emerald) & capture mid-expansion
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(1)
+    base.speedKmh = 28.0
+    base.vehiclePowerWatts = 520
+    for f in 1...9 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        if f == 9 {
+            try saveFrame("09_X2_to_E_030s", "9. X2→E t=0.30s · 降档箭头 + 翠绿展开", base)
+        } else {
+            _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+        }
+    }
+
+    if let sheetCG = composeReviewContactSheet(theme: theme, tiles: tiles),
+       let sheetJPG = renderer.encodeJPEG(from: sheetCG, quality: 0.92) {
+        let sheetURL = URL(fileURLWithPath: gearSeqDir).appendingPathComponent("\(theme.rawValue)_shift_sheet.jpg")
+        try sheetJPG.write(to: sheetURL)
+        print("Wrote gear shift sequence sheet \(sheetURL.path) (\(sheetJPG.count) bytes, 9 frames)")
     }
     exit(0)
 }
@@ -1671,13 +2039,19 @@ if let statesDir = parseArg("--dump-states") {
                 let sampleGcj = route.steps.dropFirst().first?.polyline.first ?? route.origin
                 let nextGcj = route.steps.dropFirst().first?.polyline.dropFirst().first ?? route.destination
                 let bearing = GeoCoordMath.initialBearingDeg(from: sampleGcj, to: nextGcj)
-                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: DarkMapTileProcessor.gridStepPx)
-                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: DarkMapTileProcessor.tileSizePx)
-                guard let darkImg = DarkMapTileProcessor.decodeAndDarkStyle(pngData: png) else {
+                let isFullMap = theme.capabilities.usesFullScreenMap
+                let reqGrid = isFullMap ? DarkMapTileProcessor.fullScreenGridStepPx : DarkMapTileProcessor.gridStepPx
+                let reqSize = isFullMap ? DarkMapTileProcessor.fullScreenTileSizePx : DarkMapTileProcessor.tileSizePx
+                let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: reqGrid)
+                let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: reqSize)
+                let styledImg = (isFullMap && theme.isLightAppearance)
+                    ? DarkMapTileProcessor.decodeOriginalDaylight(pngData: png)
+                    : DarkMapTileProcessor.decodeAndDarkStyle(pngData: png)
+                guard let darkImg = styledImg else {
                     box.set(hud: nil, img: nil, failureReason: "staticmap_decode_failed")
                     return
                 }
-                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1)
+                let align = NavigationTileAlignment(zoom: cell.zoom, centerWorldPx: cell.centerWorldPx, token: 1, tileSizePx: reqSize)
                 let probeShift = GeoCoordMath.wgs84ToGcj02(sampleGcj)
                 let approxWgs = NavigationGeoPoint(
                     latitude: sampleGcj.latitude - (probeShift.latitude - sampleGcj.latitude),

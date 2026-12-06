@@ -109,6 +109,12 @@ ENUM_CASE_MAP = {
         "vehicleBLE": "VEHICLE_BLE",
         "externalController": "EXTERNAL_CONTROLLER",
     },
+    "VehicleGearSource": {
+        "none": "NONE",
+        "ninebotBLE": "NINEBOT_BLE",
+        "externalController": "EXTERNAL_CONTROLLER",
+        "demo": "DEMO",
+    },
     "BatterySourceKind": {
         "none": "NONE",
         "demo": "DEMO",
@@ -127,6 +133,7 @@ ENUM_CASE_MAP = {
     },
     "NavigationTravelMode": {
         "electrobike": "ELECTROBIKE",
+        "motorcycle": "MOTORCYCLE",
         "bicycling": "BICYCLING",
     },
     "NavigationManeuver": {
@@ -280,7 +287,6 @@ def validate_community_source(source: str, rel_path: str, meta: dict) -> None:
             )
 
     for forbidden, reason in (
-        ("drawImage(", "community v1 themes must be pure vector DashCanvas (no bitmap drawImage)"),
         ("drawSolidCard(", "Spec v3.2 frameless rule forbids web-style drawSolidCard"),
         ("drawGlassCard(", "Spec v3.2 frameless rule forbids web-style drawGlassCard"),
     ):
@@ -392,7 +398,15 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
     reactive = parse_bool(kv.get("reactive", "true"), True)
     navigation = parse_bool(kv.get("navigation", "true"), True)
     map_backdrop = parse_bool(kv.get("mapBackdrop", "true"), True)
+    full_screen_map = parse_bool(kv.get("fullScreenMap", "false"), False)
     continuous_dynamic = parse_bool(kv.get("continuousDynamic", "false"), False)
+    requires_ninebot_ble = parse_bool(kv.get("requiresNinebotBLE", "false"), False)
+    uses_gear = parse_bool(kv.get("usesGear", "false"), False)
+
+    if requires_ninebot_ble and (supports_all_brands or brands != ["ninebot"]):
+        raise ValueError(
+            f"{rel_label}: `requiresNinebotBLE: true` themes must declare `brands: ninebot` only (got brands={brands!r}, supportsAllBrands={supports_all_brands})"
+        )
 
     if (supports_all_brands or supports_all_screens or len(screens) > 1 or "zeeho" in brands) and not reactive:
         raise ValueError(
@@ -430,7 +444,10 @@ def parse_theme_metadata(source: str, filename: str, is_community_dir: bool = Fa
         "reactive": reactive,
         "navigation": navigation,
         "mapBackdrop": map_backdrop,
+        "fullScreenMap": full_screen_map,
         "continuousDynamic": continuous_dynamic,
+        "requiresNinebotBLE": requires_ninebot_ble,
+        "usesGear": uses_gear,
         "legacyAliases": aliases,
     }
     if is_community_dir:
@@ -498,8 +515,11 @@ def render_swift_theme_registry(themes: list[dict]) -> str:
         n_str = "true" if t["navigation"] else "false"
         m_str = "true" if t["mapBackdrop"] else "false"
         c_str = "true" if t["continuousDynamic"] else "false"
+        fs_str = "true" if t["fullScreenMap"] else "false"
+        rnb_str = "true" if t["requiresNinebotBLE"] else "false"
+        ug_str = "true" if t["usesGear"] else "false"
         lines.append(
-            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str})'
+            f'        case .{t["swiftCase"]}: return ThemeCapabilities(isReactiveLayout: {r_str}, supportsNavigation: {n_str}, usesMapBackdrop: {m_str}, isContinuousDynamic: {c_str}, usesFullScreenMap: {fs_str}, requiresNinebotBLE: {rnb_str}, usesGear: {ug_str})'
         )
     lines.extend([
         "        }",
@@ -681,8 +701,11 @@ def render_kotlin_core_registry(themes: list[dict]) -> str:
         n_str = "true" if t["navigation"] else "false"
         m_str = "true" if t["mapBackdrop"] else "false"
         c_str = "true" if t["continuousDynamic"] else "false"
+        fs_str = "true" if t["fullScreenMap"] else "false"
+        rnb_str = "true" if t["requiresNinebotBLE"] else "false"
+        ug_str = "true" if t["usesGear"] else "false"
         lines.append(
-            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str})'
+            f'            {t["kotlinCase"]} -> ThemeCapabilities(isReactiveLayout = {r_str}, supportsNavigation = {n_str}, usesMapBackdrop = {m_str}, isContinuousDynamic = {c_str}, usesFullScreenMap = {fs_str}, requiresNinebotBLE = {rnb_str}, usesGear = {ug_str})'
         )
     lines.extend([
         "        }",
@@ -1175,24 +1198,33 @@ def join_multiline_statements(lines: list[str]) -> list[tuple[str, str]]:
             continue
 
         indent = raw[: len(raw) - len(raw.lstrip())]
-        acc = stripped
+        parts = [stripped]
+        dp = db = 0
+        in_s = False
+        in_escape = False
+        in_comment = False
 
-        def needs_more(text: str) -> bool:
-            dp = db = 0
-            in_s = False
+        def scan_chunk(chunk: str) -> None:
+            nonlocal dp, db, in_s, in_escape, in_comment
+            if in_comment:
+                return
             k = 0
-            while k < len(text):
-                c = text[k]
+            n = len(chunk)
+            while k < n:
+                c = chunk[k]
                 if in_s:
-                    if c == "\\" and k + 1 < len(text):
-                        k += 1
+                    if in_escape:
+                        in_escape = False
+                    elif c == "\\":
+                        in_escape = True
                     elif c == '"':
                         in_s = False
                 else:
                     if c == '"':
                         in_s = True
-                    elif c == "/" and k + 1 < len(text) and text[k + 1] == "/":
-                        break
+                    elif c == "/" and k + 1 < n and chunk[k + 1] == "/":
+                        in_comment = True
+                        return
                     elif c == "(":
                         dp += 1
                     elif c == ")":
@@ -1202,29 +1234,37 @@ def join_multiline_statements(lines: list[str]) -> list[tuple[str, str]]:
                     elif c == "]":
                         db -= 1
                 k += 1
+
+        scan_chunk(stripped)
+        tail = stripped
+
+        def needs_more() -> bool:
             if dp > 0 or db > 0:
                 return True
-            t = text.rstrip()
-            if t.endswith((" ?", " :", "&&", "||", "+", "-", "*", "/")):
-                return True
-            return False
+            return tail.endswith((" ?", " :", "&&", "||", "+", "-", "*", "/"))
 
         while True:
-            if needs_more(acc) and i + 1 < len(lines):
+            if needs_more() and i + 1 < len(lines):
                 i += 1
                 nxt = lines[i].strip()
                 if nxt.startswith("//"):
                     continue
-                acc = acc + " " + nxt
+                parts.append(nxt)
+                scan_chunk(" " + nxt)
+                if nxt:
+                    tail = " " + nxt
                 continue
             if i + 1 < len(lines):
                 nxt = lines[i + 1].strip()
                 if nxt.startswith(("? ", ": ", "&& ", "|| ")):
                     i += 1
-                    acc = acc + " " + nxt
+                    parts.append(nxt)
+                    scan_chunk(" " + nxt)
+                    if nxt:
+                        tail = " " + nxt
                     continue
             break
-        merged.append((indent, acc))
+        merged.append((indent, " ".join(parts)))
         i += 1
     return merged
 
@@ -1266,6 +1306,8 @@ def transpile_swift_theme(source: str, filename: str) -> str:
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot",
         "import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource",
         "import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading",
+        "import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading",
+        "import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource",
         "import com.zyfzsi.ninebotdash.renderer.*",
         "",
     ])
@@ -1696,8 +1738,9 @@ def main() -> int:
                 os.remove(stale_path)
                 print(f"[sync_themes] removed stale {os.path.relpath(stale_path, ROOT)}")
 
-    # 4. Sync optional theme image resources if present
+    # 4. Sync optional theme image resources if present (and prune stale Android theme assets)
     synced_assets = 0
+    expected_assets: set[str] = set()
     if os.path.isdir(SRC_RES_DIR):
         for dirpath, _, filenames in os.walk(SRC_RES_DIR):
             rel_sub = os.path.relpath(dirpath, SRC_RES_DIR)
@@ -1708,6 +1751,7 @@ def main() -> int:
                 src_asset = os.path.join(dirpath, fname)
                 dst_dir = os.path.join(DST_ASSETS_DIR, sub_lower) if sub_lower else DST_ASSETS_DIR
                 dst_asset = os.path.join(dst_dir, fname)
+                expected_assets.add(os.path.normpath(dst_asset))
                 synced_assets += 1
                 if args.check:
                     if not os.path.exists(dst_asset):
@@ -1720,6 +1764,23 @@ def main() -> int:
                     os.makedirs(dst_dir, exist_ok=True)
                     shutil.copy2(src_asset, dst_asset)
                     print(f"[sync_themes] asset {os.path.relpath(src_asset, ROOT)} -> {os.path.relpath(dst_asset, ROOT)}")
+
+    if os.path.isdir(DST_ASSETS_DIR):
+        for dirpath, _, filenames in os.walk(DST_ASSETS_DIR, topdown=False):
+            for fname in sorted(filenames):
+                if not fname.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                    continue
+                full_dst = os.path.normpath(os.path.join(dirpath, fname))
+                if full_dst not in expected_assets:
+                    rel_stale = os.path.relpath(full_dst, ROOT)
+                    if args.check:
+                        drifted.append(f"stale:{rel_stale}")
+                    else:
+                        os.remove(full_dst)
+                        print(f"[sync_themes] removed stale asset {rel_stale}")
+            if os.path.normpath(dirpath) != os.path.normpath(DST_ASSETS_DIR) and not os.listdir(dirpath):
+                if not args.check:
+                    os.rmdir(dirpath)
 
     # 5. Keep Xcode project sources synchronized when generating
     xcodeproj_script = os.path.join(ROOT, "Tools", "generate_xcodeproj.py")

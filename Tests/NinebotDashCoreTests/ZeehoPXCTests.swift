@@ -43,7 +43,9 @@ final class ZeehoPXCTests: XCTestCase {
             dashboardConnected: true, maxScaleKmh: 80
         )
         for theme in DashboardTheme.allCases {
-            XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO 6.2\"")
+            if theme.capabilities.isReactiveLayout && theme.compatibility.supports(brand: .zeeho) {
+                XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO 6.2\"")
+            }
             let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: model.screenProfile)
             XCTAssertNotNil(pb, "\(theme.rawValue) failed to render at 1024x480")
             if let pb {
@@ -51,6 +53,7 @@ final class ZeehoPXCTests: XCTestCase {
                 XCTAssertEqual(CVPixelBufferGetHeight(pb), 480)
             }
         }
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: model), "gearshift is Ninebot BLE exclusive and must not support ZEEHO 6.2\"")
     }
 
     func testZeeho62MediaSizeNegotiation() {
@@ -69,6 +72,10 @@ final class ZeehoPXCTests: XCTestCase {
         XCTAssertEqual(
             ZeehoFrameSize.negotiateSixTwoInch(reported: ZeehoFrameSize(width: 2048, height: 968)),
             ZeehoFrameSize(width: 2048, height: 968)
+        )
+        XCTAssertEqual(
+            ZeehoFrameSize.negotiateSixTwoInch(reported: ZeehoFrameSize(width: 1600, height: 770)),
+            ZeehoFrameSize(width: 1600, height: 770)
         )
         XCTAssertNil(ZeehoFrameSize.negotiateSixTwoInch(reported: ZeehoFrameSize(width: 1023, height: 480)))
         XCTAssertNil(ZeehoFrameSize.negotiateSixTwoInch(reported: ZeehoFrameSize(width: 480, height: 1024)))
@@ -165,11 +172,16 @@ final class ZeehoPXCTests: XCTestCase {
 
     func testZeehoLoopbackHandshakeAndPullVideoFlow() throws {
         let identity = try ZeehoPXCIdentity.generate()
-        for (reportedH, expectedH) in [(480, 480), (488, 480), (484, 484)] {
+        for (reported, expected) in [
+            (ZeehoFrameSize(width: 1024, height: 480), ZeehoFrameSize(width: 1024, height: 480)),
+            (ZeehoFrameSize(width: 1024, height: 488), ZeehoFrameSize(width: 1024, height: 480)),
+            (ZeehoFrameSize(width: 1024, height: 484), ZeehoFrameSize(width: 1024, height: 484)),
+            (ZeehoFrameSize(width: 1600, height: 770), ZeehoFrameSize(width: 1600, height: 770))
+        ] {
             try runSimulatedInstrumentCase(
                 identity: identity,
-                reported: ZeehoFrameSize(width: 1024, height: reportedH),
-                expected: ZeehoFrameSize(width: 1024, height: expectedH)
+                reported: reported,
+                expected: expected
             )
         }
     }
@@ -438,6 +450,78 @@ final class ZeehoPXCTests: XCTestCase {
         }
         let collected = lock.withLock { frames }
         XCTAssertGreaterThanOrEqual(collected.count, 3)
+        XCTAssertTrue(collected[0].isKeyframe)
+        XCTAssertTrue(AnnexBConverter.containsNALType(7, in: collected[0].annexB))
+        XCTAssertTrue(AnnexBConverter.containsNALType(8, in: collected[0].annexB))
+    }
+
+    func testZeehoAE3FiveInchModelRenderAllThemesAndEncode60Fps() throws {
+        let model = NinebotDashboardModel.zeehoAE3FiveInch
+        XCTAssertEqual(model.brand, .zeeho)
+        XCTAssertEqual(model.screenSize, .sixTwoInch)
+        XCTAssertEqual(model.width, 1600)
+        XCTAssertEqual(model.height, 770)
+        XCTAssertEqual(model.codec, .h264ZeehoTCP)
+        XCTAssertEqual(model.defaultIP, "192.168.49.1")
+        XCTAssertEqual(model.recommendedFps, 30)
+        XCTAssertEqual(model.maxFps, 60)
+        XCTAssertEqual(model.availableFpsOptions, [12, 15, 20, 25, 30, 60])
+        XCTAssertEqual(DashScreenProfile.fromKey("zeehoae3"), .zeehoAE3FiveInch)
+        XCTAssertEqual(DashScreenProfile.fromKey("1600x770"), .zeehoAE3FiveInch)
+        XCTAssertEqual(model.screenProfile, .zeehoAE3FiveInch)
+
+        let renderer = DashboardRenderer()
+        let snap = TelemetrySnapshot(
+            speedKmh: 54.0, maxSpeedKmh: 76.0, avgSpeedKmh: 38.5,
+            tripDistanceKm: 11.2, tripDurationSec: 960,
+            longitudinalG: 0.2, telemetrySource: .gpsIMU,
+            batteryLevel: 0.82, timestamp: Date(), isSimulated: true,
+            dashboardConnected: true, maxScaleKmh: 80
+        )
+        var sampleBuffer: CVPixelBuffer?
+        for theme in DashboardTheme.allCases {
+            if theme.capabilities.isReactiveLayout && theme.compatibility.supports(brand: .zeeho) {
+                XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO AE3")
+            }
+            let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: model.screenProfile)
+            XCTAssertNotNil(pb, "\(theme.rawValue) failed to render at 1600x770")
+            if let pb {
+                XCTAssertEqual(CVPixelBufferGetWidth(pb), 1600)
+                XCTAssertEqual(CVPixelBufferGetHeight(pb), 770)
+                if sampleBuffer == nil { sampleBuffer = pb }
+            }
+        }
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: model), "gearshift is Ninebot BLE exclusive and must not support ZEEHO AE3")
+
+        let pb = try XCTUnwrap(sampleBuffer)
+        var frames: [EncodedH264Frame] = []
+        let lock = NSLock()
+        let encoder = try NinebotH264Encoder(
+            width: 1600,
+            height: 770,
+            fps: 60,
+            bitrate: 15_000_000,
+            fullRangeYUV: true,
+            prioritizeSpeed: true,
+            keyframeIntervalSec: 1.0
+        ) { res in
+            if case .success(let f) = res {
+                lock.withLock { frames.append(f) }
+            }
+        }
+        defer { encoder.invalidate() }
+
+        for idx in 0..<2 {
+            try encoder.encode(
+                pb,
+                pts: CMTime(value: CMTimeValue(idx), timescale: 60),
+                forceKeyframe: idx == 0,
+                frameDurationSec: nil
+            )
+            encoder.flush()
+        }
+        let collected = lock.withLock { frames }
+        XCTAssertGreaterThanOrEqual(collected.count, 2)
         XCTAssertTrue(collected[0].isKeyframe)
         XCTAssertTrue(AnnexBConverter.containsNALType(7, in: collected[0].annexB))
         XCTAssertTrue(AnnexBConverter.containsNALType(8, in: collected[0].annexB))

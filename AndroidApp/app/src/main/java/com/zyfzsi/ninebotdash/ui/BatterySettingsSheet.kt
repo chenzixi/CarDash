@@ -123,29 +123,43 @@ fun BatterySettingsSheet(
             DashCard {
                 Text("当前生效电量", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
-                Text(
-                    state.resolvedBattery.summaryText,
-                    color = if (state.resolvedBattery.hasAnyData) DashColors.Cyan else DashColors.TextSecondary,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 15.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Spacer(Modifier.height(4.dp))
-                val subtitle = when {
-                    state.resolvedBattery.sourceKind == BatterySourceKind.SMART_BMS ->
-                        "蓝牙 BMS / 计量模块直连真电量（${state.resolvedBattery.bmsProtocolLabel ?: bmsCfg.kind.displayName}）"
-                    state.bleTelemetry.activeVoltageSourceDesc != null ->
-                        "已读取车机实时电压"
-                    state.bleState.isConnected ->
-                        "车机已连接，正在等待电压数据…"
-                    bmsCfg.enabled ->
-                        "蓝牙 BMS / 计量模块状态：${state.bmsState.statusText}"
-                    cfg.xiaohaEnabled ->
-                        "未连车机蓝牙，正按每 ${cfg.xiaohaScanIntervalSec.toInt()} 秒扫描小哈电量"
-                    else ->
-                        "未连车机蓝牙且未开启独立电量源，仪表将显示无电量（--）"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        state.resolvedBattery.summaryText,
+                        color = if (state.resolvedBattery.hasAnyData) DashColors.Cyan else DashColors.TextSecondary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    if (state.resolvedBattery.isEstimated) {
+                        Pill("估算", DashColors.Amber)
+                    }
                 }
-                Text(subtitle, color = DashColors.TextSecondary, fontSize = 11.5.sp)
+                Spacer(Modifier.height(4.dp))
+                val (subtitle, subtitleColor) = when {
+                    state.resolvedBattery.sourceKind == BatterySourceKind.SMART_BMS -> {
+                        val proto = state.resolvedBattery.bmsProtocolLabel ?: bmsCfg.kind.displayName
+                        if (state.resolvedBattery.isEstimated) {
+                            "已改用 App 能量积分估算电量（$proto，保留 BMS 电压/电流/单体）" to DashColors.Amber
+                        } else {
+                            "蓝牙 BMS / 计量模块直连真电量（$proto）" to DashColors.TextSecondary
+                        }
+                    }
+                    state.bleTelemetry.activeVoltageSourceDesc != null ->
+                        "已读取车机实时电压" to DashColors.TextSecondary
+                    state.bleState.isConnected ->
+                        "车机已连接，正在等待电压数据…" to DashColors.TextSecondary
+                    bmsCfg.enabled ->
+                        "蓝牙 BMS / 计量模块状态：${state.bmsState.statusText}" to DashColors.TextSecondary
+                    cfg.xiaohaEnabled ->
+                        "未连车机蓝牙，正按每 ${cfg.xiaohaScanIntervalSec.toInt()} 秒扫描小哈电量" to DashColors.TextSecondary
+                    else ->
+                        "未连车机蓝牙且未开启独立电量源，仪表将显示无电量（--）" to DashColors.TextSecondary
+                }
+                Text(subtitle, color = subtitleColor, fontSize = 11.5.sp)
                 state.latestXiaohaReading?.let { xh ->
                     Spacer(Modifier.height(4.dp))
                     Text(
@@ -156,14 +170,14 @@ fun BatterySettingsSheet(
                 }
             }
 
-            // Bluetooth Smart BMS & metering module section (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao)
+            // Bluetooth Smart BMS & metering module section (JK / JBD / ANT / Daly / TianPower / Yanyang / Lanbao / LuXing)
             DashCard {
                 Text("蓝牙 BMS / 计量模块（独立通道 · 仅只读）", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("启用蓝牙 BMS / 计量模块直连", color = Color.White, fontSize = 14.sp)
-                        Text("极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝计量板", color = DashColors.TextSecondary, fontSize = 11.5.sp)
+                        Text("极空 / 嘉佰达 / 蚂蚁 / 达锂 / 天邦达 / 彦阳 / 蓝宝 / 陆行电量计", color = DashColors.TextSecondary, fontSize = 11.5.sp)
                     }
                     Switch(
                         checked = bmsCfg.enabled,
@@ -179,8 +193,7 @@ fun BatterySettingsSheet(
                         options = listOf(
                             BMSKind.AUTO to "自动★",
                             BMSKind.JIKONG to "极空",
-                            BMSKind.JBD to "嘉佰达",
-                            BMSKind.ANT to "蚂蚁"
+                            BMSKind.JBD to "嘉佰达"
                         ),
                         selected = bmsCfg.kind,
                         onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
@@ -188,10 +201,19 @@ fun BatterySettingsSheet(
                     Spacer(Modifier.height(4.dp))
                     BatteryChipRow(
                         options = listOf(
+                            BMSKind.ANT to "蚂蚁",
                             BMSKind.DALY to "达锂",
-                            BMSKind.TIANPOWER to "天邦达",
+                            BMSKind.TIANPOWER to "天邦达"
+                        ),
+                        selected = bmsCfg.kind,
+                        onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    BatteryChipRow(
+                        options = listOf(
                             BMSKind.YANYANG to "彦阳",
-                            BMSKind.LANBAO to "蓝宝"
+                            BMSKind.LANBAO to "蓝宝",
+                            BMSKind.LUXING to "陆行"
                         ),
                         selected = bmsCfg.kind,
                         onSelect = { onUpdateBmsConfig(bmsCfg.copy(kind = it)) }
@@ -344,6 +366,36 @@ fun BatterySettingsSheet(
                         )
                     }
 
+                    Spacer(Modifier.height(4.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("用 App 能量积分估算电量", color = Color.White, fontSize = 13.sp)
+                            Text(
+                                "仅适合 BMS 电量靠电压查表易跳变时开启（如铁锂平台区）；保留 BMS 单体/温度/电流，库仑计型 BMS 请保持关闭",
+                                color = DashColors.TextSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                        Switch(
+                            checked = cfg.preferIntegratedSOC,
+                            onCheckedChange = { onUpdateSettings(cfg.copy(preferIntegratedSOC = it), false) }
+                        )
+                    }
+                    if (cfg.preferIntegratedSOC) {
+                        val capLabel = if (abs(cfg.batteryCapacityAh.roundToInt().toDouble() - cfg.batteryCapacityAh) < 0.05) {
+                            "${cfg.batteryCapacityAh.roundToInt()}"
+                        } else {
+                            String.format(Locale.US, "%.1f", cfg.batteryCapacityAh)
+                        }
+                        Text(
+                            "当前估算参数：${cfg.voltagePlatform.displayName} · ${cfg.batteryChemistry.displayName} · ${capLabel}Ah（可在下方调整）",
+                            color = DashColors.Amber,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+
                     if (state.bmsState.isConnected && state.bmsTelemetry.hasValidBatteryData) {
                         val t = state.bmsTelemetry
                         Spacer(Modifier.height(8.dp))
@@ -360,11 +412,12 @@ fun BatterySettingsSheet(
                                     fontSize = 11.5.sp
                                 )
                                 val soc = t.socPercent?.let { "$it%" } ?: "--"
+                                val socLabel = if (cfg.preferIntegratedSOC && state.resolvedBattery.isEstimated) "BMS原始" else "电量"
                                 val volt = t.packVoltageVolts?.let { String.format(Locale.US, "%.2fV", it) } ?: "--"
                                 val cur = t.currentAmps?.let { String.format(Locale.US, "%+.1fA", it) } ?: "--"
                                 val pwr = TelemetrySnapshot.formatPower(t.dischargePowerWatts)
                                 Text(
-                                    "电量 $soc | 总压 $volt | 电流 $cur | 功率 $pwr",
+                                    "$socLabel $soc | 总压 $volt | 电流 $cur | 功率 $pwr",
                                     color = DashColors.Green,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace
@@ -392,13 +445,13 @@ fun BatterySettingsSheet(
                                 }
                                 val extra = buildList {
                                     t.temperaturesC.maxOrNull()?.let {
-                                        val label = if (t.detectedKind == BMSKind.LANBAO) "温度" else "电芯"
+                                        val label = if (t.detectedKind == BMSKind.LANBAO || t.detectedKind == BMSKind.LUXING) "温度" else "电芯"
                                         add(String.format(Locale.US, "%s %.1f°C", label, it))
                                     }
                                     t.mosfetTempC?.let { add(String.format(Locale.US, "MOS %.1f°C", it)) }
                                     if (t.faultSummary != null) {
                                         add("告警：${t.faultSummary}")
-                                    } else if (t.detectedKind != BMSKind.LANBAO) {
+                                    } else if (t.detectedKind != BMSKind.LANBAO && t.detectedKind != BMSKind.LUXING) {
                                         add("保护状态正常")
                                     }
                                 }
@@ -478,7 +531,7 @@ fun BatterySettingsSheet(
                 Text("无原厂电量显示：实时电压估算电量", color = DashColors.Cyan, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "车辆无原厂电量显示（始终为 0%）时，自动读取实车电压并在仪表显示；自动识别 48V / 60V / 72V 平台（亦可手动指定），结合电池容量智能估算平滑电量。",
+                    "车辆无原厂电量显示（始终为 0%）时，自动读取实车电压并在仪表显示；自动识别 48V / 60V / 72V 平台（亦可手动指定），结合电池容量智能估算平滑电量。若在上方 BMS 中开启「用 App 能量积分估算电量」，也会使用这里的平台、类型与容量参数。",
                     color = DashColors.TextSecondary,
                     fontSize = 11.5.sp,
                     lineHeight = 16.sp
@@ -559,9 +612,8 @@ fun BatterySettingsSheet(
     }
 
     if (showBmsPicker) {
-        val allDevices = state.discoveredBmsDevices
-        val matchedDevices = allDevices.filter { BMSDriverRegistry.inferKind(it) != null }
-        val visibleDevices = if (showAllBmsDevices || matchedDevices.isEmpty()) allDevices else matchedDevices
+        val allDevices = state.bmsScanSnapshot.devices
+        val visibleDevices = if (showAllBmsDevices) allDevices else state.bmsScanSnapshot.matchingDevices
         AlertDialog(
             onDismissRequest = {
                 onStopBmsScan()
@@ -578,7 +630,14 @@ fun BatterySettingsSheet(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text("正在搜索附近蓝牙 BMS / 计量模块…", fontSize = 12.5.sp)
+                            Text(
+                                if (allDevices.isEmpty()) {
+                                    "正在搜索附近蓝牙 BMS / 计量模块…"
+                                } else {
+                                    "尚未识别到 BMS，可打开上方「显示全部 BLE 设备」查看。"
+                                },
+                                fontSize = 12.5.sp
+                            )
                         }
                     } else {
                         Column(
@@ -620,7 +679,11 @@ fun BatterySettingsSheet(
                                             Text(dev.id, fontSize = 10.5.sp, color = DashColors.TextSecondary, fontFamily = FontFamily.Monospace)
                                         }
                                         Text(
-                                            if (dev.rssi == 0) "已连" else "${dev.rssi}dBm",
+                                            when (dev.rssi) {
+                                                0 -> "已连"
+                                                127 -> "—"
+                                                else -> "${dev.rssi}dBm"
+                                            },
                                             fontSize = 11.sp,
                                             color = DashColors.Cyan
                                         )
@@ -648,7 +711,10 @@ fun BatterySettingsSheet(
             },
             title = { Text("扫描并绑定小哈锂电", fontWeight = FontWeight.Bold) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (state.discoveredXiaohaReadings.isEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)

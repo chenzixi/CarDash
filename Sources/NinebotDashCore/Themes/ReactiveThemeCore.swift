@@ -81,6 +81,7 @@ public struct DashReactiveSignals: Equatable, Sendable {
     public let hasRange: Bool
     public let hasVoltage: Bool
     public let hasTirePressure: Bool
+    public let hasVehicleGear: Bool
 }
 
 public func isNavigationSessionActive(_ nav: NavigationHUDState?) -> Bool {
@@ -108,7 +109,8 @@ public func evaluateReactiveSignals(
         hasVehicleBattery: bat.hasData,
         hasRange: s.vehicleRangeKm != nil,
         hasVoltage: bat.voltageText != nil,
-        hasTirePressure: s.tirePressure.hasSamples
+        hasTirePressure: s.tirePressure.hasSamples,
+        hasVehicleGear: s.vehicleGear.hasData
     )
 }
 
@@ -127,6 +129,16 @@ public final class ReactiveThemeState {
     public var bleMix: Double = 0.0
     public var batteryMix: Double = 0.0
     public var tireMix: Double = 0.0
+    public var gearMix: Double = 0.0
+
+    // Gear-shift animation bus (dt-decoupled, ready for slide/pop/glow/color-morph theme effects)
+    public var activeGearLabel: String = ""
+    public var activeGearRaw: Int = -99
+    public var previousGearLabel: String = ""
+    public var gearShiftDirection: Int = 0
+    public var gearShiftElapsedSec: Double = 99.0
+    public var gearShiftProgress: Double = 1.0
+    public var gearShiftPulse: Double = 0.0
 
     // Normalized continuous telemetry channels [0.0 ... 1.0]
     public var speedFrac: Double = 0.0
@@ -154,6 +166,27 @@ public final class ReactiveThemeState {
     public var lastValidPowerWatts: Double = 0.0
     public var lastActiveNav: NavigationHUDState = NavigationHUDState()
     public var lastValidTires: TirePressureReading = TirePressureReading()
+    public var lastValidGear: VehicleGearReading = VehicleGearReading()
+
+    // Dedicated Live2D animation bus for FireflyTheme
+    public var fireflyFX: FireflyFXState = FireflyFXState()
+
+    // Per-renderer damped power/G dial & mechanical virtual-gear tachometer kinematics
+    public var powerDialWattsSmooth: Double = 0.0
+    public var powerDialGSmooth: Double = 0.0
+    public var powerDialNeedleFrac: Double = 0.0
+    public var powerDialShiftReset: Bool = false
+    public var powerDialGearHoldSec: Double = 99.0
+    public var powerDialRegenActive: Bool = false
+    public var virtualPowerGear: Int = 1
+
+    // 3-Tier Sliding Rheostat (0-25 / 25-50 / 50+ km/h or sustained peak power) channels
+    public var rheoActiveTier: Int = 1
+    public var rheoPeakHoldSec: Double = 0.0
+    public var rheoW1: Double = 1.0
+    public var rheoW2: Double = 0.0
+    public var rheoW3: Double = 0.0
+    public var rheoSliderPos: Double = 0.0
 
     public init() {}
 }
@@ -183,6 +216,7 @@ public struct DashThemeContext {
     public let battery: BatteryPresentation
     public let effectiveNav: NavigationHUDState
     public let effectiveTires: TirePressureReading
+    public let effectiveGear: VehicleGearReading
     public let fx: ReactiveThemeState
     public let now: Double
 }
@@ -229,12 +263,16 @@ public func beginReactiveThemeFrame(
     if sig.hasTirePressure {
         state.lastValidTires = s.tirePressure
     }
+    if sig.hasVehicleGear {
+        state.lastValidGear = s.vehicleGear
+    }
 
     let targetNav = sig.isNavActive ? 1.0 : 0.0
     let targetPower = sig.hasPower ? 1.0 : 0.0
     let targetBLE = sig.hasBLEMode ? 1.0 : 0.0
     let targetBatMix = sig.hasVehicleBattery ? 1.0 : 0.0
     let targetTireMix = sig.hasTirePressure ? 1.0 : 0.0
+    let targetGearMix = sig.hasVehicleGear ? 1.0 : 0.0
 
     let maxScale = dMax(40.0, s.maxScaleKmh)
     let speed = dMax(0.0, s.speedKmh)
@@ -287,6 +325,20 @@ public func beginReactiveThemeFrame(
         state.bleMix = targetBLE
         state.batteryMix = targetBatMix
         state.tireMix = targetTireMix
+        state.gearMix = targetGearMix
+        if sig.hasVehicleGear {
+            state.activeGearLabel = s.vehicleGear.label
+            state.activeGearRaw = s.vehicleGear.rawValue ?? -99
+            state.previousGearLabel = s.vehicleGear.label
+        } else {
+            state.activeGearLabel = ""
+            state.activeGearRaw = -99
+            state.previousGearLabel = ""
+        }
+        state.gearShiftDirection = 0
+        state.gearShiftElapsedSec = 99.0
+        state.gearShiftProgress = 1.0
+        state.gearShiftPulse = 0.0
         state.speedFrac = targetSpeed
         state.loadOutFrac = targetOut
         state.loadRegenFrac = targetReg
@@ -304,12 +356,90 @@ public func beginReactiveThemeFrame(
         state.rollOffset = 0.0
         state.lastHeading = headingNorm
         state.warpSurge = targetSurge
+        let snapWatts = s.vehiclePowerWatts ?? 0.0
+        state.powerDialWattsSmooth = snapWatts
+        state.powerDialGSmooth = gRaw
+        state.powerDialShiftReset = false
+        state.powerDialGearHoldSec = 99.0
+        if sig.hasPower {
+            if snapWatts < -60.0 {
+                state.powerDialRegenActive = true
+                state.virtualPowerGear = 1
+                state.powerDialNeedleFrac = 0.0
+            } else {
+                state.powerDialRegenActive = false
+                let snapDriveWatts = dMax(0.0, snapWatts)
+                let snapGear = iMax(1, floorInt(snapDriveWatts / 1000.0) + 1)
+                state.virtualPowerGear = snapGear
+                let snapFloor = toDouble(snapGear - 1) * 1000.0
+                state.powerDialNeedleFrac = dClamp((snapDriveWatts - snapFloor) / 1000.0, 0.0, 1.0)
+            }
+        } else {
+            state.powerDialRegenActive = false
+            state.virtualPowerGear = 1
+            state.powerDialNeedleFrac = dClamp(dAbs(gRaw), 0.0, 1.0)
+        }
+
+        let liveWattsSnap = s.vehiclePowerWatts ?? 0.0
+        let isPeakSnap = (sig.hasPower && (targetOut >= 0.84 || liveWattsSnap >= 2200.0)) || (!sig.hasPower && gPos >= 0.78)
+        state.rheoPeakHoldSec = isPeakSnap ? 0.65 : 0.0
+        let snapTier = (speed >= 50.0 || isPeakSnap) ? 3 : (speed >= 25.0 ? 2 : 1)
+        state.rheoActiveTier = snapTier
+        state.rheoW1 = snapTier == 1 ? 1.0 : 0.0
+        state.rheoW2 = snapTier == 2 ? 1.0 : 0.0
+        state.rheoW3 = snapTier == 3 ? 1.0 : 0.0
+        var snapSlider = speed < 25.0 ? ((speed / 25.0) / 3.0) : (speed < 50.0 ? ((1.0 + (speed - 25.0) / 25.0) / 3.0) : ((2.0 + dClamp((speed - 50.0) / 25.0, 0.0, 1.0)) / 3.0))
+        if snapTier == 3 && speed < 50.0 {
+            snapSlider = dMax(snapSlider, 0.70 + 0.30 * targetOut)
+        }
+        state.rheoSliderPos = dClamp(snapSlider, 0.0, 1.0)
     } else {
         state.navMix = reactiveExpEase(state.navMix, targetNav, dt, 0.20)
         state.powerMix = reactiveExpEase(state.powerMix, targetPower, dt, 0.18)
         state.bleMix = reactiveExpEase(state.bleMix, targetBLE, dt, 0.20)
         state.batteryMix = reactiveExpEase(state.batteryMix, targetBatMix, dt, 0.22)
         state.tireMix = reactiveExpEase(state.tireMix, targetTireMix, dt, 0.20)
+        state.gearMix = reactiveExpEase(state.gearMix, targetGearMix, dt, 0.18)
+        if sig.hasVehicleGear {
+            let curGearLabel = s.vehicleGear.label
+            let curGearRaw = s.vehicleGear.rawValue ?? -99
+            if strLen(state.activeGearLabel) > 0 && (curGearLabel != state.activeGearLabel || curGearRaw != state.activeGearRaw) {
+                state.previousGearLabel = state.activeGearLabel
+                if state.activeGearRaw != -99 && curGearRaw != -99 && curGearRaw != state.activeGearRaw {
+                    state.gearShiftDirection = curGearRaw > state.activeGearRaw ? 1 : -1
+                } else {
+                    state.gearShiftDirection = 1
+                }
+                state.activeGearLabel = curGearLabel
+                state.activeGearRaw = curGearRaw
+                state.gearShiftElapsedSec = 0.0
+                state.gearShiftProgress = 0.0
+                state.gearShiftPulse = 1.0
+            } else if strLen(state.activeGearLabel) == 0 {
+                state.activeGearLabel = curGearLabel
+                state.activeGearRaw = curGearRaw
+                state.previousGearLabel = curGearLabel
+            }
+            state.gearShiftElapsedSec = dMin(99.0, state.gearShiftElapsedSec + dt)
+            state.gearShiftProgress = dClamp(state.gearShiftElapsedSec / 0.55, 0.0, 1.0)
+            state.gearShiftPulse = reactiveExpEase(state.gearShiftPulse, 0.0, dt, 0.22)
+            if state.gearShiftPulse < 0.005 {
+                state.gearShiftPulse = 0.0
+            }
+        } else {
+            state.gearShiftElapsedSec = dMin(99.0, state.gearShiftElapsedSec + dt)
+            state.gearShiftProgress = dClamp(state.gearShiftElapsedSec / 0.55, 0.0, 1.0)
+            state.gearShiftPulse = reactiveExpEase(state.gearShiftPulse, 0.0, dt, 0.22)
+            if state.gearShiftPulse < 0.005 {
+                state.gearShiftPulse = 0.0
+            }
+            if state.gearMix < 0.01 {
+                state.activeGearLabel = ""
+                state.activeGearRaw = -99
+                state.previousGearLabel = ""
+                state.gearShiftDirection = 0
+            }
+        }
         state.speedFrac = reactiveExpEase(state.speedFrac, targetSpeed, dt, targetSpeed >= state.speedFrac ? 0.055 : 0.14)
         state.loadOutFrac = reactiveExpEase(state.loadOutFrac, targetOut, dt, targetOut >= state.loadOutFrac ? 0.045 : 0.15)
         state.loadRegenFrac = reactiveExpEase(state.loadRegenFrac, targetReg, dt, targetReg >= state.loadRegenFrac ? 0.050 : 0.16)
@@ -351,10 +481,164 @@ public func beginReactiveThemeFrame(
         }
         state.lastHeading = headingNorm
         state.ambientPhase = dRem(state.ambientPhase + dt * (0.65 + targetOut * 1.85), 1.0)
+        state.powerDialGSmooth = reactiveExpEase(state.powerDialGSmooth, gRaw, dt, 0.22)
+        state.powerDialGearHoldSec = dMin(99.0, state.powerDialGearHoldSec + dt)
+        if let liveWatts = s.vehiclePowerWatts {
+            if state.powerMix < 0.05 {
+                state.powerDialWattsSmooth = liveWatts
+                state.powerDialShiftReset = false
+                state.powerDialGearHoldSec = 99.0
+                state.powerDialRegenActive = liveWatts < -60.0
+                let initDriveW = dMax(0.0, liveWatts)
+                state.virtualPowerGear = liveWatts <= 0.0 ? 1 : iMax(1, floorInt(initDriveW / 1000.0) + 1)
+            } else {
+                let wattsTau = liveWatts >= state.powerDialWattsSmooth ? 0.22 : 0.26
+                state.powerDialWattsSmooth = reactiveExpEase(state.powerDialWattsSmooth, liveWatts, dt, wattsTau)
+                if state.powerDialRegenActive {
+                    if liveWatts > -20.0 && state.powerDialWattsSmooth > -20.0 {
+                        state.powerDialRegenActive = false
+                    }
+                } else {
+                    if liveWatts < -60.0 && state.powerDialWattsSmooth < -45.0 {
+                        state.powerDialRegenActive = true
+                    }
+                }
+
+                if liveWatts <= 25.0 || state.powerDialWattsSmooth <= 15.0 {
+                    // Throttle closed / coasting / regenerative braking: return needle calmly to 0 without fake downshift rev-ups
+                    state.powerDialShiftReset = false
+                    let coastDrop = state.powerDialNeedleFrac * (1.0 - dExp(-dt / 0.16))
+                    let stepZero = dMin(0.20, dMax(1.8 * dt, coastDrop))
+                    state.powerDialNeedleFrac = dMax(0.0, state.powerDialNeedleFrac - stepZero)
+                    if state.powerDialNeedleFrac <= 0.05 {
+                        state.virtualPowerGear = 1
+                        state.powerDialGearHoldSec = 99.0
+                    }
+                } else {
+                    let wattsStep = 1000.0
+                    let hystWatts = 65.0
+                    let smoothDriveW = dMax(0.0, state.powerDialWattsSmooth)
+                    let prevGear = iMax(1, state.virtualPowerGear)
+                    let rawGear = iMax(1, floorInt(smoothDriveW / wattsStep) + 1)
+
+                    if !state.powerDialShiftReset {
+                        if state.powerDialNeedleFrac <= 0.04 && prevGear == 1 && rawGear > 1 && state.powerDialGearHoldSec >= 0.45 {
+                            // Launching directly from 0 stop pin: engage target gear cleanly and climb smoothly from 0
+                            state.virtualPowerGear = rawGear
+                            state.powerDialGearHoldSec = 0.0
+                        } else if rawGear > prevGear && smoothDriveW >= toDouble(prevGear) * wattsStep + hystWatts && state.powerDialGearHoldSec >= 0.50 {
+                            if state.powerDialNeedleFrac >= 0.74 || state.powerDialGearHoldSec >= 0.90 {
+                                state.virtualPowerGear = rawGear
+                                state.powerDialGearHoldSec = 0.0
+                                if state.powerDialNeedleFrac > 0.06 {
+                                    state.powerDialShiftReset = true
+                                }
+                            }
+                        } else if rawGear < prevGear && smoothDriveW < toDouble(prevGear - 1) * wattsStep - hystWatts && state.powerDialGearHoldSec >= 0.55 {
+                            state.virtualPowerGear = rawGear
+                            state.powerDialGearHoldSec = 0.0
+                            if state.powerDialNeedleFrac > 0.06 {
+                                state.powerDialShiftReset = true
+                            }
+                        }
+                    }
+
+                    if state.powerDialShiftReset {
+                        // Fast mechanical return-spring whip back to dial head (0), strictly counter-clockwise (<50 deg/frame -> zero 360 illusion)
+                        let springDrop = state.powerDialNeedleFrac * (1.0 - dExp(-dt / 0.042))
+                        let stepBack = dMin(0.22, dMax(5.2 * dt, springDrop))
+                        state.powerDialNeedleFrac = dMax(0.0, state.powerDialNeedleFrac - stepBack)
+                        if state.powerDialNeedleFrac <= 0.025 {
+                            state.powerDialNeedleFrac = 0.0
+                            state.powerDialShiftReset = false
+                        }
+                    } else {
+                        let activeGear = iMax(1, state.virtualPowerGear)
+                        let gearFloor = toDouble(activeGear - 1) * wattsStep
+                        let targetNeedle = dClamp((smoothDriveW - gearFloor) / wattsStep, 0.0, 1.0)
+                        if targetNeedle >= state.powerDialNeedleFrac {
+                            if rawGear > activeGear {
+                                // Pulling briskly into upper shift zone before snapping back to 0
+                                let pullUp = (1.0 - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.16))
+                                let pullStep = dMin(0.11, dMin(2.6 * dt, dMax(0.9 * dt, pullUp)))
+                                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + pullStep, 0.0, 1.0)
+                            } else {
+                                // Smooth oil-damped mechanical climb from dial head toward reading
+                                let easedUp = (targetNeedle - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.36))
+                                let riseStep = dMin(0.065, dMin(1.40 * dt, easedUp))
+                                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + riseStep, 0.0, 1.0)
+                            }
+                        } else {
+                            let easedDown = (state.powerDialNeedleFrac - targetNeedle) * (1.0 - dExp(-dt / 0.26))
+                            let fallStep = dMin(0.09, dMin(2.0 * dt, easedDown))
+                            state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - fallStep, 0.0, 1.0)
+                        }
+                    }
+                }
+            }
+        } else {
+            state.powerDialShiftReset = false
+            state.powerDialRegenActive = false
+            let targetGNeedle = dClamp(dAbs(state.powerDialGSmooth), 0.0, 1.0)
+            if targetGNeedle >= state.powerDialNeedleFrac {
+                let gUp = (targetGNeedle - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.28))
+                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + dMin(0.07, dMin(1.6 * dt, gUp)), 0.0, 1.0)
+            } else {
+                let gDown = (state.powerDialNeedleFrac - targetGNeedle) * (1.0 - dExp(-dt / 0.22))
+                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - dMin(0.09, dMin(2.2 * dt, gDown)), 0.0, 1.0)
+            }
+        }
+
+        let rheoWatts = s.vehiclePowerWatts ?? state.lastValidPowerWatts
+        let isPeakBurst = (sig.hasPower && (targetOut >= 0.84 || rheoWatts >= 2200.0)) || (!sig.hasPower && gPos >= 0.78)
+        if isPeakBurst {
+            state.rheoPeakHoldSec = dMin(1.6, state.rheoPeakHoldSec + dt)
+        } else {
+            state.rheoPeakHoldSec = dMax(0.0, state.rheoPeakHoldSec - dt * 1.15)
+        }
+        let prevT = state.rheoActiveTier
+        var nextTier = prevT
+        if state.rheoPeakHoldSec >= 0.55 || speed >= 50.0 {
+            nextTier = 3
+        } else if prevT == 3 {
+            if speed < 47.8 && state.rheoPeakHoldSec <= 0.10 {
+                nextTier = speed >= 23.2 ? 2 : 1
+            }
+        } else if prevT == 2 {
+            if speed >= 50.0 {
+                nextTier = 3
+            } else if speed < 23.2 {
+                nextTier = 1
+            }
+        } else {
+            if speed >= 50.0 {
+                nextTier = 3
+            } else if speed >= 25.0 {
+                nextTier = 2
+            }
+        }
+        state.rheoActiveTier = nextTier
+        let tw1 = nextTier == 1 ? 1.0 : 0.0
+        let tw2 = nextTier == 2 ? 1.0 : 0.0
+        let tw3 = nextTier == 3 ? 1.0 : 0.0
+        let rw1 = reactiveExpEase(state.rheoW1, tw1, dt, 0.28)
+        let rw2 = reactiveExpEase(state.rheoW2, tw2, dt, 0.28)
+        let rw3 = reactiveExpEase(state.rheoW3, tw3, dt, 0.28)
+        let rSum = dMax(0.0001, rw1 + rw2 + rw3)
+        state.rheoW1 = rw1 / rSum
+        state.rheoW2 = rw2 / rSum
+        state.rheoW3 = rw3 / rSum
+
+        var targetSlider = speed < 25.0 ? ((speed / 25.0) / 3.0) : (speed < 50.0 ? ((1.0 + (speed - 25.0) / 25.0) / 3.0) : ((2.0 + dClamp((speed - 50.0) / 25.0, 0.0, 1.0)) / 3.0))
+        if nextTier == 3 && speed < 50.0 {
+            targetSlider = dMax(targetSlider, 0.70 + 0.30 * targetOut)
+        }
+        state.rheoSliderPos = reactiveExpEase(state.rheoSliderPos, dClamp(targetSlider, 0.0, 1.0), dt, 0.14)
     }
 
     let effectiveNav = sig.isNavActive ? liveNav : state.lastActiveNav
     let effectiveTires = sig.hasTirePressure ? s.tirePressure : state.lastValidTires
+    let effectiveGear = sig.hasVehicleGear ? s.vehicleGear : state.lastValidGear
     return DashThemeContext(
         screen: screen,
         metrics: metrics,
@@ -364,6 +648,7 @@ public func beginReactiveThemeFrame(
         battery: bat,
         effectiveNav: effectiveNav,
         effectiveTires: effectiveTires,
+        effectiveGear: effectiveGear,
         fx: state,
         now: now
     )

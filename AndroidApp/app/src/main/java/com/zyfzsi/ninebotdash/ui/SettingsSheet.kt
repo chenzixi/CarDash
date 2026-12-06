@@ -4,28 +4,48 @@
 
 package com.zyfzsi.ninebotdash.ui
 
+import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BatteryAlert
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CropFree
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
@@ -40,30 +60,43 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardBrand
+import com.zyfzsi.ninebotdash.core.telemetry.NitroBoostConfig
+import com.zyfzsi.ninebotdash.core.telemetry.NitroColorPreset
 import com.zyfzsi.ninebotdash.core.telemetry.NitroSensitivity
 import com.zyfzsi.ninebotdash.core.telemetry.NitroTriggerMode
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
 import com.zyfzsi.ninebotdash.service.DashboardUiState
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +111,7 @@ fun SettingsSheet(
     onDashboardModelChange: (NinebotDashboardModel) -> Unit,
     onTargetFpsChange: (Int) -> Unit,
     onKeepAliveChange: (Boolean) -> Unit,
+    onPowerSavingChange: (Boolean) -> Unit,
     onAntiPreemptChange: (Boolean) -> Unit,
     onAutoCastOnP2pChange: (Boolean) -> Unit,
     onImuFusionChange: (Boolean) -> Unit,
@@ -90,6 +124,11 @@ fun SettingsSheet(
     onNitroModeChange: (NitroTriggerMode) -> Unit,
     onNitroSensitivityChange: (NitroSensitivity) -> Unit,
     onNitroCooldownChange: (Boolean) -> Unit,
+    onNitroColorChange: (NitroColorPreset) -> Unit,
+    onNitroStrobeDelayChange: (Double) -> Unit,
+    onToggleHttpPreview: (Boolean) -> Unit,
+    onCopyHttpPreviewUrl: () -> Unit,
+    onOpenHttpPreviewLocal: () -> Unit,
     onHttpPortChange: (Int) -> Unit,
     onRestartHttp: () -> Unit,
     onRequestBackgroundLocation: () -> Unit,
@@ -101,8 +140,20 @@ fun SettingsSheet(
 ) {
     var ipDraft by remember(state.manualTargetIp) { mutableStateOf(state.manualTargetIp) }
     var portDraft by remember(state.httpPort) { mutableStateOf(state.httpPort.toString()) }
+    var showDashboardModelPicker by remember { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isZeeho = state.dashboardModel.brand == DashboardBrand.ZEEHO
+
+    if (showDashboardModelPicker) {
+        DashboardModelPickerDialog(
+            selected = state.dashboardModel,
+            onSelect = { model ->
+                showDashboardModelPicker = false
+                onDashboardModelChange(model)
+            },
+            onDismiss = { showDashboardModelPicker = false }
+        )
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -147,7 +198,7 @@ fun SettingsSheet(
                     RowDivider()
                     ListRow(
                         title = "九号车辆蓝牙",
-                        subtitle = if (state.hasValidBleCredentials) "已导入凭证，${state.bleState.statusText}" else "车辆 SN、离线凭证与车型",
+                        subtitle = if (state.hasValidBleCredentials) "已保存凭证，${state.bleState.statusText}" else "按车上 P 键配对，或导入已有凭证",
                         icon = Icons.Default.Bluetooth,
                         iconTint = DashColors.Blue,
                         onClick = onOpenBleSettings
@@ -172,23 +223,33 @@ fun SettingsSheet(
             // ── Dashboard & streaming ───────────────────────────────────────
             SectionHeader("仪表与投屏")
             GroupCard {
-                LabeledBlock(label = "仪表尺寸", hint = state.dashboardModel.specSummary) {
-                    ChipRow(
-                        options = listOf(
-                            NinebotDashboardModel.FIVE_INCH to "5 寸",
-                            NinebotDashboardModel.FOUR_THREE_INCH to "4.3 寸",
-                            NinebotDashboardModel.SEVEN_INCH to "7 寸",
-                            NinebotDashboardModel.ZEEHO_SIX_TWO_INCH to "极核 6.2\""
-                        ),
-                        selected = state.dashboardModel,
-                        onSelect = onDashboardModelChange
+                ListRow(
+                    title = "仪表尺寸",
+                    subtitle = state.dashboardModel.pickerSubtitle,
+                    icon = Icons.Default.CropFree,
+                    iconTint = DashColors.Cyan,
+                    onClick = { showDashboardModelPicker = true },
+                    showChevron = false
+                ) {
+                    Text(
+                        text = state.dashboardModel.compactTitle,
+                        color = DashColors.Cyan,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Default.ExpandMore,
+                        contentDescription = "选择仪表尺寸",
+                        tint = DashColors.TextTertiary,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                RowDivider(startInset = 16.dp)
+                RowDivider()
                 LabeledBlock(
-                    label = if (state.dashboardModel == NinebotDashboardModel.ZEEHO_SIX_TWO_INCH) "极核仪表地址" else "热点模式仪表地址",
-                    hint = if (state.dashboardModel == NinebotDashboardModel.ZEEHO_SIX_TWO_INCH) {
-                        "默认 ${state.dashboardModel.defaultIp}，连上极核 Wi-Fi 后支持自动查找，一般无需修改"
+                    label = if (isZeeho) "极核仪表地址" else "热点模式仪表地址",
+                    hint = if (isZeeho) {
+                        "默认 ${state.dashboardModel.defaultIp}，连上极核 Wi-Fi 或直连后支持自动查找，一般无需修改"
                     } else {
                         "默认 ${state.dashboardModel.defaultIp}，一般无需修改"
                     }
@@ -215,6 +276,7 @@ fun SettingsSheet(
                         NinebotDashboardModel.SEVEN_INCH -> "7 寸仪表最高自动限制为 25 FPS"
                         NinebotDashboardModel.FIVE_INCH -> "推荐 15 FPS，延迟最低"
                         NinebotDashboardModel.ZEEHO_SIX_TWO_INCH -> "极核 6.2 寸支持最高 60 FPS（常用 25 / 30 FPS，可切换 60 FPS 测试）"
+                        NinebotDashboardModel.ZEEHO_AE3_FIVE_INCH -> "极核 AE3 支持最高 60 FPS（推荐 30 FPS，1600×770 原生渲染）"
                     }
                 ) {
                     ChipRow(
@@ -222,7 +284,7 @@ fun SettingsSheet(
                         selected = state.targetFps,
                         onSelect = onTargetFpsChange
                     )
-                    if (state.dashboardModel == NinebotDashboardModel.ZEEHO_SIX_TWO_INCH) {
+                    if (isZeeho) {
                         if (state.targetFps >= 60) {
                             InlineWarning("60 FPS 为极核实验高帧率，实际帧率取决于仪表拉帧上限与 Wi-Fi 稳定性。")
                         }
@@ -238,6 +300,16 @@ fun SettingsSheet(
                     iconTint = DashColors.Cyan,
                     checked = state.keepAliveEnabled,
                     onCheckedChange = onKeepAliveChange
+                )
+                RowDivider()
+                SwitchRow(
+                    title = "省电模式",
+                    subtitle = "无心跳回应时自动暂停渲染与 H.264 编码，未推流退后台蓝牙自动降频待机（推荐开启）",
+                    icon = Icons.Default.BatterySaver,
+                    iconTint = DashColors.Green,
+                    accent = DashColors.Green,
+                    checked = state.powerSavingEnabled,
+                    onCheckedChange = onPowerSavingChange
                 )
                 if (!isZeeho && state.hasEverConnectedBle) {
                     RowDivider()
@@ -285,15 +357,31 @@ fun SettingsSheet(
                     )
                 }
                 RowDivider()
+                val isXiaomiRom = Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true) ||
+                    Build.BRAND.equals("Redmi", ignoreCase = true) ||
+                    Build.BRAND.equals("POCO", ignoreCase = true)
                 ListRow(
                     title = "关闭电池优化",
-                    subtitle = "前往系统设置，防止后台被杀",
+                    subtitle = if (state.ignoringBatteryOptimizations) {
+                        if (isXiaomiRom) {
+                            "已开免电池优化；小米/澎湃OS建议点此确认「省电策略」已选「无限制」"
+                        } else {
+                            "已设为后台「无限制」，防止锁屏装兜骑行时画面被冻结"
+                        }
+                    } else {
+                        "当前受系统后台省电限制，锁屏骑行易被冻结卡住，点此设为「无限制」"
+                    },
                     icon = Icons.Default.BatteryAlert,
-                    iconTint = DashColors.Red,
+                    iconTint = if (state.ignoringBatteryOptimizations) DashColors.Green else DashColors.Amber,
                     onClick = onOpenBatteryOptimization,
                     showChevron = false
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, null, tint = DashColors.TextTertiary, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (state.ignoringBatteryOptimizations) "已无限制" else "去开启",
+                        color = if (state.ignoringBatteryOptimizations) DashColors.Green else DashColors.Amber,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
 
@@ -346,16 +434,34 @@ fun SettingsSheet(
                     onCheckedChange = onWeatherAlertChange
                 )
                 RowDivider(startInset = 16.dp)
+                val nitroAccent = Color(state.nitroColorPreset.swatchArgb)
+                var nitroStrobeDelayDraft by remember(state.nitroStrobeDelaySec) {
+                    mutableFloatStateOf(state.nitroStrobeDelaySec.toFloat())
+                }
+                val displayDelaySec = ((nitroStrobeDelayDraft * 10f).roundToInt() / 10.0)
+                    .coerceIn(NitroBoostConfig.MIN_STROBE_DELAY_SEC, NitroBoostConfig.MAX_STROBE_DELAY_SEC)
+                val nitroImmediate = displayDelaySec <= 0.01
+                val nitroDelayBrief = if (nitroImmediate) {
+                    "检测到触发立即进入纯氮气"
+                } else {
+                    String.format(Locale.US, "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", displayDelaySec)
+                }
                 SwitchRow(
                     title = "氮气加速特效",
-                    subtitle = "触发原厂氮气或满把爆发加速时，全表盘叠加紫色线条穿梭与双侧爆闪",
+                    subtitle = "触发原厂氮气或爆发加速时，$nitroDelayBrief",
                     icon = Icons.Default.Bolt,
-                    iconTint = DashColors.Purple,
-                    accent = DashColors.Purple,
+                    iconTint = nitroAccent,
+                    accent = nitroAccent,
                     checked = state.nitroEnabled,
                     onCheckedChange = onNitroEnabledChange
                 )
                 if (state.nitroEnabled) {
+                    LabeledBlock(label = "氮气特效配色", hint = state.nitroColorPreset.displayName, startPadding = 64.dp) {
+                        NitroColorGrid(
+                            selected = state.nitroColorPreset,
+                            onSelect = onNitroColorChange
+                        )
+                    }
                     LabeledBlock(label = "氮气触发方式", hint = state.nitroMode.displayName, startPadding = 64.dp) {
                         ChipRow(
                             options = NitroTriggerMode.entries.map { it to it.shortLabel },
@@ -363,21 +469,92 @@ fun SettingsSheet(
                             onSelect = onNitroModeChange
                         )
                     }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 64.dp, end = 16.dp, top = 6.dp, bottom = 10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "爆闪延迟",
+                                color = DashColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (nitroImmediate) {
+                                    "0.0 秒 · 立即进入"
+                                } else {
+                                    String.format(Locale.US, "%.1f 秒", displayDelaySec)
+                                },
+                                color = nitroAccent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        Slider(
+                            value = nitroStrobeDelayDraft,
+                            onValueChange = { nitroStrobeDelayDraft = it },
+                            onValueChangeFinished = {
+                                val snapped = ((nitroStrobeDelayDraft * 10f).roundToInt() / 10.0)
+                                    .coerceIn(NitroBoostConfig.MIN_STROBE_DELAY_SEC, NitroBoostConfig.MAX_STROBE_DELAY_SEC)
+                                nitroStrobeDelayDraft = snapped.toFloat()
+                                onNitroStrobeDelayChange(snapped)
+                            },
+                            valueRange = NitroBoostConfig.MIN_STROBE_DELAY_SEC.toFloat()..NitroBoostConfig.MAX_STROBE_DELAY_SEC.toFloat(),
+                            steps = 29,
+                            colors = SliderDefaults.colors(
+                                thumbColor = nitroAccent,
+                                activeTrackColor = nitroAccent
+                            )
+                        )
+                        Text(
+                            text = if (nitroImmediate) {
+                                "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
+                            } else {
+                                String.format(
+                                    Locale.US,
+                                    "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）",
+                                    displayDelaySec
+                                )
+                            },
+                            color = DashColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
                     if (state.nitroMode != NitroTriggerMode.FACTORY_ONLY) {
                         SwitchRow(
                             title = "算法氮气蓄力冷却",
                             subtitle = if (state.nitroAlgorithmCooldownEnabled) {
-                                "满管约喷 5 秒，巡航/回收自动回充（耗尽冷却）"
+                                if (nitroImmediate) {
+                                    "触发立即进纯氮气，静置 3 秒后回充"
+                                } else {
+                                    String.format(Locale.US, "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", displayDelaySec)
+                                }
                             } else {
-                                "已关闭冷却：每次猛加速即刻无限触发紫色穿梭"
+                                if (nitroImmediate) {
+                                    "已关闭冷却：加速触发后立即进入纯氮气"
+                                } else {
+                                    String.format(Locale.US, "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", displayDelaySec)
+                                }
                             },
                             icon = Icons.Default.LocalFireDepartment,
-                            iconTint = DashColors.Purple,
-                            accent = DashColors.Purple,
+                            iconTint = nitroAccent,
+                            accent = nitroAccent,
                             checked = state.nitroAlgorithmCooldownEnabled,
                             onCheckedChange = onNitroCooldownChange
                         )
-                        LabeledBlock(label = "算法触发灵敏度", hint = null, startPadding = 64.dp) {
+                        LabeledBlock(
+                            label = "算法触发灵敏度",
+                            hint = state.nitroSensitivity.displayName,
+                            startPadding = 64.dp
+                        ) {
                             ChipRow(
                                 options = NitroSensitivity.entries.map { it to it.shortLabel },
                                 selected = state.nitroSensitivity,
@@ -400,28 +577,87 @@ fun SettingsSheet(
             // ── Web preview ─────────────────────────────────────────────────
             SectionHeader("网页预览服务")
             GroupCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                SwitchRow(
+                    title = "网页预览",
+                    subtitle = if (state.isPreviewServerRunning) {
+                        "同一局域网浏览器可查看画面与导出日志"
+                    } else {
+                        "默认关闭，调试时开启局域网浏览器预览与日志下载"
+                    },
+                    icon = Icons.Default.Language,
+                    iconTint = DashColors.Cyan,
+                    checked = state.isPreviewServerRunning,
+                    onCheckedChange = onToggleHttpPreview
+                )
+                AnimatedVisibility(
+                    visible = state.isPreviewServerRunning,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
                 ) {
-                    OutlinedTextField(
-                        value = portDraft,
-                        onValueChange = { portDraft = it.filter { ch -> ch.isDigit() }.take(5) },
-                        label = { Text("服务端口") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        shape = DashShapes.Small,
-                        colors = dashTextFieldColors(),
-                        modifier = Modifier.weight(1f)
-                    )
-                    PillButton(
-                        text = "应用并重启",
-                        onClick = {
-                            portDraft.toIntOrNull()?.let { onHttpPortChange(it) }
-                            onRestartHttp()
+                    Column {
+                        RowDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                state.httpPreviewUrl,
+                                color = DashColors.Cyan,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(DashShapes.Small)
+                                    .background(DashColors.BgObsidian)
+                                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                            IconButton(onClick = onCopyHttpPreviewUrl) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "复制地址",
+                                    tint = DashColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            IconButton(onClick = onOpenHttpPreviewLocal) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    contentDescription = "本机打开",
+                                    tint = DashColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
-                    )
+                        RowDivider()
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = portDraft,
+                                onValueChange = { portDraft = it.filter { ch -> ch.isDigit() }.take(5) },
+                                label = { Text("服务端口") },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                shape = DashShapes.Small,
+                                colors = dashTextFieldColors(),
+                                modifier = Modifier.weight(1f)
+                            )
+                            PillButton(
+                                text = "应用并重启",
+                                onClick = {
+                                    portDraft.toIntOrNull()?.let { onHttpPortChange(it) }
+                                    onRestartHttp()
+                                }
+                            )
+                        }
+                    }
                 }
             }
 
@@ -490,6 +726,216 @@ fun SettingsSheet(
                 }
             }
             Spacer(Modifier.height(28.dp))
+        }
+    }
+}
+
+@Composable
+private fun NitroColorGrid(
+    selected: NitroColorPreset,
+    onSelect: (NitroColorPreset) -> Unit
+) {
+    val rainbowBrush = remember {
+        Brush.sweepGradient(
+            listOf(
+                Color(0xFF22D3FF),
+                Color(0xFFA855F7),
+                Color(0xFFFF3B8B),
+                Color(0xFFFFBE24),
+                Color(0xFF2EF284),
+                Color(0xFF22D3FF)
+            )
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        NitroColorPreset.entries.chunked(4).forEach { rowPresets ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                rowPresets.forEach { preset ->
+                    val isSel = preset == selected
+                    val swatch = Color(preset.swatchArgb)
+                    val cellShape = RoundedCornerShape(9.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(cellShape)
+                            .background(if (isSel) swatch.copy(alpha = 0.18f) else DashColors.BgObsidian)
+                            .border(
+                                width = 1.dp,
+                                color = if (isSel) swatch.copy(alpha = 0.85f) else DashColors.CardBorder,
+                                shape = cellShape
+                            )
+                            .clickable { onSelect(preset) }
+                            .padding(vertical = 8.dp, horizontal = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (preset.isRainbow) Modifier.background(rainbowBrush)
+                                        else Modifier.background(swatch)
+                                    )
+                            )
+                            Text(
+                                text = preset.shortLabel,
+                                color = if (isSel) DashColors.TextPrimary else DashColors.TextSecondary,
+                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 11.5.sp,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DashboardModelPickerDialog(
+    selected: NinebotDashboardModel,
+    onSelect: (NinebotDashboardModel) -> Unit,
+    onDismiss: () -> Unit
+) {
+    ModalCardDialog(
+        onDismissRequest = onDismiss,
+        dismissOnBackPress = true,
+        dismissOnClickOutside = true,
+        footer = {
+            OutlinedButton(
+                onClick = onDismiss,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 44.dp),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                border = BorderStroke(1.dp, DashColors.CardBorder)
+            ) {
+                Text(
+                    "关闭",
+                    color = DashColors.TextSecondary,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 14.sp
+                )
+            }
+        }
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            IconTile(icon = Icons.Default.CropFree, tint = DashColors.Cyan, size = 36.dp)
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "选择仪表尺寸",
+                    color = DashColors.TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp
+                )
+                Text(
+                    "切换后自动匹配对应分辨率与推荐帧率",
+                    color = DashColors.TextSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp
+                )
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.size(32.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "关闭",
+                    tint = DashColors.TextTertiary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+
+        NinebotDashboardModel.groupedByBrand.forEach { group ->
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = group.brand.displayName,
+                    color = DashColors.TextSecondary,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.4.sp,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = DashColors.BgObsidian,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, DashColors.CardBorder)
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        group.models.forEachIndexed { index, model ->
+                            val isSelected = model == selected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isSelected) DashColors.Cyan.copy(alpha = 0.10f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable { onSelect(model) }
+                                    .heightIn(min = 56.dp)
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = model.compactTitle,
+                                        color = if (isSelected) DashColors.Cyan else DashColors.TextPrimary,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        fontSize = 15.sp,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = model.pickerSubtitle,
+                                        color = DashColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        lineHeight = 16.sp
+                                    )
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "已选中",
+                                        tint = DashColors.Cyan,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            if (index < group.models.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 14.dp)
+                                        .height(1.dp)
+                                        .background(DashColors.Separator)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

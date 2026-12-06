@@ -11,37 +11,47 @@ public enum WhatsNewCatalog {
         version: "3.0.0",
         releaseKey: "3.0.0",
         title: "版本更新",
-        subtitle: "来看看这次的新作品和新功能",
+        subtitle: "来看看这次社区创作者们带来的新主题和新功能",
         authorWorks: [
             WhatsNewAuthorWork(
-                author: "cixiangtao",
-                authorURL: "https://github.com/cixiangtao",
-                thanks: "非常感谢 cixiangtao 带来两套新主题，还贡献了主题页交互思路并修了纯手机测速问题！",
+                author: "SilenceXSJ",
+                authorURL: "https://github.com/SilenceXSJ",
+                thanks: "非常感谢 SilenceXSJ 连投两套高完成度社区主题，细节和全尺寸适配都很到位！",
                 works: [
-                    WhatsNewWorkItem(title: "风切线", summary: "弯线赛道风格，动感利落。", themeID: "windline"),
-                    WhatsNewWorkItem(title: "星轨邮局", summary: "深夜星兔主题，治愈好看。", themeID: "orbitalpost")
+                    WhatsNewWorkItem(title: "明日香 · 贰号机", summary: "纯矢量绘制的插入栓座舱与双层八角光框，发梢随风轻摆，小屏给转向指引、大屏能展开无框地图。", themeID: "asuka"),
+                    WhatsNewWorkItem(title: "流光速域", summary: "透视光轨配 26 格渐变斜刻度与双侧功率弧，给油松油层次分明，巡航读数清爽利落。", themeID: "chromaflux")
                 ]
             ),
             WhatsNewAuthorWork(
-                author: "NineKi97",
-                authorURL: "https://github.com/NineKi97",
-                thanks: "感谢 NineKi97 实车测出 5 寸仪表日夜字色方案，白天黑夜都能看清！",
+                author: "JZSTAR01",
+                authorURL: "https://github.com/JZSTAR01",
+                thanks: "非常感谢 JZSTAR01 带来三套会随车速进化的二次元三挡变阻器动态主题！",
                 works: [
-                    WhatsNewWorkItem(title: "5 寸仪表日夜字色", summary: "支持跟随主题自动切换，也可手动选白字或黑字。", themeID: nil)
+                    WhatsNewWorkItem(title: "哈吉喵", summary: "随着车速和油门从猫娘一路进化到星穹神女，眨眼摇尾动效很灵动。", themeID: "hajimiao"),
+                    WhatsNewWorkItem(title: "蓝色大肥鱼", summary: "深海鲸鱼娘随车速三段变身，搭配温润变色光影与导航同屏。", themeID: "bigfish"),
+                    WhatsNewWorkItem(title: "傲娇大小姐", summary: "暖橘贵族风大小姐三段形态平滑过渡，歪头流苏和圣光权杖细节满满。", themeID: "claudenoble")
+                ]
+            ),
+            WhatsNewAuthorWork(
+                author: "chang797",
+                authorURL: "https://github.com/chang797",
+                thanks: "非常感谢 chang797 贡献经典黄底机械功率表主题，指针回弹手感十足！",
+                works: [
+                    WhatsNewWorkItem(title: "Ferrari Giallo", summary: "金色机械大表盘搭配每 1000 W 进一虚拟挡与阻尼指针，无蓝牙时自动切为加减速 G 值表。", themeID: "studio4580012345")
                 ]
             )
         ],
         features: [
-            WhatsNewFeatureItem(icon: .palette, title: "主题页与收藏", summary: "顶部直接切主题页，支持按风格筛选和收藏常用主题。"),
-            WhatsNewFeatureItem(icon: .bolt, title: "氮气加速特效", summary: "设置里可开启，触发氮气或猛加速时亮起紫色穿梭特效。"),
-            WhatsNewFeatureItem(icon: .battery, title: "蓝宝计量板", summary: "支持蓝牙连接蓝宝计量模块，随时看电量和功率。"),
-            WhatsNewFeatureItem(icon: .sparkles, title: "版本更新提示", summary: "以后每次更新打开就能看到社区新作品和新功能。"),
+            WhatsNewFeatureItem(icon: .bolt, title: "新增「脉冲档域」九号蓝牙换挡主题", summary: "九号连蓝牙后读取实车档位，每次切档都会居中弹出大字档位并全屏斜切变色。"),
+            WhatsNewFeatureItem(icon: .navigation, title: "导航支持多路线挑选、摩托车模式与长途规划", summary: "出发前可挑最多 3 条备选路线，并支持摩托车导航与跨城长距离骑行规划。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "氮气爆发支持延迟与实时灵敏度调节", summary: "可在设置里自由调整频闪延迟（0–3 秒）和触发灵敏度，大油门提速的视觉节奏更跟手。"),
             WhatsNewFeatureItem(icon: .bolt, title: "控制器温度上屏", summary: "外接 APT / 远驱控制器连上后，MotoSport 仪表底部多一格「控温」，手机主屏与投屏都能看。"),
-            WhatsNewFeatureItem(icon: .battery, title: "续航不再空白", summary: "改装车车机不回续航时，按「电量 × 满电续航」估算，仪表续航格有数字了；满电续航在电量设置里填。"),
-            WhatsNewFeatureItem(icon: .bluetooth, title: "投屏时自动让出蓝牙", summary: "结束仪表投屏、开始 CarPlay 投屏时，自动断开外接控制器与蓝牙计量板，切换更顺、也不空耗电。"),
             WhatsNewFeatureItem(icon: .navigation, title: "GPS 车速校准", summary: "骑 500 米直路（或 100 米快速标定），用手机 GPS 反推车速系数，表显和真车速度对齐。"),
-            WhatsNewFeatureItem(icon: .bolt, title: "行程记录", summary: "新增「行程」页：投屏开始自动记录，里程、均速、极速、功率、电量一目了然，还有速度着色轨迹和车速曲线。")
+            WhatsNewFeatureItem(icon: .bolt, title: "行程记录", summary: "新增「行程」页：投屏开始自动记录，里程、均速、极速、功率、电量一目了然，还有速度着色轨迹和车速曲线。"),
+            WhatsNewFeatureItem(icon: .battery, title: "续航按电池容量自动换算", summary: "改装车车机不回续航时，用「标称电压 × 容量 ÷ 参考电耗 × 电量」直接算，不用再手填满电续航。"),
+            WhatsNewFeatureItem(icon: .bluetooth, title: "保护板扫描更好用", summary: "蚂蚁等改了名的保护板不用再开「显示附近所有设备」也能搜到，扫描列表也不再卡顿。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "轮胎规格直接选", summary: "外接控制器设置里按 90/90-12 这类规格选轮胎，周长自动算好，不用拿尺子量。")
         ],
-        bugfixSummary: "修复了若干 bug（笑），用起来更稳了。"
+        bugfixSummary: "同步上游 1.6.7：修复 APT 控制器连上后收不到数据反复重连、蚂蚁 BMS 多通道自动回退、后台省电模式等问题，并用更高效的设备合并刷新替换了自研扫描补丁。"
     )
 }

@@ -16,7 +16,7 @@ public final class BatteryTelemetryResolver {
     public let xiaohaBackgroundHoldTimeoutSec: TimeInterval
     public let bmsStaleTimeoutSec: TimeInterval
     private let estimator = VoltageBatteryEstimator()
-    private var wasBLEConnected = false
+    private var wasLiveSourceConnected = false
 
     public init(
         xiaohaStaleTimeoutSec: TimeInterval = 180.0,
@@ -60,10 +60,22 @@ public final class BatteryTelemetryResolver {
             )
         }
 
-        if wasBLEConnected && !bleConnected {
+        let bmsActive = bmsEnabled && bmsConnected
+        let hasLiveSource = bleConnected || bmsActive
+        if wasLiveSourceConnected && !hasLiveSource {
             estimator.reset()
         }
-        wasBLEConnected = bleConnected
+        wasLiveSourceConnected = hasLiveSource
+
+        // Validate fresh Smart BMS telemetry upfront so it can serve both Priority 1 display
+        // and the voltage/power fallback chain feeding VoltageBatteryEstimator.
+        let freshBms: BMSTelemetry?
+        if bmsActive, let bms = bmsTelemetry, bms.hasValidBatteryData {
+            let age = bms.lastUpdatedUptime.map { max(0.0, uptime - $0) } ?? 0.0
+            freshBms = (age <= bmsStaleTimeoutSec) ? bms : nil
+        } else {
+            freshBms = nil
+        }
 
         // Validate real traction-pack voltage (25V..125V filters out 0V / 12V aux noise while covering 48V-96V packs)
         let validBleVoltage: Double?
@@ -72,34 +84,55 @@ public final class BatteryTelemetryResolver {
         } else {
             validBleVoltage = nil
         }
+        let validBlePower: Double? = (bleConnected && blePowerWatts?.isFinite == true) ? blePowerWatts : nil
 
-        // Keep estimator warm whenever live BLE voltage is available
-        let voltageEstimate: VoltageBatteryEstimator.Estimate? = validBleVoltage.map { v in
-            estimator.update(voltageVolts: v, powerWatts: blePowerWatts, config: config, uptime: uptime)
+        let validBmsVoltage: Double? = freshBms?.packVoltageVolts.flatMap { ($0 >= 10.0 && $0 <= 130.0) ? $0 : nil }
+        let validBmsEstimatorVoltage: Double? = validBmsVoltage.flatMap { ($0 >= 25.0 && $0 <= 125.0) ? $0 : nil }
+        let bmsPowerWatts: Double? = freshBms.flatMap { bms -> Double? in
+            if let p = bms.dischargePowerWatts, p.isFinite {
+                return p
+            }
+            if let v = validBmsVoltage, let i = bms.currentAmps, i.isFinite {
+                let p = -(v * i)
+                return abs(p) < 0.05 ? 0.0 : p
+            }
+            return nil
         }
 
-        // Priority 1: Direct Smart BMS (coulomb-counted SOC + real pack voltage, works independently or alongside BLE)
-        if bmsEnabled, bmsConnected, let bms = bmsTelemetry, bms.hasValidBatteryData {
-            let age = bms.lastUpdatedUptime.map { max(0.0, uptime - $0) } ?? 0.0
-            if age <= bmsStaleTimeoutSec {
-                let validBmsVoltage: Double? = bms.packVoltageVolts.flatMap { ($0 >= 10.0 && $0 <= 130.0) ? $0 : nil }
-                let resolvedVoltage = validBmsVoltage ?? validBleVoltage
-                let nominal = resolvedVoltage.map {
+        // Keep estimator warm whenever live BLE or fresh Smart BMS traction voltage is available.
+        // Fallback chain: Vehicle/Controller BLE voltage & power -> Smart BMS pack voltage & discharge power.
+        let estimatorVoltage = validBleVoltage ?? validBmsEstimatorVoltage
+        let estimatorPower = validBlePower ?? bmsPowerWatts
+        let voltageEstimate: VoltageBatteryEstimator.Estimate? = estimatorVoltage.map { v in
+            estimator.update(voltageVolts: v, powerWatts: estimatorPower, config: config, uptime: uptime)
+        }
+
+        // Priority 1: Direct Smart BMS (coulomb-counted SOC by default, or App energy-integrated SOC
+        // when `config.preferIntegratedSOC` is enabled for voltage-lookup BMS boards).
+        if let bms = freshBms {
+            let resolvedVoltage = validBmsVoltage ?? validBleVoltage
+            let useIntegratedSoc = config.preferIntegratedSOC && voltageEstimate != nil
+            let resolvedPercent = useIntegratedSoc ? voltageEstimate?.percent : bms.socPercent
+            let nominal: Int?
+            if useIntegratedSoc, let est = voltageEstimate {
+                nominal = est.nominalVoltage
+            } else {
+                nominal = resolvedVoltage.map {
                     VoltageBatteryEstimator.detectNominalVoltage(voltage: $0, chemistry: config.batteryChemistry)
                 } ?? voltageEstimate?.nominalVoltage
-                return ResolvedBatteryState(
-                    percent: bms.socPercent,
-                    voltageVolts: resolvedVoltage,
-                    sourceKind: .smartBMS,
-                    nominalVoltage: nominal,
-                    isEstimated: false,
-                    alwaysShowVoltage: resolvedVoltage != nil,
-                    bmsDeviceName: bmsDeviceName,
-                    bmsProtocolLabel: bms.detectedProtocolLabel,
-                    bmsCurrentAmps: bms.currentAmps,
-                    bmsDeltaCellMv: bms.deltaCellMillivolts
-                )
             }
+            return ResolvedBatteryState(
+                percent: resolvedPercent,
+                voltageVolts: resolvedVoltage,
+                sourceKind: .smartBMS,
+                nominalVoltage: nominal,
+                isEstimated: useIntegratedSoc,
+                alwaysShowVoltage: resolvedVoltage != nil,
+                bmsDeviceName: bmsDeviceName,
+                bmsProtocolLabel: bms.detectedProtocolLabel,
+                bmsCurrentAmps: bms.currentAmps,
+                bmsDeltaCellMv: bms.deltaCellMillivolts
+            )
         }
 
         // Check Xiaoha reading freshness

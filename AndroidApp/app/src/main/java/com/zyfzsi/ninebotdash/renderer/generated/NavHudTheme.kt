@@ -11,6 +11,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -381,7 +383,7 @@ private fun drawAeroWingSanctuaries(canvas: DashCanvas, stage: ResponsiveStage, 
     canvas.drawText(text = maxSlot.value, x = col2X, y = valueY, size = mSp(m, 27.0), weight = DashFontWeight.HEAVY, color = pal.accentWarn, align = DashTextAlign.LEFT, monoDigits = true, skew = 0.05)
 
     if (tm > 0.02) {
-        val tpRect = DashRect( x = leftR.minX, y = valueY + mHy(m, 15.0), width = dMax(leftR.width * 0.94, mWx(m, 214.0)), height = mHy(m, 22.0) )
+        val tpRect = DashRect( x = leftR.minX, y = valueY + mHy(m, 14.0), width = dMax(leftR.width * 0.94, mWx(m, 214.0)), height = mHy(m, 24.0) )
         drawTirePressureWidget(canvas = canvas, rect = tpRect, ctx = ctx, pal = pal, showFrame = false)
     }
 

@@ -6,6 +6,7 @@ package com.zyfzsi.ninebotdash.core.ble
 
 import com.zyfzsi.ninebotdash.core.telemetry.NinebotRangeMode
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import kotlin.math.max
 import kotlin.math.min
 
@@ -30,7 +31,8 @@ enum class NinebotTelemetryField(val rawValue: String, val displayName: String) 
     TIRE_PRESSURE("tirePressure", "原厂胎压与胎温"),
     DIS_STATUS("disStatus", "车辆状态"),
     MAIN_POWER("mainPower", "主电源状态"),
-    NOS("nos", "原厂氮气状态");
+    NOS("nos", "原厂氮气状态"),
+    GEAR("gear", "当前档位");
 
     val isHighFrequency: Boolean get() = this == SPEED || this == POWER
 }
@@ -83,7 +85,8 @@ data class NinebotVehicleProfile(
     val tirePressureReg: NinebotRegisterSpec = NinebotRegisterSpec(bleBoard, 0x8A, TirePressureReading.PAYLOAD_LENGTH),
     val disStatusReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0xB2, 2),
     val mainPowerReg: NinebotRegisterSpec = NinebotRegisterSpec(vcuBoard, 0x03, 2),
-    val nosReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x5E, 2)
+    val nosReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x5E, 2),
+    val gearReg: NinebotRegisterSpec = NinebotRegisterSpec(disBoard, 0x09, 2)
 ) {
     enum class Preset(val rawValue: String, val displayName: String) {
         MAINSTREAM_TWO_WHEELER("mainstream_2w", "主流电动二轮（Mz / Mmax2 / N3 等 · 默认）"),
@@ -110,6 +113,7 @@ data class NinebotVehicleProfile(
         NinebotTelemetryField.DIS_STATUS -> disStatusReg
         NinebotTelemetryField.MAIN_POWER -> mainPowerReg
         NinebotTelemetryField.NOS -> nosReg
+        NinebotTelemetryField.GEAR -> gearReg
     }
 
     /** Ordered read-only voltage register candidates (never probes DIS 0x01:0x1A which is firmware version). */
@@ -167,7 +171,8 @@ data class NinebotVehicleProfile(
             tirePressureReg = remapBle(tirePressureReg),
             disStatusReg = remapDis(disStatusReg),
             mainPowerReg = remapVcu(mainPowerReg),
-            nosReg = remapDis(nosReg)
+            nosReg = remapDis(nosReg),
+            gearReg = remapDis(gearReg)
         )
     }
 
@@ -202,6 +207,7 @@ data class VehicleBLETelemetry(
     val mainPowerRaw: Int? = null,
     val nosPercent: Int? = null,
     val nosOpen: Boolean? = null,
+    val gearRaw: Int? = null,
     val lastSpeedUpdatedMs: Long? = null,
     val lastSpeedUpdatedUptimeSec: Double? = null,
     val lastPowerUpdatedUptimeSec: Double? = null,
@@ -212,8 +218,12 @@ data class VehicleBLETelemetry(
     val lastTripDurationUpdatedUptimeSec: Double? = null,
     val lastTireUpdatedUptimeSec: Double? = null,
     val lastNosUpdatedUptimeSec: Double? = null,
+    val lastGearUpdatedUptimeSec: Double? = null,
     val lastUpdatedMs: Long? = null
 ) {
+    /** Resolved Ninebot gear reading decoded from `DIS 0x01:0x09` ([gearRaw]). */
+    val gearReading: VehicleGearReading
+        get() = gearRaw?.let { VehicleGearReading.fromNinebotRaw(it) } ?: VehicleGearReading()
     fun preferredRangeKm(mode: NinebotRangeMode): Double? = when (mode) {
         NinebotRangeMode.STANDARD -> remainingRangeKm ?: estimatedRangeKm
         NinebotRangeMode.PRECISE -> estimatedRangeKm ?: remainingRangeKm
@@ -237,7 +247,8 @@ data class VehicleBLETelemetry(
             tripDurationSec = if (expired(lastTripDurationUpdatedUptimeSec, 15.0)) null else tripDurationSec,
             tirePressure = if (expired(lastTireUpdatedUptimeSec, 75.0)) TirePressureReading() else tirePressure,
             nosPercent = if (nosExp) null else nosPercent,
-            nosOpen = if (nosExp) null else nosOpen
+            nosOpen = if (nosExp) null else nosOpen,
+            gearRaw = if (expired(lastGearUpdatedUptimeSec, 15.0)) null else gearRaw
         )
     }
 
@@ -263,6 +274,7 @@ data class VehicleBLETelemetry(
         NinebotTelemetryField.DIS_STATUS -> copy(disStatusRaw = null)
         NinebotTelemetryField.MAIN_POWER -> copy(mainPowerRaw = null)
         NinebotTelemetryField.NOS -> copy(nosPercent = null, nosOpen = null, lastNosUpdatedUptimeSec = null)
+        NinebotTelemetryField.GEAR -> copy(gearRaw = null, lastGearUpdatedUptimeSec = null)
     }
 
     fun clearLiveReadings(): VehicleBLETelemetry = copy(
@@ -282,6 +294,7 @@ data class VehicleBLETelemetry(
         mainPowerRaw = null,
         nosPercent = null,
         nosOpen = null,
+        gearRaw = null,
         lastSpeedUpdatedMs = null,
         lastSpeedUpdatedUptimeSec = null,
         lastPowerUpdatedUptimeSec = null,
@@ -291,7 +304,8 @@ data class VehicleBLETelemetry(
         lastTripDistanceUpdatedUptimeSec = null,
         lastTripDurationUpdatedUptimeSec = null,
         lastTireUpdatedUptimeSec = null,
-        lastNosUpdatedUptimeSec = null
+        lastNosUpdatedUptimeSec = null,
+        lastGearUpdatedUptimeSec = null
     )
 
     fun clearPowerReadings(): VehicleBLETelemetry = copy(
@@ -328,6 +342,22 @@ data class VehicleBLETelemetry(
                 lastUpdatedMs = nowMs
             )
         }
+        if (field == NinebotTelemetryField.GEAR) {
+            // Verified on real Mz330 + DIS firmware (`write_ble_reg(0x09, &set_gear, 1)`):
+            // 1B or 2B LE read (`0x0000`..`0x000F`); reject `0xFFFF` or non-zero high byte.
+            if (payload.isEmpty() || payload.size > 2) return false to this
+            val low = payload[0].toInt() and 0xFF
+            if (payload.size == 2) {
+                val high = payload[1].toInt() and 0xFF
+                if (high != 0) return false to this
+            }
+            if (low !in 0..15) return false to this
+            return true to copy(
+                gearRaw = low,
+                lastGearUpdatedUptimeSec = uptimeSec,
+                lastUpdatedMs = nowMs
+            )
+        }
         if (payload.size < 2) return false to this
         val b0 = payload[0].toInt() and 0xFF
         val b1 = payload[1].toInt() and 0xFF
@@ -356,7 +386,7 @@ data class VehicleBLETelemetry(
                     lastUpdatedMs = nowMs
                 )
             }
-            NinebotTelemetryField.BATTERY, NinebotTelemetryField.TIRE_PRESSURE -> return false to this
+            NinebotTelemetryField.BATTERY, NinebotTelemetryField.TIRE_PRESSURE, NinebotTelemetryField.GEAR -> return false to this
             NinebotTelemetryField.VOLTAGE -> {
                 val scale = if (voltageScale > 0.0) voltageScale else 0.01
                 val volts = u16 * scale

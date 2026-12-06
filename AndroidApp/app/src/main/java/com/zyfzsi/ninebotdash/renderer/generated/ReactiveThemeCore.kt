@@ -16,6 +16,8 @@ import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearSource
 import com.zyfzsi.ninebotdash.renderer.*
 
 
@@ -88,7 +90,8 @@ data class DashReactiveSignals(
     val hasVehicleBattery: Boolean,
     val hasRange: Boolean,
     val hasVoltage: Boolean,
-    val hasTirePressure: Boolean
+    val hasTirePressure: Boolean,
+    val hasVehicleGear: Boolean
 )
 
 fun isNavigationSessionActive(nav: NavigationHUDState?): Boolean {
@@ -101,7 +104,7 @@ fun evaluateReactiveSignals(s: TelemetrySnapshot, bat: BatteryPresentation): Das
     val navActive = isNavigationSessionActive(s.navigation)
     val hasPower = s.vehiclePowerWatts != null
     val hasBLE = s.bleConnected || (s.isSimulated && hasPower)
-    return DashReactiveSignals( isNavActive = navActive, isSimpleNav = nav.simpleMode, hasMapBackdrop = navActive && !nav.simpleMode && nav.hasMapBackdrop, hasPower = hasPower, hasBLEMode = hasBLE, hasVehicleBattery = bat.hasData, hasRange = s.vehicleRangeKm != null, hasVoltage = bat.voltageText != null, hasTirePressure = s.tirePressure.hasSamples )
+    return DashReactiveSignals( isNavActive = navActive, isSimpleNav = nav.simpleMode, hasMapBackdrop = navActive && !nav.simpleMode && nav.hasMapBackdrop, hasPower = hasPower, hasBLEMode = hasBLE, hasVehicleBattery = bat.hasData, hasRange = s.vehicleRangeKm != null, hasVoltage = bat.voltageText != null, hasTirePressure = s.tirePressure.hasSamples, hasVehicleGear = s.vehicleGear.hasData )
 }
 
 /// Shared per-renderer stateful animation bus. Automatically snaps on first frame, long gaps,
@@ -119,6 +122,16 @@ class ReactiveThemeState {
     var bleMix: Double = 0.0
     var batteryMix: Double = 0.0
     var tireMix: Double = 0.0
+    var gearMix: Double = 0.0
+
+    // Gear-shift animation bus (dt-decoupled, ready for slide/pop/glow/color-morph theme effects)
+    var activeGearLabel: String = ""
+    var activeGearRaw: Int = -99
+    var previousGearLabel: String = ""
+    var gearShiftDirection: Int = 0
+    var gearShiftElapsedSec: Double = 99.0
+    var gearShiftProgress: Double = 1.0
+    var gearShiftPulse: Double = 0.0
 
     // Normalized continuous telemetry channels [0.0 ... 1.0]
     var speedFrac: Double = 0.0
@@ -146,6 +159,27 @@ class ReactiveThemeState {
     var lastValidPowerWatts: Double = 0.0
     var lastActiveNav: NavigationHUDState = NavigationHUDState()
     var lastValidTires: TirePressureReading = TirePressureReading()
+    var lastValidGear: VehicleGearReading = VehicleGearReading()
+
+    // Dedicated Live2D animation bus for FireflyTheme
+    var fireflyFX: FireflyFXState = FireflyFXState()
+
+    // Per-renderer damped power/G dial & mechanical virtual-gear tachometer kinematics
+    var powerDialWattsSmooth: Double = 0.0
+    var powerDialGSmooth: Double = 0.0
+    var powerDialNeedleFrac: Double = 0.0
+    var powerDialShiftReset: Boolean = false
+    var powerDialGearHoldSec: Double = 99.0
+    var powerDialRegenActive: Boolean = false
+    var virtualPowerGear: Int = 1
+
+    // 3-Tier Sliding Rheostat (0-25 / 25-50 / 50+ km/h or sustained peak power) channels
+    var rheoActiveTier: Int = 1
+    var rheoPeakHoldSec: Double = 0.0
+    var rheoW1: Double = 1.0
+    var rheoW2: Double = 0.0
+    var rheoW3: Double = 0.0
+    var rheoSliderPos: Double = 0.0
 
 }
 
@@ -174,6 +208,7 @@ data class DashThemeContext(
     val battery: BatteryPresentation,
     val effectiveNav: NavigationHUDState,
     val effectiveTires: TirePressureReading,
+    val effectiveGear: VehicleGearReading,
     val fx: ReactiveThemeState,
     val now: Double
 )
@@ -216,12 +251,16 @@ fun beginReactiveThemeFrame(themeKey: String, canvas: DashCanvas, state: Reactiv
     if (sig.hasTirePressure) {
         state.lastValidTires = s.tirePressure
     }
+    if (sig.hasVehicleGear) {
+        state.lastValidGear = s.vehicleGear
+    }
 
     val targetNav = if (sig.isNavActive) 1.0 else 0.0
     val targetPower = if (sig.hasPower) 1.0 else 0.0
     val targetBLE = if (sig.hasBLEMode) 1.0 else 0.0
     val targetBatMix = if (sig.hasVehicleBattery) 1.0 else 0.0
     val targetTireMix = if (sig.hasTirePressure) 1.0 else 0.0
+    val targetGearMix = if (sig.hasVehicleGear) 1.0 else 0.0
 
     val maxScale = dMax(40.0, s.maxScaleKmh)
     val speed = dMax(0.0, s.speedKmh)
@@ -278,6 +317,20 @@ fun beginReactiveThemeFrame(themeKey: String, canvas: DashCanvas, state: Reactiv
         state.bleMix = targetBLE
         state.batteryMix = targetBatMix
         state.tireMix = targetTireMix
+        state.gearMix = targetGearMix
+        if (sig.hasVehicleGear) {
+            state.activeGearLabel = s.vehicleGear.label
+            state.activeGearRaw = s.vehicleGear.rawValue ?: -99
+            state.previousGearLabel = s.vehicleGear.label
+        } else {
+            state.activeGearLabel = ""
+            state.activeGearRaw = -99
+            state.previousGearLabel = ""
+        }
+        state.gearShiftDirection = 0
+        state.gearShiftElapsedSec = 99.0
+        state.gearShiftProgress = 1.0
+        state.gearShiftPulse = 0.0
         state.speedFrac = targetSpeed
         state.loadOutFrac = targetOut
         state.loadRegenFrac = targetReg
@@ -295,12 +348,90 @@ fun beginReactiveThemeFrame(themeKey: String, canvas: DashCanvas, state: Reactiv
         state.rollOffset = 0.0
         state.lastHeading = headingNorm
         state.warpSurge = targetSurge
+        val snapWatts = s.vehiclePowerWatts ?: 0.0
+        state.powerDialWattsSmooth = snapWatts
+        state.powerDialGSmooth = gRaw
+        state.powerDialShiftReset = false
+        state.powerDialGearHoldSec = 99.0
+        if (sig.hasPower) {
+            if (snapWatts < -60.0) {
+                state.powerDialRegenActive = true
+                state.virtualPowerGear = 1
+                state.powerDialNeedleFrac = 0.0
+            } else {
+                state.powerDialRegenActive = false
+                val snapDriveWatts = dMax(0.0, snapWatts)
+                val snapGear = iMax(1, floorInt(snapDriveWatts / 1000.0) + 1)
+                state.virtualPowerGear = snapGear
+                val snapFloor = toDouble(snapGear - 1) * 1000.0
+                state.powerDialNeedleFrac = dClamp((snapDriveWatts - snapFloor) / 1000.0, 0.0, 1.0)
+            }
+        } else {
+            state.powerDialRegenActive = false
+            state.virtualPowerGear = 1
+            state.powerDialNeedleFrac = dClamp(dAbs(gRaw), 0.0, 1.0)
+        }
+
+        val liveWattsSnap = s.vehiclePowerWatts ?: 0.0
+        val isPeakSnap = (sig.hasPower && (targetOut >= 0.84 || liveWattsSnap >= 2200.0)) || (!sig.hasPower && gPos >= 0.78)
+        state.rheoPeakHoldSec = if (isPeakSnap) 0.65 else 0.0
+        val snapTier = if ((speed >= 50.0 || isPeakSnap)) 3 else (if (speed >= 25.0) 2 else 1)
+        state.rheoActiveTier = snapTier
+        state.rheoW1 = if (snapTier == 1) 1.0 else 0.0
+        state.rheoW2 = if (snapTier == 2) 1.0 else 0.0
+        state.rheoW3 = if (snapTier == 3) 1.0 else 0.0
+        var snapSlider = if (speed < 25.0) ((speed / 25.0) / 3.0) else (if (speed < 50.0) ((1.0 + (speed - 25.0) / 25.0) / 3.0) else ((2.0 + dClamp((speed - 50.0) / 25.0, 0.0, 1.0)) / 3.0))
+        if (snapTier == 3 && speed < 50.0) {
+            snapSlider = dMax(snapSlider, 0.70 + 0.30 * targetOut)
+        }
+        state.rheoSliderPos = dClamp(snapSlider, 0.0, 1.0)
     } else {
         state.navMix = reactiveExpEase(state.navMix, targetNav, dt, 0.20)
         state.powerMix = reactiveExpEase(state.powerMix, targetPower, dt, 0.18)
         state.bleMix = reactiveExpEase(state.bleMix, targetBLE, dt, 0.20)
         state.batteryMix = reactiveExpEase(state.batteryMix, targetBatMix, dt, 0.22)
         state.tireMix = reactiveExpEase(state.tireMix, targetTireMix, dt, 0.20)
+        state.gearMix = reactiveExpEase(state.gearMix, targetGearMix, dt, 0.18)
+        if (sig.hasVehicleGear) {
+            val curGearLabel = s.vehicleGear.label
+            val curGearRaw = s.vehicleGear.rawValue ?: -99
+            if (strLen(state.activeGearLabel) > 0 && (curGearLabel != state.activeGearLabel || curGearRaw != state.activeGearRaw)) {
+                state.previousGearLabel = state.activeGearLabel
+                if (state.activeGearRaw != -99 && curGearRaw != -99 && curGearRaw != state.activeGearRaw) {
+                    state.gearShiftDirection = if (curGearRaw > state.activeGearRaw) 1 else -1
+                } else {
+                    state.gearShiftDirection = 1
+                }
+                state.activeGearLabel = curGearLabel
+                state.activeGearRaw = curGearRaw
+                state.gearShiftElapsedSec = 0.0
+                state.gearShiftProgress = 0.0
+                state.gearShiftPulse = 1.0
+            } else if (strLen(state.activeGearLabel) == 0) {
+                state.activeGearLabel = curGearLabel
+                state.activeGearRaw = curGearRaw
+                state.previousGearLabel = curGearLabel
+            }
+            state.gearShiftElapsedSec = dMin(99.0, state.gearShiftElapsedSec + dt)
+            state.gearShiftProgress = dClamp(state.gearShiftElapsedSec / 0.55, 0.0, 1.0)
+            state.gearShiftPulse = reactiveExpEase(state.gearShiftPulse, 0.0, dt, 0.22)
+            if (state.gearShiftPulse < 0.005) {
+                state.gearShiftPulse = 0.0
+            }
+        } else {
+            state.gearShiftElapsedSec = dMin(99.0, state.gearShiftElapsedSec + dt)
+            state.gearShiftProgress = dClamp(state.gearShiftElapsedSec / 0.55, 0.0, 1.0)
+            state.gearShiftPulse = reactiveExpEase(state.gearShiftPulse, 0.0, dt, 0.22)
+            if (state.gearShiftPulse < 0.005) {
+                state.gearShiftPulse = 0.0
+            }
+            if (state.gearMix < 0.01) {
+                state.activeGearLabel = ""
+                state.activeGearRaw = -99
+                state.previousGearLabel = ""
+                state.gearShiftDirection = 0
+            }
+        }
         state.speedFrac = reactiveExpEase(state.speedFrac, targetSpeed, dt,if (targetSpeed >= state.speedFrac) 0.055 else 0.14)
         state.loadOutFrac = reactiveExpEase(state.loadOutFrac, targetOut, dt,if (targetOut >= state.loadOutFrac) 0.045 else 0.15)
         state.loadRegenFrac = reactiveExpEase(state.loadRegenFrac, targetReg, dt,if (targetReg >= state.loadRegenFrac) 0.050 else 0.16)
@@ -342,9 +473,165 @@ fun beginReactiveThemeFrame(themeKey: String, canvas: DashCanvas, state: Reactiv
         }
         state.lastHeading = headingNorm
         state.ambientPhase = dRem(state.ambientPhase + dt * (0.65 + targetOut * 1.85), 1.0)
+        state.powerDialGSmooth = reactiveExpEase(state.powerDialGSmooth, gRaw, dt, 0.22)
+        state.powerDialGearHoldSec = dMin(99.0, state.powerDialGearHoldSec + dt)
+        val _opt4 = s.vehiclePowerWatts
+        if (_opt4 != null) {
+            val liveWatts = _opt4
+            if (state.powerMix < 0.05) {
+                state.powerDialWattsSmooth = liveWatts
+                state.powerDialShiftReset = false
+                state.powerDialGearHoldSec = 99.0
+                state.powerDialRegenActive = liveWatts < -60.0
+                val initDriveW = dMax(0.0, liveWatts)
+                state.virtualPowerGear = if (liveWatts <= 0.0) 1 else iMax(1, floorInt(initDriveW / 1000.0) + 1)
+            } else {
+                val wattsTau = if (liveWatts >= state.powerDialWattsSmooth) 0.22 else 0.26
+                state.powerDialWattsSmooth = reactiveExpEase(state.powerDialWattsSmooth, liveWatts, dt, wattsTau)
+                if (state.powerDialRegenActive) {
+                    if (liveWatts > -20.0 && state.powerDialWattsSmooth > -20.0) {
+                        state.powerDialRegenActive = false
+                    }
+                } else {
+                    if (liveWatts < -60.0 && state.powerDialWattsSmooth < -45.0) {
+                        state.powerDialRegenActive = true
+                    }
+                }
+
+                if (liveWatts <= 25.0 || state.powerDialWattsSmooth <= 15.0) {
+                    // Throttle closed / coasting / regenerative braking: return needle calmly to 0 without fake downshift rev-ups
+                    state.powerDialShiftReset = false
+                    val coastDrop = state.powerDialNeedleFrac * (1.0 - dExp(-dt / 0.16))
+                    val stepZero = dMin(0.20, dMax(1.8 * dt, coastDrop))
+                    state.powerDialNeedleFrac = dMax(0.0, state.powerDialNeedleFrac - stepZero)
+                    if (state.powerDialNeedleFrac <= 0.05) {
+                        state.virtualPowerGear = 1
+                        state.powerDialGearHoldSec = 99.0
+                    }
+                } else {
+                    val wattsStep = 1000.0
+                    val hystWatts = 65.0
+                    val smoothDriveW = dMax(0.0, state.powerDialWattsSmooth)
+                    val prevGear = iMax(1, state.virtualPowerGear)
+                    val rawGear = iMax(1, floorInt(smoothDriveW / wattsStep) + 1)
+
+                    if (!state.powerDialShiftReset) {
+                        if (state.powerDialNeedleFrac <= 0.04 && prevGear == 1 && rawGear > 1 && state.powerDialGearHoldSec >= 0.45) {
+                            // Launching directly from 0 stop pin: engage target gear cleanly and climb smoothly from 0
+                            state.virtualPowerGear = rawGear
+                            state.powerDialGearHoldSec = 0.0
+                        } else if (rawGear > prevGear && smoothDriveW >= toDouble(prevGear) * wattsStep + hystWatts && state.powerDialGearHoldSec >= 0.50) {
+                            if (state.powerDialNeedleFrac >= 0.74 || state.powerDialGearHoldSec >= 0.90) {
+                                state.virtualPowerGear = rawGear
+                                state.powerDialGearHoldSec = 0.0
+                                if (state.powerDialNeedleFrac > 0.06) {
+                                    state.powerDialShiftReset = true
+                                }
+                            }
+                        } else if (rawGear < prevGear && smoothDriveW < toDouble(prevGear - 1) * wattsStep - hystWatts && state.powerDialGearHoldSec >= 0.55) {
+                            state.virtualPowerGear = rawGear
+                            state.powerDialGearHoldSec = 0.0
+                            if (state.powerDialNeedleFrac > 0.06) {
+                                state.powerDialShiftReset = true
+                            }
+                        }
+                    }
+
+                    if (state.powerDialShiftReset) {
+                        // Fast mechanical return-spring whip back to dial head (0), strictly counter-clockwise (<50 deg/frame -> zero 360 illusion)
+                        val springDrop = state.powerDialNeedleFrac * (1.0 - dExp(-dt / 0.042))
+                        val stepBack = dMin(0.22, dMax(5.2 * dt, springDrop))
+                        state.powerDialNeedleFrac = dMax(0.0, state.powerDialNeedleFrac - stepBack)
+                        if (state.powerDialNeedleFrac <= 0.025) {
+                            state.powerDialNeedleFrac = 0.0
+                            state.powerDialShiftReset = false
+                        }
+                    } else {
+                        val activeGear = iMax(1, state.virtualPowerGear)
+                        val gearFloor = toDouble(activeGear - 1) * wattsStep
+                        val targetNeedle = dClamp((smoothDriveW - gearFloor) / wattsStep, 0.0, 1.0)
+                        if (targetNeedle >= state.powerDialNeedleFrac) {
+                            if (rawGear > activeGear) {
+                                // Pulling briskly into upper shift zone before snapping back to 0
+                                val pullUp = (1.0 - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.16))
+                                val pullStep = dMin(0.11, dMin(2.6 * dt, dMax(0.9 * dt, pullUp)))
+                                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + pullStep, 0.0, 1.0)
+                            } else {
+                                // Smooth oil-damped mechanical climb from dial head toward reading
+                                val easedUp = (targetNeedle - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.36))
+                                val riseStep = dMin(0.065, dMin(1.40 * dt, easedUp))
+                                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + riseStep, 0.0, 1.0)
+                            }
+                        } else {
+                            val easedDown = (state.powerDialNeedleFrac - targetNeedle) * (1.0 - dExp(-dt / 0.26))
+                            val fallStep = dMin(0.09, dMin(2.0 * dt, easedDown))
+                            state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - fallStep, 0.0, 1.0)
+                        }
+                    }
+                }
+            }
+        } else {
+            state.powerDialShiftReset = false
+            state.powerDialRegenActive = false
+            val targetGNeedle = dClamp(dAbs(state.powerDialGSmooth), 0.0, 1.0)
+            if (targetGNeedle >= state.powerDialNeedleFrac) {
+                val gUp = (targetGNeedle - state.powerDialNeedleFrac) * (1.0 - dExp(-dt / 0.28))
+                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac + dMin(0.07, dMin(1.6 * dt, gUp)), 0.0, 1.0)
+            } else {
+                val gDown = (state.powerDialNeedleFrac - targetGNeedle) * (1.0 - dExp(-dt / 0.22))
+                state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - dMin(0.09, dMin(2.2 * dt, gDown)), 0.0, 1.0)
+            }
+        }
+
+        val rheoWatts = s.vehiclePowerWatts ?: state.lastValidPowerWatts
+        val isPeakBurst = (sig.hasPower && (targetOut >= 0.84 || rheoWatts >= 2200.0)) || (!sig.hasPower && gPos >= 0.78)
+        if (isPeakBurst) {
+            state.rheoPeakHoldSec = dMin(1.6, state.rheoPeakHoldSec + dt)
+        } else {
+            state.rheoPeakHoldSec = dMax(0.0, state.rheoPeakHoldSec - dt * 1.15)
+        }
+        val prevT = state.rheoActiveTier
+        var nextTier = prevT
+        if (state.rheoPeakHoldSec >= 0.55 || speed >= 50.0) {
+            nextTier = 3
+        } else if (prevT == 3) {
+            if (speed < 47.8 && state.rheoPeakHoldSec <= 0.10) {
+                nextTier = if (speed >= 23.2) 2 else 1
+            }
+        } else if (prevT == 2) {
+            if (speed >= 50.0) {
+                nextTier = 3
+            } else if (speed < 23.2) {
+                nextTier = 1
+            }
+        } else {
+            if (speed >= 50.0) {
+                nextTier = 3
+            } else if (speed >= 25.0) {
+                nextTier = 2
+            }
+        }
+        state.rheoActiveTier = nextTier
+        val tw1 = if (nextTier == 1) 1.0 else 0.0
+        val tw2 = if (nextTier == 2) 1.0 else 0.0
+        val tw3 = if (nextTier == 3) 1.0 else 0.0
+        val rw1 = reactiveExpEase(state.rheoW1, tw1, dt, 0.28)
+        val rw2 = reactiveExpEase(state.rheoW2, tw2, dt, 0.28)
+        val rw3 = reactiveExpEase(state.rheoW3, tw3, dt, 0.28)
+        val rSum = dMax(0.0001, rw1 + rw2 + rw3)
+        state.rheoW1 = rw1 / rSum
+        state.rheoW2 = rw2 / rSum
+        state.rheoW3 = rw3 / rSum
+
+        var targetSlider = if (speed < 25.0) ((speed / 25.0) / 3.0) else (if (speed < 50.0) ((1.0 + (speed - 25.0) / 25.0) / 3.0) else ((2.0 + dClamp((speed - 50.0) / 25.0, 0.0, 1.0)) / 3.0))
+        if (nextTier == 3 && speed < 50.0) {
+            targetSlider = dMax(targetSlider, 0.70 + 0.30 * targetOut)
+        }
+        state.rheoSliderPos = reactiveExpEase(state.rheoSliderPos, dClamp(targetSlider, 0.0, 1.0), dt, 0.14)
     }
 
     val effectiveNav = if (sig.isNavActive) liveNav else state.lastActiveNav
     val effectiveTires = if (sig.hasTirePressure) s.tirePressure else state.lastValidTires
-    return DashThemeContext( screen = screen, metrics = metrics, s = s, signals = sig, power = power, battery = bat, effectiveNav = effectiveNav, effectiveTires = effectiveTires, fx = state, now = now )
+    val effectiveGear = if (sig.hasVehicleGear) s.vehicleGear else state.lastValidGear
+    return DashThemeContext( screen = screen, metrics = metrics, s = s, signals = sig, power = power, battery = bat, effectiveNav = effectiveNav, effectiveTires = effectiveTires, effectiveGear = effectiveGear, fx = state, now = now )
 }
