@@ -4272,22 +4272,37 @@ final class DashboardController: ObservableObject {
         activeCandidateTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let routes = try await amapClient.planRouteOptions(
-                    key: key,
-                    originGcj02: originGcj,
-                    destinationGcj02: poi.coordinate,
-                    destinationName: poi.name,
-                    mode: mode,
-                    avoidHighwayForMotorcycle: avoidHighway,
-                    maxAlternatives: 3
-                )
+                // 高德可给出最多 3 条备选方案；百度骑行接口只返回单条，直接包装成一条候选。
+                let routes: [NavigationRoute]
+                if mapProvider == .amap {
+                    routes = try await amapClient.planRouteOptions(
+                        key: key,
+                        originGcj02: originGcj,
+                        destinationGcj02: poi.coordinate,
+                        destinationName: poi.name,
+                        mode: mode,
+                        avoidHighwayForMotorcycle: avoidHighway,
+                        maxAlternatives: 3
+                    )
+                } else {
+                    let single = try await activeMapClient.planCyclingRoute(
+                        key: key,
+                        originGcj02: originGcj,
+                        destinationGcj02: poi.coordinate,
+                        destinationName: poi.name,
+                        mode: mode,
+                        avoidHighwayForMotorcycle: avoidHighway,
+                        allowLongDistanceFallback: true
+                    )
+                    routes = [single]
+                }
                 guard !Task.isCancelled,
                       self.navCandidateRequestID == reqID,
                       !self.storedAmapKey.isEmpty else { return }
                 navCandidateRoutes = routes
                 navSelectedCandidateIndex = 0
                 isLoadingCandidateRoutes = false
-                appendLog("高德\(mode.displayName)备选路线已获取：\(poi.name) | 共 \(routes.count) 条方案", category: "NAV")
+                appendLog("\(mapProvider.shortName)\(mode.displayName)备选路线已获取：\(poi.name) | 共 \(routes.count) 条方案", category: "NAV")
             } catch is CancellationError {
                 guard self.navCandidateRequestID == reqID else { return }
                 isLoadingCandidateRoutes = false
@@ -4298,7 +4313,7 @@ final class DashboardController: ObservableObject {
                 navCandidateRoutes = []
                 navSelectedCandidateIndex = 0
                 navErrorMessage = uiMessageForNavError(error, fallback: "路线规划失败，请稍后重试")
-                appendLog("高德\(mode.displayName)多路线算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+                appendLog("\(mapProvider.shortName)\(mode.displayName)多路线算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
             }
         }
     }
@@ -4400,7 +4415,8 @@ final class DashboardController: ObservableObject {
                     destinationGcj02: poi.coordinate,
                     destinationName: poi.name,
                     mode: mode,
-                    avoidHighwayForMotorcycle: avoidHighway
+                    avoidHighwayForMotorcycle: avoidHighway,
+                    allowLongDistanceFallback: true
                 )
                 guard !Task.isCancelled,
                       self.navSessionID == sessionID,
@@ -4507,7 +4523,8 @@ final class DashboardController: ObservableObject {
                     destinationGcj02: current.destination,
                     destinationName: current.destinationName,
                     mode: current.travelMode,
-                    avoidHighwayForMotorcycle: avoidHighway
+                    avoidHighwayForMotorcycle: avoidHighway,
+                    allowLongDistanceFallback: true
                 )
                 guard !Task.isCancelled,
                       self.navSessionID == sessionID,

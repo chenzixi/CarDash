@@ -78,7 +78,9 @@ public protocol MapRouteServicing: AnyObject {
         originGcj02: NavigationGeoPoint,
         destinationGcj02: NavigationGeoPoint,
         destinationName: String,
-        mode: NavigationTravelMode
+        mode: NavigationTravelMode,
+        avoidHighwayForMotorcycle: Bool,
+        allowLongDistanceFallback: Bool
     ) async throws -> NavigationRoute
     func fetchStaticMapPNG(
         key rawKey: String,
