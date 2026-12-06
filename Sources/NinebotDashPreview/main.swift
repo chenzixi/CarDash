@@ -164,6 +164,7 @@ final class PreviewRunner {
     private var demoNavEnabled = false
     private var demoTpmsEnabled = true
     private var demoNitroState: String
+    private var demoGearOverrideRaw: Int? = nil
     private var nitroColorPreset: NitroColorPreset = .purple
     private var scriptedBurstClearUntilUptime: TimeInterval = 0
     private var scriptedBurstEndUptime: TimeInterval = 0
@@ -265,6 +266,15 @@ final class PreviewRunner {
                     }
                 }
                 self.recordLog("氮气配色切换 -> \(preset.displayName)", category: "NOS")
+            } else if action == "demo_gear_auto" {
+                self.lock.withLock { self.demoGearOverrideRaw = nil }
+                self.recordLog("模拟档位 -> 自动跟随车速", category: "GEAR")
+            } else if action.hasPrefix("demo_gear_") {
+                let rawStr = String(action.dropFirst("demo_gear_".count))
+                if let rawVal = Int(rawStr), let lbl = VehicleGearReading.ninebotLabel(forRaw: rawVal) {
+                    self.lock.withLock { self.demoGearOverrideRaw = rawVal }
+                    self.recordLog("模拟切档 -> \(lbl) (raw=\(rawVal))", category: "GEAR")
+                }
             }
         }
         previewServer.onRequestLogs = { [weak self] in
@@ -312,8 +322,8 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil) = lock.withLock {
-            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime)
+        let (theme, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil, gearOverride) = lock.withLock {
+            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime, demoGearOverrideRaw)
         }
         let stats = streamer.stats
 
@@ -345,6 +355,9 @@ final class PreviewRunner {
         }
 
         var snapWithNitro = snap
+        if let rawG = gearOverride {
+            snapWithNitro.vehicleGear = VehicleGearReading.fromNinebotRaw(rawG)
+        }
         let autoNitro = nitroEngine.step(
             config: NitroBoostConfig(
                 enabled: nitroPreview != "off",
@@ -422,9 +435,9 @@ final class PreviewRunner {
                 rearTireBar: snap.tirePressure.rearPressureBar,
                 frontTireTempC: snap.tirePressure.frontTemperatureC,
                 rearTireTempC: snap.tirePressure.rearTemperatureC,
-                vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.label : nil,
-                vehicleGearRaw: snap.vehicleGear.rawValue,
-                vehicleGearSource: snap.vehicleGear.source.rawValue,
+                vehicleGearLabel: snapWithNitro.vehicleGear.hasData ? snapWithNitro.vehicleGear.label : nil,
+                vehicleGearRaw: snapWithNitro.vehicleGear.rawValue,
+                vehicleGearSource: snapWithNitro.vehicleGear.source.rawValue,
                 bleConnected: snap.bleConnected,
                 telemetrySource: snap.telemetrySource.rawValue,
                 ninebotRunning: stats.isRunning,
@@ -1675,7 +1688,8 @@ if let reviewDir = parseArg("--dump-review") {
         vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.84,
         speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48.2],
         timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
-        tirePressure: .samplePreview
+        tirePressure: .samplePreview,
+        vehicleGear: .samplePreview
     )
     let gpsOnlySnap = TelemetrySnapshot(
         speedKmh: 52.4, maxSpeedKmh: 61.8, avgSpeedKmh: 35.4, tripDistanceKm: 8.42,
@@ -1696,7 +1710,8 @@ if let reviewDir = parseArg("--dump-review") {
         batterySourceKind: .voltageEstimated, batteryNominalVoltage: 72, batteryIsEstimated: true,
         vehicleRangeKm: nil, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.92,
         speedHistory: [15, 24, 33, 39, 43, 41.8],
-        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80
+        timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+        vehicleGear: VehicleGearReading.fromNinebotRaw(2)
     )
     let extremeSnap = TelemetrySnapshot(
         speedKmh: 108.4, maxSpeedKmh: 112.0, avgSpeedKmh: 68.5, tripDistanceKm: 28.90,
@@ -1707,7 +1722,8 @@ if let reviewDir = parseArg("--dump-review") {
         vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.72,
         speedHistory: [54, 68, 82, 94, 102, 106, 108.4],
         timestamp: now, isSimulated: false, dashboardConnected: true, maxScaleKmh: 120,
-        tirePressure: .samplePreview
+        tirePressure: .samplePreview,
+        vehicleGear: VehicleGearReading.fromNinebotRaw(5)
     )
     var navTpmsSnap = bleTpmsSnap
     navTpmsSnap.navigation = demoNav
@@ -1754,6 +1770,137 @@ if let reviewDir = parseArg("--dump-review") {
             try sheetJPG.write(to: sheetURL)
             print("Wrote review sheet \(sheetURL.path) (\(sheetJPG.count) bytes, 9 tiles)")
         }
+    }
+    exit(0)
+}
+
+if let gearSeqDir = parseArg("--dump-gear-seq") {
+    let renderer = DashboardRenderer()
+    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "gearshift") ?? .gearShift
+    let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
+    try FileManager.default.createDirectory(atPath: gearSeqDir, withIntermediateDirectories: true)
+
+    let t0 = 1_700_002_000.0
+    var base = TelemetrySnapshot(
+        speedKmh: 52.0, maxSpeedKmh: 72.0, avgSpeedKmh: 38.4, tripDistanceKm: 14.2,
+        tripDurationSec: 1120, altitudeMeters: 42, headingDegrees: 118, gpsAccuracyMeters: 3.0,
+        hasGPSFix: true, longitudinalG: 0.36,
+        telemetrySource: .vehicleBLE, vehiclePowerWatts: 1860, peakPowerWatts: 3120,
+        peakRegenWatts: -640, vehicleBatteryPercent: 84, vehicleBatteryVoltage: 78.8,
+        batterySourceKind: .vehicleBLE, batteryNominalVoltage: 72,
+        vehicleRangeKm: 56.0, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.85,
+        speedHistory: [24, 30, 38, 44, 48, 51, 52],
+        timestamp: Date(timeIntervalSince1970: t0), isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
+        tirePressure: .samplePreview,
+        vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+    )
+
+    // Warm up on D (raw=2)
+    _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    var curTime = t0
+    let stepDt = 1.0 / 30.0
+    for _ in 0..<10 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    }
+
+    var tiles: [(title: String, image: CGImage, covered: Bool)] = []
+    func saveFrame(_ slug: String, _ title: String, _ snap: TelemetrySnapshot) throws {
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: screen),
+              let cg = renderer.makeCGImage(from: pb),
+              let jpg = renderer.encodeJPEG(from: cg, quality: 0.92) else {
+            fputs("Failed to render gear seq frame \(slug)\n", stderr)
+            exit(1)
+        }
+        let outURL = URL(fileURLWithPath: gearSeqDir).appendingPathComponent("\(theme.rawValue)_\(slug).jpg")
+        try jpg.write(to: outURL)
+        tiles.append((title, cg, true))
+    }
+
+    // Tile 1: Steady D (Cyan) before shift
+    try saveFrame("01_steady_D", "1. 稳态 D 档 · 极电青蓝", base)
+
+    // Trigger upshift D -> S (Blazing Flame)
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+    base.speedKmh = 60.0
+    base.vehiclePowerWatts = 2480
+    let shiftCheckpoints: [(Int, String, String)] = [
+        (3,  "02_D_to_S_010s", "2. D→S t=0.10s · 巨字爆发 + 光刃"),
+        (8,  "03_D_to_S_027s", "3. D→S t=0.27s · 全屏冲击波展开变色"),
+        (15, "04_D_to_S_050s", "4. D→S t=0.50s · 冲击波抵边全屏变色"),
+        (23, "05_D_to_S_077s", "5. D→S t=0.77s · 巨字放大消散"),
+        (36, "06_steady_S",    "6. 稳态 S 档 · 炽焰赤橙锁定")
+    ]
+    var frameIdx = 0
+    for (targetF, slug, title) in shiftCheckpoints {
+        while frameIdx < targetF {
+            frameIdx += 1
+            curTime += stepDt
+            base.timestamp = Date(timeIntervalSince1970: curTime)
+            if frameIdx == targetF {
+                try saveFrame(slug, title, base)
+            } else {
+                _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+            }
+        }
+    }
+
+    // Trigger upshift S -> X1 (Plasma Violet) & capture mid-expansion
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(5)
+    base.speedKmh = 68.0
+    base.vehiclePowerWatts = 3100
+    for f in 1...10 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        if f == 10 {
+            try saveFrame("07_S_to_X1_033s", "7. S→X1 t=0.33s · 霓虹幻紫波前展开", base)
+        } else {
+            _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+        }
+    }
+    for _ in 11...40 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    }
+
+    // Trigger upshift X1 -> X2 (Molten Gold) & capture mid-expansion
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(6)
+    for f in 1...9 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        if f == 9 {
+            try saveFrame("08_X1_to_X2_030s", "8. X1→X2 t=0.30s · 鎏金红莲展开", base)
+        } else {
+            _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+        }
+    }
+    for _ in 10...40 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+    }
+
+    // Trigger downshift X2 -> E (Quantum Emerald) & capture mid-expansion
+    base.vehicleGear = VehicleGearReading.fromNinebotRaw(1)
+    base.speedKmh = 28.0
+    base.vehiclePowerWatts = 520
+    for f in 1...9 {
+        curTime += stepDt
+        base.timestamp = Date(timeIntervalSince1970: curTime)
+        if f == 9 {
+            try saveFrame("09_X2_to_E_030s", "9. X2→E t=0.30s · 降档箭头 + 翠绿展开", base)
+        } else {
+            _ = renderer.renderPixelBuffer(snapshot: base, theme: theme, screenProfile: screen)
+        }
+    }
+
+    if let sheetCG = composeReviewContactSheet(theme: theme, tiles: tiles),
+       let sheetJPG = renderer.encodeJPEG(from: sheetCG, quality: 0.92) {
+        let sheetURL = URL(fileURLWithPath: gearSeqDir).appendingPathComponent("\(theme.rawValue)_shift_sheet.jpg")
+        try sheetJPG.write(to: sheetURL)
+        print("Wrote gear shift sequence sheet \(sheetURL.path) (\(sheetJPG.count) bytes, 9 frames)")
     }
     exit(0)
 }

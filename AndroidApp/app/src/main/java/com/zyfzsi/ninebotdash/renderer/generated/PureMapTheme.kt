@@ -605,7 +605,7 @@ private fun drawPureMapGuidanceAndLoad(canvas: DashCanvas, ctx: DashThemeContext
         val secondaryText: String
         if (nav.status == NavigationStatus.PLANNING) {
             primaryText = "规划中"
-            secondaryText = truncateLabel(if (nav.destinationName.isEmpty()) "计算骑行路线" else nav.destinationName, 8)
+            secondaryText = truncateLabel(if (nav.destinationName.isEmpty()) "计算导航路线" else nav.destinationName, 8)
         } else if (nav.status == NavigationStatus.ARRIVED) {
             primaryText = "已到达"
             secondaryText = truncateLabel(if (nav.destinationName.isEmpty()) "导航结束" else nav.destinationName, 8)

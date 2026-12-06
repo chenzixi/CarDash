@@ -73,6 +73,14 @@ public final class CyclingNavigationEngine {
     private var lastUpdateUptime: Double = -.infinity
     private var lastAcceptedFixUptime: Double = -.infinity
     private var lastGcj02: NavigationGeoPoint?
+    // Cached full-route off-route recovery to avoid scanning 10k+ segments at 30 Hz between 1 Hz GPS fixes
+    private var lastFullRecoveryPoint: NavigationGeoPoint?
+    private var lastFullRecoveryHadCourse: Bool = false
+    private var lastFullRecoveryHeadingDeg: Double = 0.0
+    private var lastFullRecoverySegIdx: Int = 0
+    private var lastFullRecoveryDist: Double = .infinity
+    private var lastFullRecoveryFrac: Double = 0.0
+    private var lastFullRecoveryProj: NavigationGeoPoint?
 
     public init() {}
 
@@ -106,6 +114,7 @@ public final class CyclingNavigationEngine {
             matchedVertexIndex = 0
             matchedCumulativeMeters = 0.0
             offRouteSinceUptime = nil
+            clearFullRecoveryCacheLocked()
             if isReroute && uptime > 0 {
                 lastRerouteUptime = uptime
             } else if !isReroute {
@@ -154,6 +163,17 @@ public final class CyclingNavigationEngine {
         matchedCumulativeMeters = 0.0
         offRouteSinceUptime = nil
         lastRerouteUptime = -.infinity
+        clearFullRecoveryCacheLocked()
+    }
+
+    private func clearFullRecoveryCacheLocked() {
+        lastFullRecoveryPoint = nil
+        lastFullRecoveryHadCourse = false
+        lastFullRecoveryHeadingDeg = 0.0
+        lastFullRecoverySegIdx = 0
+        lastFullRecoveryDist = .infinity
+        lastFullRecoveryFrac = 0.0
+        lastFullRecoveryProj = nil
     }
 
     /// Advances navigation state from a GPS/telemetry sample and builds a render-ready `NavigationHUDState`.
@@ -253,6 +273,9 @@ public final class CyclingNavigationEngine {
             let riderGcj = gcjPoint ?? route.origin
             let totalRouteLen = max(1.0, flattened.last?.cumulativeMeters ?? route.totalDistanceMeters)
             let hasReliableCourse = speedKmh >= 4.0 && hasMovingHeading
+            let effectiveOffRouteThreshold = route.travelMode == .motorcycle
+                ? offRouteThresholdMeters * 1.25
+                : offRouteThresholdMeters
 
             // 1. Direction- & progress-aware segment matching (prevents U-turn & crossing leg jumps)
             let searchStart = max(0, matchedVertexIndex - 6)
@@ -264,13 +287,37 @@ public final class CyclingNavigationEngine {
             var bestProj = flattened[bestSegIdx].point
 
             if flattened.count >= 2 {
-                func evaluateRange(_ lo: Int, _ hi: Int, applyProgressBias: Bool) {
+                let cosRiderLat = max(0.05, cos(riderGcj.latitude * .pi / 180.0))
+                func evaluateRange(_ lo: Int, _ hi: Int, applyProgressBias: Bool, pruneByBestScore: Bool) {
                     guard lo <= hi else { return }
+                    var padLat = 0.0
+                    var padLng = 0.0
+                    var pruneActive = pruneByBestScore && bestScore.isFinite && bestScore < 50_000.0
+                    if pruneActive {
+                        padLat = bestScore / 110_000.0 + 0.0005
+                        padLng = bestScore / (110_000.0 * cosRiderLat) + 0.0005
+                    }
                     for i in lo...hi {
+                        let a = flattened[i].point
+                        let b = flattened[i + 1].point
+                        if pruneActive {
+                            let minLat = min(a.latitude, b.latitude)
+                            let maxLat = max(a.latitude, b.latitude)
+                            if riderGcj.latitude < minLat - padLat || riderGcj.latitude > maxLat + padLat {
+                                continue
+                            }
+                            if abs(a.longitude - b.longitude) < 180.0 {
+                                let minLng = min(a.longitude, b.longitude)
+                                let maxLng = max(a.longitude, b.longitude)
+                                if riderGcj.longitude < minLng - padLng || riderGcj.longitude > maxLng + padLng {
+                                    continue
+                                }
+                            }
+                        }
                         let res = GeoCoordMath.projectPointToSegment(
                             p: riderGcj,
-                            a: flattened[i].point,
-                            b: flattened[i + 1].point
+                            a: a,
+                            b: b
                         )
                         let sStart = flattened[i].cumulativeMeters
                         let sEnd = flattened[i + 1].cumulativeMeters
@@ -302,13 +349,45 @@ public final class CyclingNavigationEngine {
                             bestSegIdx = i
                             bestFrac = res.alongFraction
                             bestProj = res.projectedPoint
+                            if pruneByBestScore && bestScore < 50_000.0 {
+                                pruneActive = true
+                                padLat = bestScore / 110_000.0 + 0.0005
+                                padLng = bestScore / (110_000.0 * cosRiderLat) + 0.0005
+                            }
                         }
                     }
                 }
-                evaluateRange(searchStart, searchEnd, applyProgressBias: true)
-                // Full-route recovery triggers at offRouteThresholdMeters (45 m) so no gap exists before reroute
-                if bestDist > offRouteThresholdMeters {
-                    evaluateRange(0, flattened.count - 2, applyProgressBias: false)
+                evaluateRange(searchStart, searchEnd, applyProgressBias: true, pruneByBestScore: false)
+                // Full-route recovery triggers at effectiveOffRouteThreshold so no gap exists before reroute
+                if bestDist > effectiveOffRouteThreshold {
+                    let canReuseCache: Bool
+                    if let cachedPt = lastFullRecoveryPoint,
+                       let cachedProj = lastFullRecoveryProj,
+                       lastFullRecoverySegIdx < flattened.count - 1,
+                       abs(cachedPt.latitude - riderGcj.latitude) < 1e-6,
+                       abs(cachedPt.longitude - riderGcj.longitude) < 1e-6,
+                       lastFullRecoveryHadCourse == hasReliableCourse,
+                       (!hasReliableCourse || abs(GeoCoordMath.shortestAngleDeltaDeg(from: lastFullRecoveryHeadingDeg, to: smoothedHeadingDeg)) < 8.0) {
+                        bestSegIdx = lastFullRecoverySegIdx
+                        bestDist = lastFullRecoveryDist
+                        bestFrac = lastFullRecoveryFrac
+                        bestProj = cachedProj
+                        canReuseCache = true
+                    } else {
+                        canReuseCache = false
+                    }
+                    if !canReuseCache {
+                        evaluateRange(0, flattened.count - 2, applyProgressBias: false, pruneByBestScore: true)
+                        lastFullRecoveryPoint = riderGcj
+                        lastFullRecoveryHadCourse = hasReliableCourse
+                        lastFullRecoveryHeadingDeg = smoothedHeadingDeg
+                        lastFullRecoverySegIdx = bestSegIdx
+                        lastFullRecoveryDist = bestDist
+                        lastFullRecoveryFrac = bestFrac
+                        lastFullRecoveryProj = bestProj
+                    }
+                } else {
+                    clearFullRecoveryCacheLocked()
                 }
             } else {
                 bestDist = GeoCoordMath.haversineMeters(riderGcj, flattened[0].point)
@@ -319,7 +398,7 @@ public final class CyclingNavigationEngine {
             let segEndCum = (bestSegIdx + 1 < flattened.count) ? flattened[bestSegIdx + 1].cumulativeMeters : segStartCum
             let newCum = segStartCum + (segEndCum - segStartCum) * bestFrac
 
-            if bestDist <= offRouteThresholdMeters {
+            if bestDist <= effectiveOffRouteThreshold {
                 matchedVertexIndex = bestSegIdx
                 matchedCumulativeMeters = max(matchedCumulativeMeters - 10.0, newCum)
                 offRouteSinceUptime = nil
@@ -350,7 +429,7 @@ public final class CyclingNavigationEngine {
                 if !hasValidCurrentFix {
                     // Stale or low-accuracy GPS must clear the timer so one old fix never triggers rerouting
                     offRouteSinceUptime = nil
-                } else if bestDist <= offRouteThresholdMeters {
+                } else if bestDist <= effectiveOffRouteThreshold {
                     offRouteSinceUptime = nil
                 } else if hasReliableFreshFix {
                     if let since = offRouteSinceUptime {
@@ -410,7 +489,13 @@ public final class CyclingNavigationEngine {
             )
             let remDur: Double
             if speedKmh >= 8.0 && remainingMeters > 100.0 {
-                let speedMps = max(2.2, min(16.0, speedKmh / 3.6))
+                let maxLiveSpeedMps: Double
+                switch route.travelMode {
+                case .motorcycle: maxLiveSpeedMps = 33.3
+                case .electrobike: maxLiveSpeedMps = 20.0
+                case .bicycling: maxLiveSpeedMps = 11.0
+                }
+                let speedMps = max(2.2, min(maxLiveSpeedMps, speedKmh / 3.6))
                 let liveEst = remainingMeters / speedMps
                 remDur = amapRemDur * 0.65 + liveEst * 0.35
             } else {
@@ -698,6 +783,9 @@ public final class CyclingNavigationEngine {
         if distToTurnMeters > 0.0 && distToTurnMeters < 110.0 {
             return 1.25
         }
+        if speedKmh >= 65.0 {
+            return 2.65
+        }
         if speedKmh >= 42.0 {
             return 2.30
         }
@@ -857,7 +945,7 @@ public final class CyclingNavigationEngine {
             maneuver: .straight,
             nextTurnDistanceMeters: 0.0,
             nextRoadName: "",
-            instructionText: overrideStatus == .planning ? "正在规划骑行路线…" : "",
+            instructionText: overrideStatus == .planning ? "正在规划\(travelMode.displayName)路线…" : "",
             remainingDistanceMeters: 0.0,
             remainingDurationSeconds: 0.0,
             routeProgress: 0.0,

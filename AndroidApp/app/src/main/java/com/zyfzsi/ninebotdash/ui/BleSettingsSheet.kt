@@ -41,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +96,8 @@ fun BleSettingsSheet(
     onClearPairedCredentials: () -> Unit,
     onUpdateProfile: (NinebotVehicleProfile) -> Unit,
     onStartScan: () -> Unit,
-    onStopScan: () -> Unit
+    onStopScan: () -> Unit,
+    onGearDiagnosticProbeChange: (Boolean) -> Unit = {}
 ) {
     val haptic = LocalHapticFeedback.current
     var snInput by remember(state.bleCredentials) { mutableStateOf(state.bleCredentials?.sn ?: "") }
@@ -121,6 +123,14 @@ fun BleSettingsSheet(
         }
     }
     var showAdvancedBoards by remember { mutableStateOf(false) }
+    DisposableEffect(showAdvancedBoards) {
+        onGearDiagnosticProbeChange(showAdvancedBoards)
+        onDispose {
+            if (showAdvancedBoards) {
+                onGearDiagnosticProbeChange(false)
+            }
+        }
+    }
     var showUsageGuide by remember { mutableStateOf(false) }
 
     var bleHex by remember(state.vehicleProfile) { mutableStateOf(String.format(Locale.US, "%02X", state.vehicleProfile.bleBoard)) }

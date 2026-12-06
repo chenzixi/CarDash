@@ -57,7 +57,8 @@ private enum GalleryPreviewScenario: String, CaseIterable, Identifiable, Hashabl
                 vehicleRangeKm: 61.2, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.84,
                 speedHistory: [12, 22, 31, 38, 44, 48, 52, 49, 46, 48.2],
                 timestamp: timestamp, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
-                tirePressure: .samplePreview
+                tirePressure: .samplePreview,
+                vehicleGear: .samplePreview
             )
         case .gpsOnly:
             return TelemetrySnapshot(
@@ -105,7 +106,8 @@ private enum GalleryPreviewScenario: String, CaseIterable, Identifiable, Hashabl
                 vehicleRangeKm: 56.4, vehicleMainPowerOn: true, bleConnected: true, batteryLevel: 0.86,
                 speedHistory: [18, 24, 30, 34, 39, 44, 41, 43.2],
                 timestamp: timestamp, isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
-                navigation: nav, tirePressure: .samplePreview
+                navigation: nav, tirePressure: .samplePreview,
+                vehicleGear: .samplePreview
             )
         }
     }
@@ -220,7 +222,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
 
     private let queue = DispatchQueue(label: "NinebotDash.themeGalleryPreview", qos: .userInitiated)
     private let liveRenderer = DashboardRenderer()
-    private let thumbnailRenderer = DashboardRenderer()
+    private let thumbnailRenderer = DashboardRenderer(spriteCacheByteLimit: 12 * 1024 * 1024)
     private let simulator = DemoRideSimulator()
     private let colorSpace = CGColorSpaceCreateDeviceRGB()
 
@@ -701,7 +703,14 @@ struct ThemeGalleryView: View {
         .gesture(themeSwipeGesture)
         .overlay(alignment: .topLeading) {
             if !isInspectedCompatibleWithPreviewScreen {
-                GalleryOverlayChip(text: "未声明适配此屏", dotColor: DS.amber)
+                let previewBrand = previewScreen.profile.brand
+                let label: String = {
+                    if let b = previewBrand, !inspectedTheme.compatibility.supports(brand: b) {
+                        return "不支持\(b.displayName)"
+                    }
+                    return "未声明适配此屏"
+                }()
+                GalleryOverlayChip(text: label, dotColor: DS.amber)
                     .padding(8)
             }
         }
@@ -1078,32 +1087,43 @@ struct ThemeGalleryView: View {
 
     private var bottomApplyBar: some View {
         let isAlreadyActive = inspectedTheme == controller.selectedTheme
+        let isBlockedByBrand = inspectedTheme.capabilities.requiresNinebotBLE
+            && !inspectedTheme.compatibility.supports(brand: controller.dashboardModel.brand)
+        let isDisabled = isAlreadyActive || isBlockedByBrand
         return Button {
-            guard !isAlreadyActive else { return }
+            guard !isDisabled else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             withAnimation(.easeInOut(duration: 0.16)) {
                 controller.selectedTheme = inspectedTheme
             }
         } label: {
             HStack(spacing: 8) {
-                if isAlreadyActive {
+                if isBlockedByBrand {
+                    Image(systemName: "nosign")
+                        .font(.body.weight(.bold))
+                } else if isAlreadyActive {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.body.weight(.bold))
                 }
-                Text(isAlreadyActive ? "当前已使用「\(inspectedTheme.displayName)」" : "应用「\(inspectedTheme.displayName)」")
+                Text(
+                    isBlockedByBrand
+                        ? "仅支持九号蓝牙车型，不支持\(controller.dashboardModel.brand.displayName)"
+                        : (isAlreadyActive ? "当前已使用「\(inspectedTheme.displayName)」" : "应用「\(inspectedTheme.displayName)」")
+                )
                     .font(.headline)
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity, minHeight: 54)
-            .background(isAlreadyActive ? DS.surfaceHigh : DS.accent)
-            .foregroundStyle(isAlreadyActive ? DS.textSecondary : DS.onAccent)
+            .background(isDisabled ? DS.surfaceHigh : DS.accent)
+            .foregroundStyle(isBlockedByBrand ? DS.amber : (isAlreadyActive ? DS.textSecondary : DS.onAccent))
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(isAlreadyActive ? DS.border : Color.clear, lineWidth: 1)
+                    .stroke(isBlockedByBrand ? DS.amber.opacity(0.4) : (isAlreadyActive ? DS.border : Color.clear), lineWidth: 1)
             )
-            .shadow(color: isAlreadyActive ? .clear : DS.accent.opacity(0.24), radius: 14, y: 5)
+            .shadow(color: isDisabled ? .clear : DS.accent.opacity(0.24), radius: 14, y: 5)
         }
+        .disabled(isDisabled)
         .buttonStyle(.plain)
         .padding(.horizontal, 16)
         .padding(.top, 10)
@@ -1322,13 +1342,26 @@ private struct ThemeDetailSheet: View {
                     )
 
                     if !theme.compatibility.supports(model: currentModel) {
+                        let mismatchText: String = !theme.compatibility.supports(brand: currentModel.brand)
+                            ? "当前设置为「\(currentModel.displayName)」，该主题仅支持\(theme.compatibility.compactBrandsSummary)，不支持\(currentModel.brand.displayName)。"
+                            : "你当前设置为「\(currentModel.displayName)」，该主题未声明适配此尺寸，切换后将使用兜底缩放。"
                         HStack(spacing: 6) {
                             Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(DS.amber)
                                 .font(.caption)
-                            Text("你当前设置为「\(currentModel.displayName)」，该主题未声明适配此尺寸，切换后将使用兜底缩放。")
+                            Text(mismatchText)
                                 .font(.caption)
                                 .foregroundStyle(DS.amber)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if theme.capabilities.requiresNinebotBLE {
+                        HStack(spacing: 6) {
+                            Image(systemName: "dot.radiowaves.left.and.right")
+                                .foregroundStyle(DS.accentText)
+                                .font(.caption)
+                            Text("此主题需配对九号原厂蓝牙凭证以读取实时档位，换挡瞬间触发居中巨字与全屏冲击波变色特效（未配对时可在模拟骑行预览）。")
+                                .font(.caption)
+                                .foregroundStyle(DS.textSecondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
@@ -1399,6 +1432,9 @@ private struct ThemeDetailSheet: View {
         }
         if theme.isContinuousDynamic {
             tags.append(("常驻动效", DS.purple))
+        }
+        if theme.capabilities.requiresNinebotBLE {
+            tags.append(("需九号蓝牙凭证", DS.amber))
         }
         return tags
     }

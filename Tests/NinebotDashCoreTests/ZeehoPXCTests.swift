@@ -43,7 +43,7 @@ final class ZeehoPXCTests: XCTestCase {
             dashboardConnected: true, maxScaleKmh: 80
         )
         for theme in DashboardTheme.allCases {
-            if theme.capabilities.isReactiveLayout {
+            if theme.capabilities.isReactiveLayout && theme.compatibility.supports(brand: .zeeho) {
                 XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO 6.2\"")
             }
             let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: model.screenProfile)
@@ -53,6 +53,7 @@ final class ZeehoPXCTests: XCTestCase {
                 XCTAssertEqual(CVPixelBufferGetHeight(pb), 480)
             }
         }
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: model), "gearshift is Ninebot BLE exclusive and must not support ZEEHO 6.2\"")
     }
 
     func testZeeho62MediaSizeNegotiation() {
@@ -479,7 +480,7 @@ final class ZeehoPXCTests: XCTestCase {
         )
         var sampleBuffer: CVPixelBuffer?
         for theme in DashboardTheme.allCases {
-            if theme.capabilities.isReactiveLayout {
+            if theme.capabilities.isReactiveLayout && theme.compatibility.supports(brand: .zeeho) {
                 XCTAssertTrue(theme.compatibility.supports(model: model), "\(theme.rawValue) should support ZEEHO AE3")
             }
             let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: model.screenProfile)
@@ -490,6 +491,7 @@ final class ZeehoPXCTests: XCTestCase {
                 if sampleBuffer == nil { sampleBuffer = pb }
             }
         }
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: model), "gearshift is Ninebot BLE exclusive and must not support ZEEHO AE3")
 
         let pb = try XCTUnwrap(sampleBuffer)
         var frames: [EncodedH264Frame] = []

@@ -181,19 +181,27 @@ public struct ThemeCapabilities: Equatable, Sendable {
     public let isContinuousDynamic: Bool
     /// Uses full-screen 1024x1024 street map tiles across both free-ride cruise and turn-by-turn navigation.
     public let usesFullScreenMap: Bool
+    /// Requires authenticated Ninebot BLE credentials for live vehicle-only telemetry (e.g. real-time gear shift FX); excludes ZEEHO.
+    public let requiresNinebotBLE: Bool
+    /// Reads/renders live vehicle gear (`s.vehicleGear` / `ctx.effectiveGear`); enables on-demand BLE gear polling (`0x01:0x09`).
+    public let usesGear: Bool
 
     public init(
         isReactiveLayout: Bool = false,
         supportsNavigation: Bool = false,
         usesMapBackdrop: Bool = false,
         isContinuousDynamic: Bool = false,
-        usesFullScreenMap: Bool = false
+        usesFullScreenMap: Bool = false,
+        requiresNinebotBLE: Bool = false,
+        usesGear: Bool = false
     ) {
         self.isReactiveLayout = isReactiveLayout
         self.supportsNavigation = supportsNavigation
         self.usesMapBackdrop = usesMapBackdrop
         self.isContinuousDynamic = isContinuousDynamic
         self.usesFullScreenMap = usesFullScreenMap
+        self.requiresNinebotBLE = requiresNinebotBLE
+        self.usesGear = usesGear
     }
 }
 
@@ -380,6 +388,11 @@ public enum VehicleGearSource: String, Codable, Sendable, Equatable {
 /// - Ninebot BLE `DIS 0x01:0x09` (`set_gear`, verified on Mz330 / DIS_3.1.5 / DIS_v601).
 /// - External motor controllers (FarDriver / LingBo / Suniu / SPD / AUSI / APT `gear` field).
 /// - Built-in `DemoRideSimulator`.
+///
+/// Note for theme authors: only the currently active gear is reported (the vehicle's custom
+/// enabled-gear list is not fetched by default). Themes that render unselected gear slots in a
+/// gear ladder should render the complete standard set (`A / E / D / S / X1 / X2`) to avoid
+/// missing slots or layout jumps on vehicles with custom gear setups.
 public struct VehicleGearReading: Equatable, Codable, Sendable {
     public static let samplePreview = VehicleGearReading(
         rawValue: 3,

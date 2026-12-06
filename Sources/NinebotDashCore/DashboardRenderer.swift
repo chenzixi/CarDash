@@ -20,6 +20,9 @@ import AppKit
 public final class DashboardRenderer {
     public static let width = 848
     public static let height = 480
+    /// Default decoded sprite LRU cache budget per renderer (28 MiB fits all 3 tiers + blink states
+    /// of the heaviest Live2D theme without thrashing, while evicting older themes on switch).
+    public static let defaultSpriteCacheByteLimit = 28 * 1024 * 1024
 
     /// Known Ninebot 5-inch native overlay regions measured on real hardware (848x480).
     public static let ninebotTopStatusBarZone = CGRect(x: 0, y: 0, width: 848, height: 48)
@@ -32,23 +35,53 @@ public final class DashboardRenderer {
         let height: Int
     }
 
+    private struct CachedSprite {
+        let image: CGImage
+        let bytes: Int
+        var lastTick: UInt64
+    }
+
     let colorSpace = CGColorSpaceCreateDeviceRGB()
+    private let spriteCacheByteLimit: Int
     private let poolLock = NSLock()
     private var pixelBufferPools: [PoolSizeKey: CVPixelBufferPool] = [:]
     private let fontCacheLock = NSLock()
     private var fontCache: [FontCacheKey: CTFont] = [:]
     private let imageCacheLock = NSLock()
-    private var imageCache: [String: CGImage] = [:]
+    private var imageCache: [String: CachedSprite] = [:]
+    private var imageCacheBytes: Int = 0
+    private var imageAccessTick: UInt64 = 0
+    private var spriteURLIndex: [String: URL]?
     private var missingImages: Set<String> = []
     private var dynamicMapBackdrop: CGImage?
     private let powerFX = PowerFXState()
     private let reactiveFX = ReactiveThemeState()
     private let nitroFX = NitroOverlayFXState()
 
-    public init() {
+    public init(spriteCacheByteLimit: Int = DashboardRenderer.defaultSpriteCacheByteLimit) {
+        self.spriteCacheByteLimit = max(1, spriteCacheByteLimit)
         let defaultKey = PoolSizeKey(width: Self.width, height: Self.height)
         if let pool = Self.createPool(width: Self.width, height: Self.height) {
             pixelBufferPools[defaultKey] = pool
+        }
+    }
+
+    /// Current estimated byte size of decoded theme sprites held in this renderer's LRU cache.
+    public var spriteCacheByteCount: Int {
+        imageCacheLock.withLock { imageCacheBytes }
+    }
+
+    /// Number of decoded theme sprites currently held in this renderer's LRU cache.
+    public var spriteCacheEntryCount: Int {
+        imageCacheLock.withLock { imageCache.count }
+    }
+
+    /// Evicts all cached theme sprites from memory (safe to call on memory pressure or view dismiss).
+    public func clearSpriteCache() {
+        imageCacheLock.withLock {
+            imageCache.removeAll(keepingCapacity: false)
+            imageCacheBytes = 0
+            missingImages.removeAll(keepingCapacity: false)
         }
     }
 
@@ -333,17 +366,8 @@ public final class DashboardRenderer {
 
     // MARK: - Cached Cross-Platform Theme Sprite Loader (SwiftPM Bundle.module + iOS Xcode Bundle.main)
 
-    fileprivate func loadImage(named name: String) -> CGImage? {
-        if name == "__nav_map_backdrop" {
-            return imageCacheLock.withLock { dynamicMapBackdrop }
-        }
-        if let cached = imageCacheLock.withLock({ imageCache[name] }) {
-            return cached
-        }
-        if imageCacheLock.withLock({ missingImages.contains(name) }) {
-            return nil
-        }
-
+    private static func buildSpriteURLIndex() -> [String: URL] {
+        var index: [String: URL] = [:]
         var candidateBundles: [Bundle] = []
         #if SWIFT_PACKAGE
         candidateBundles.append(Bundle.module)
@@ -351,13 +375,85 @@ public final class DashboardRenderer {
         candidateBundles.append(Bundle.main)
         candidateBundles.append(Bundle(for: DashboardRenderer.self))
 
-        let subdirs: [String?] = ["Resources/Firefly", "Firefly", "Resources", nil]
-        var foundURL: URL?
-        outer: for bundle in candidateBundles {
-            for sub in subdirs {
-                if let url = bundle.url(forResource: name, withExtension: "png", subdirectory: sub) {
+        let fm = FileManager.default
+        for bundle in candidateBundles {
+            // 1. Recursively index `Resources/` (SwiftPM `.copy("Resources")` or folder references)
+            if let resRoot = bundle.url(forResource: "Resources", withExtension: nil),
+               let enumerator = fm.enumerator(
+                   at: resRoot,
+                   includingPropertiesForKeys: [.isRegularFileKey],
+                   options: [.skipsHiddenFiles]
+               ) {
+                for case let url as URL in enumerator where url.pathExtension.lowercased() == "png" {
+                    let key = url.deletingPathExtension().lastPathComponent
+                    if index[key] == nil {
+                        index[key] = url
+                    }
+                }
+            }
+            // 2. Index flattened PNGs directly under bundle resource root (Xcode Copy Bundle Resources)
+            if let rootURL = bundle.resourceURL,
+               let items = try? fm.contentsOfDirectory(
+                   at: rootURL,
+                   includingPropertiesForKeys: [.isRegularFileKey],
+                   options: [.skipsHiddenFiles]
+               ) {
+                for url in items where url.pathExtension.lowercased() == "png" {
+                    let key = url.deletingPathExtension().lastPathComponent
+                    if index[key] == nil {
+                        index[key] = url
+                    }
+                }
+            }
+        }
+        return index
+    }
+
+    fileprivate func loadImage(named name: String) -> CGImage? {
+        if name == "__nav_map_backdrop" {
+            return imageCacheLock.withLock { dynamicMapBackdrop }
+        }
+
+        let cachedHit: (CGImage?, Bool, URL?, Bool) = imageCacheLock.withLock {
+            if var entry = imageCache[name] {
+                imageAccessTick &+= 1
+                entry.lastTick = imageAccessTick
+                imageCache[name] = entry
+                return (entry.image, false, nil, true)
+            }
+            if missingImages.contains(name) {
+                return (nil, true, nil, true)
+            }
+            if let index = spriteURLIndex {
+                return (nil, false, index[name], true)
+            }
+            return (nil, false, nil, false)
+        }
+        if let hit = cachedHit.0 { return hit }
+        if cachedHit.1 { return nil }
+
+        var foundURL = cachedHit.2
+        if !cachedHit.3 {
+            let built = Self.buildSpriteURLIndex()
+            foundURL = imageCacheLock.withLock {
+                if spriteURLIndex == nil {
+                    spriteURLIndex = built
+                }
+                return spriteURLIndex?[name]
+            }
+        }
+        if foundURL == nil {
+            var fallbackBundles: [Bundle] = []
+            #if SWIFT_PACKAGE
+            fallbackBundles.append(Bundle.module)
+            #endif
+            fallbackBundles.append(Bundle.main)
+            fallbackBundles.append(Bundle(for: DashboardRenderer.self))
+            for bundle in fallbackBundles {
+                if let url = bundle.url(forResource: name, withExtension: "png") {
                     foundURL = url
-                    break outer
+                    imageCacheLock.withLock { spriteURLIndex?[name] = url }
+                    break
                 }
             }
         }
@@ -365,11 +461,38 @@ public final class DashboardRenderer {
         guard let url = foundURL,
               let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
-            _ = imageCacheLock.withLock { missingImages.insert(name) }
+            imageCacheLock.withLock {
+                if missingImages.count > 256 {
+                    missingImages.removeAll(keepingCapacity: true)
+                }
+                missingImages.insert(name)
+            }
             return nil
         }
+
+        let approxBytes = max(1, max(cg.bytesPerRow * cg.height, cg.width * cg.height * 4))
         imageCacheLock.withLock {
-            imageCache[name] = cg
+            imageAccessTick &+= 1
+            if let prev = imageCache[name] {
+                imageCacheBytes = max(0, imageCacheBytes - prev.bytes)
+            }
+            imageCache[name] = CachedSprite(image: cg, bytes: approxBytes, lastTick: imageAccessTick)
+            imageCacheBytes += approxBytes
+
+            while imageCacheBytes > spriteCacheByteLimit && imageCache.count > 1 {
+                var oldestKey: String?
+                var oldestTick: UInt64 = .max
+                for (k, v) in imageCache where k != name {
+                    if v.lastTick < oldestTick {
+                        oldestTick = v.lastTick
+                        oldestKey = k
+                    }
+                }
+                guard let evictKey = oldestKey, let removed = imageCache.removeValue(forKey: evictKey) else {
+                    break
+                }
+                imageCacheBytes = max(0, imageCacheBytes - removed.bytes)
+            }
         }
         return cg
     }

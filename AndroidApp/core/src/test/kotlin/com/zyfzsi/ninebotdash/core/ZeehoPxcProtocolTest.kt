@@ -55,10 +55,12 @@ class ZeehoPxcProtocolTest {
         }
 
         for (theme in DashboardTheme.entries) {
-            if (theme.capabilities.isReactiveLayout) {
+            if (theme.capabilities.isReactiveLayout && theme.compatibility.supports(DashboardBrand.ZEEHO)) {
                 assertTrue("${theme.rawValue} should support ZEEHO 6.2\"", theme.compatibility.supports(model))
             }
         }
+        assertFalse("gearshift must exclude ZEEHO 6.2\"", DashboardTheme.GEAR_SHIFT.compatibility.supports(model))
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
     }
 
     @Test
@@ -87,10 +89,11 @@ class ZeehoPxcProtocolTest {
         assertEquals(listOf(12, 15, 20, 25, 30, 60), model.availableFpsOptions)
         assertEquals(model, NinebotDashboardModel.fromRaw("zeehoae3"))
         for (theme in DashboardTheme.entries) {
-            if (theme.capabilities.isReactiveLayout) {
+            if (theme.capabilities.isReactiveLayout && theme.compatibility.supports(DashboardBrand.ZEEHO)) {
                 assertTrue("${theme.rawValue} should support ZEEHO AE3", theme.compatibility.supports(model))
             }
         }
+        assertFalse("gearshift must exclude ZEEHO AE3", DashboardTheme.GEAR_SHIFT.compatibility.supports(model))
 
         val auto = ZeehoPxcPorts.ANDROID_AE3_AUTO
         assertArrayEquals(intArrayOf(10922, 10921, 10920), auto.primaryListenPorts())

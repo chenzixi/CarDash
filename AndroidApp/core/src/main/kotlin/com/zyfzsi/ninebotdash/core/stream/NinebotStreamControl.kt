@@ -294,7 +294,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             lastGearTransitionUptime = uptime
         }
         lastGearKey = currentGearKey
-        val gearTransitionActive = (uptime - lastGearTransitionUptime) < 0.90
+        val gearHoldWindow = if (theme.capabilities.requiresNinebotBLE) 1.25 else 0.90
+        val gearTransitionActive = (uptime - lastGearTransitionUptime) < gearHoldWindow
 
         val current = VisualState(
             theme = theme,

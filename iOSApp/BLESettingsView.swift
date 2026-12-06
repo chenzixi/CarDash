@@ -148,6 +148,12 @@ struct BLESettingsView: View {
                 selectedDeviceName = creds.preferredDeviceName
             }
         }
+        .onChange(of: showAdvancedProfile) { expanded in
+            controller.setBLEGearDiagnosticProbeActive(expanded)
+        }
+        .onDisappear {
+            controller.setBLEGearDiagnosticProbeActive(false)
+        }
         .confirmationDialog(
             "删除本机配对密钥？",
             isPresented: $showDeletePairedKeyConfirm,

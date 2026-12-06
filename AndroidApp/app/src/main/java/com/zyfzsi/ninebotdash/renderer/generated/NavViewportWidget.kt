@@ -309,7 +309,7 @@ private fun drawNavHeaderOverlay(canvas: DashCanvas, box: DashRect, vpScale: Dou
     if (nav.status == NavigationStatus.PLANNING) {
         primary = "规划中"
         primarySize = 31.0 * tScale
-        secondary = truncateLabel(if (nav.destinationName.isEmpty()) "计算骑行路线" else nav.destinationName, 8)
+        secondary = truncateLabel(if (nav.destinationName.isEmpty()) "计算导航路线" else nav.destinationName, 8)
         secondarySize = 18.0 * tScale
     } else if (nav.status == NavigationStatus.ARRIVED) {
         primary = "已到达"

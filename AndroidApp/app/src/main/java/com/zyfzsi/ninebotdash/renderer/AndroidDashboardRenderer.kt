@@ -31,27 +31,103 @@ import kotlin.math.roundToInt
  * Reactive themes draw natively at `screenProfile.width x screenProfile.height` (zero letterboxing);
  * unmigrated legacy themes automatically receive a crisp vector AspectFit viewport transform.
  */
-class AndroidDashboardRenderer(private val appContext: Context? = null) {
+class AndroidDashboardRenderer(
+    private val appContext: Context? = null,
+    spriteCacheByteLimit: Int = DEFAULT_SPRITE_CACHE_BYTE_LIMIT
+) {
     companion object {
         const val WIDTH = 848
         const val HEIGHT = 480
-        private val ASSET_SUBDIRS = arrayOf("themes/firefly", "themes")
+        /**
+         * Default decoded sprite LRU cache budget per renderer (28 MiB fits all 3 tiers + blink states
+         * of the heaviest Live2D theme without thrashing, while evicting older themes on switch).
+         */
+        const val DEFAULT_SPRITE_CACHE_BYTE_LIMIT = 28 * 1024 * 1024
+        private const val THEME_ASSETS_ROOT = "themes"
     }
 
+    private val spriteByteLimit = max(1, spriteCacheByteLimit)
     private val powerFX = PowerFXState()
     private val reactiveFX = ReactiveThemeState()
     private val nitroFX = NitroOverlayFXState()
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
-    private val spriteCache = HashMap<String, Bitmap>()
+    private val spriteCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
+    private var spriteCacheBytes: Int = 0
+    private var spriteAssetIndex: Map<String, String>? = null
     private val missingSprites = HashSet<String>()
     private var bitmap: Bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
     private var rawCanvas: Canvas = Canvas(bitmap)
     private val dashCanvas = AndroidDashCanvas(rawCanvas, DashScreenProfile.FIVE_INCH) { name -> loadSprite(name) }
     private val jpegBuffer = ByteArrayOutputStream(65_536)
 
+    val spriteCacheByteCount: Int
+        get() = spriteCacheBytes
+
+    val spriteCacheEntryCount: Int
+        get() = spriteCache.size
+
+    fun clearSpriteCache() {
+        spriteCache.clear()
+        spriteCacheBytes = 0
+        missingSprites.clear()
+    }
+
     fun setDynamicMapBackdrop(bitmap: Bitmap?) {
         dynamicMapBackdrop = bitmap
+    }
+
+    private fun estimateBitmapBytes(bmp: Bitmap): Int {
+        val alloc = runCatching { bmp.allocationByteCount }.getOrDefault(0)
+        val dimBytes = bmp.width.toLong() * bmp.height.toLong() * 4L
+        val best = max(alloc.toLong(), dimBytes).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        return max(1, best)
+    }
+
+    private fun buildSpriteAssetIndex(): Map<String, String> {
+        val assets = appContext?.assets ?: return emptyMap()
+        val index = HashMap<String, String>()
+        fun scanDir(dir: String, depth: Int) {
+            val entries = runCatching { assets.list(dir) }.getOrNull() ?: return
+            for (entry in entries) {
+                val full = "$dir/$entry"
+                if (entry.endsWith(".png", ignoreCase = true)) {
+                    val key = entry.substring(0, entry.length - 4)
+                    if (!index.containsKey(key)) {
+                        index[key] = full
+                    }
+                } else if (depth < 2 && !entry.contains('.')) {
+                    scanDir(full, depth + 1)
+                }
+            }
+        }
+        scanDir(THEME_ASSETS_ROOT, 0)
+        return index
+    }
+
+    private fun cacheSprite(name: String, decoded: Bitmap) {
+        val prev = spriteCache.remove(name)
+        if (prev != null) {
+            spriteCacheBytes = max(0, spriteCacheBytes - estimateBitmapBytes(prev))
+        }
+        val bytes = estimateBitmapBytes(decoded)
+        spriteCache[name] = decoded
+        spriteCacheBytes += bytes
+
+        while (spriteCacheBytes > spriteByteLimit && spriteCache.size > 1) {
+            val iterator = spriteCache.entries.iterator()
+            if (!iterator.hasNext()) break
+            val eldest = iterator.next()
+            if (eldest.key == name) {
+                if (!iterator.hasNext()) break
+                val nextEldest = iterator.next()
+                iterator.remove()
+                spriteCacheBytes = max(0, spriteCacheBytes - estimateBitmapBytes(nextEldest.value))
+            } else {
+                iterator.remove()
+                spriteCacheBytes = max(0, spriteCacheBytes - estimateBitmapBytes(eldest.value))
+            }
+        }
     }
 
     private fun loadSprite(name: String): Bitmap? {
@@ -59,15 +135,17 @@ class AndroidDashboardRenderer(private val appContext: Context? = null) {
         spriteCache[name]?.let { return it }
         if (missingSprites.contains(name)) return null
         val assets = appContext?.assets ?: return null
-        for (dir in ASSET_SUBDIRS) {
-            val path = "$dir/$name.png"
-            val decoded = runCatching {
-                assets.open(path).use { stream -> BitmapFactory.decodeStream(stream) }
-            }.getOrNull()
-            if (decoded != null) {
-                spriteCache[name] = decoded
-                return decoded
-            }
+        val index = spriteAssetIndex ?: buildSpriteAssetIndex().also { spriteAssetIndex = it }
+        val assetPath = index[name] ?: "$THEME_ASSETS_ROOT/$name.png"
+        val decoded = runCatching {
+            assets.open(assetPath).use { stream -> BitmapFactory.decodeStream(stream) }
+        }.getOrNull()
+        if (decoded != null) {
+            cacheSprite(name, decoded)
+            return decoded
+        }
+        if (missingSprites.size > 256) {
+            missingSprites.clear()
         }
         missingSprites.add(name)
         return null

@@ -577,12 +577,23 @@ fun MainScreen(
             onSaveAndValidateKey = { key, done -> runtime.saveAndValidateAmapKey(key, done) },
             onClearKey = { runtime.clearAmapKey() },
             onTravelModeChange = { runtime.setNavTravelMode(it) },
+            onMotorcycleAvoidHighwayChange = { runtime.setNavMotorcycleAvoidHighway(it) },
             onSimpleModeChange = { runtime.setNavSimpleModeEnabled(it) },
             onDarkMapBackdropChange = { runtime.setNavDarkMapBackdropEnabled(it) },
             onDemoNavigationChange = { runtime.setDemoNavigationEnabled(it) },
             onSearchSuggestions = { runtime.searchNavigationSuggestions(it) },
             onSearchPlaces = { runtime.searchNavigationPlaces(it) },
             onClearSearch = { clearResults -> runtime.cancelNavigationSearch(clearResults) },
+            onPreviewRoutes = { poi ->
+                onRequestLocationPermissions()
+                runtime.previewNavigationRoutes(poi)
+            },
+            onSelectCandidateRoute = { idx -> runtime.selectCandidateRoute(idx) },
+            onClearCandidateRoutes = { runtime.clearNavigationCandidates() },
+            onConfirmCandidateRoute = {
+                onRequestLocationPermissions()
+                runtime.confirmCandidateRouteSelection(autoSwitchTheme = true)
+            },
             onStartNavigation = { poi, autoSwitch ->
                 onRequestLocationPermissions()
                 runtime.startNavigation(poi, autoSwitch)
@@ -601,6 +612,7 @@ fun MainScreen(
             onDismiss = {
                 runtime.stopBleScan()
                 runtime.cancelBlePairing()
+                runtime.setBleGearDiagnosticProbeActive(false)
                 openBlePairingDirectly = false
                 showBleSettings = false
             },
@@ -644,7 +656,8 @@ fun MainScreen(
                     runtime.startBleScan()
                 }
             },
-            onStopScan = { runtime.stopBleScan() }
+            onStopScan = { runtime.stopBleScan() },
+            onGearDiagnosticProbeChange = { runtime.setBleGearDiagnosticProbeActive(it) }
         )
     }
 

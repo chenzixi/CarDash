@@ -173,6 +173,14 @@ class ReactiveThemeState {
     var powerDialRegenActive: Boolean = false
     var virtualPowerGear: Int = 1
 
+    // 3-Tier Sliding Rheostat (0-25 / 25-50 / 50+ km/h or sustained peak power) channels
+    var rheoActiveTier: Int = 1
+    var rheoPeakHoldSec: Double = 0.0
+    var rheoW1: Double = 1.0
+    var rheoW2: Double = 0.0
+    var rheoW3: Double = 0.0
+    var rheoSliderPos: Double = 0.0
+
 }
 
 data class DashThemePalette(
@@ -363,6 +371,20 @@ fun beginReactiveThemeFrame(themeKey: String, canvas: DashCanvas, state: Reactiv
             state.virtualPowerGear = 1
             state.powerDialNeedleFrac = dClamp(dAbs(gRaw), 0.0, 1.0)
         }
+
+        val liveWattsSnap = s.vehiclePowerWatts ?: 0.0
+        val isPeakSnap = (sig.hasPower && (targetOut >= 0.84 || liveWattsSnap >= 2200.0)) || (!sig.hasPower && gPos >= 0.78)
+        state.rheoPeakHoldSec = if (isPeakSnap) 0.65 else 0.0
+        val snapTier = if ((speed >= 50.0 || isPeakSnap)) 3 else (if (speed >= 25.0) 2 else 1)
+        state.rheoActiveTier = snapTier
+        state.rheoW1 = if (snapTier == 1) 1.0 else 0.0
+        state.rheoW2 = if (snapTier == 2) 1.0 else 0.0
+        state.rheoW3 = if (snapTier == 3) 1.0 else 0.0
+        var snapSlider = if (speed < 25.0) ((speed / 25.0) / 3.0) else (if (speed < 50.0) ((1.0 + (speed - 25.0) / 25.0) / 3.0) else ((2.0 + dClamp((speed - 50.0) / 25.0, 0.0, 1.0)) / 3.0))
+        if (snapTier == 3 && speed < 50.0) {
+            snapSlider = dMax(snapSlider, 0.70 + 0.30 * targetOut)
+        }
+        state.rheoSliderPos = dClamp(snapSlider, 0.0, 1.0)
     } else {
         state.navMix = reactiveExpEase(state.navMix, targetNav, dt, 0.20)
         state.powerMix = reactiveExpEase(state.powerMix, targetPower, dt, 0.18)
@@ -560,6 +582,52 @@ fun beginReactiveThemeFrame(themeKey: String, canvas: DashCanvas, state: Reactiv
                 state.powerDialNeedleFrac = dClamp(state.powerDialNeedleFrac - dMin(0.09, dMin(2.2 * dt, gDown)), 0.0, 1.0)
             }
         }
+
+        val rheoWatts = s.vehiclePowerWatts ?: state.lastValidPowerWatts
+        val isPeakBurst = (sig.hasPower && (targetOut >= 0.84 || rheoWatts >= 2200.0)) || (!sig.hasPower && gPos >= 0.78)
+        if (isPeakBurst) {
+            state.rheoPeakHoldSec = dMin(1.6, state.rheoPeakHoldSec + dt)
+        } else {
+            state.rheoPeakHoldSec = dMax(0.0, state.rheoPeakHoldSec - dt * 1.15)
+        }
+        val prevT = state.rheoActiveTier
+        var nextTier = prevT
+        if (state.rheoPeakHoldSec >= 0.55 || speed >= 50.0) {
+            nextTier = 3
+        } else if (prevT == 3) {
+            if (speed < 47.8 && state.rheoPeakHoldSec <= 0.10) {
+                nextTier = if (speed >= 23.2) 2 else 1
+            }
+        } else if (prevT == 2) {
+            if (speed >= 50.0) {
+                nextTier = 3
+            } else if (speed < 23.2) {
+                nextTier = 1
+            }
+        } else {
+            if (speed >= 50.0) {
+                nextTier = 3
+            } else if (speed >= 25.0) {
+                nextTier = 2
+            }
+        }
+        state.rheoActiveTier = nextTier
+        val tw1 = if (nextTier == 1) 1.0 else 0.0
+        val tw2 = if (nextTier == 2) 1.0 else 0.0
+        val tw3 = if (nextTier == 3) 1.0 else 0.0
+        val rw1 = reactiveExpEase(state.rheoW1, tw1, dt, 0.28)
+        val rw2 = reactiveExpEase(state.rheoW2, tw2, dt, 0.28)
+        val rw3 = reactiveExpEase(state.rheoW3, tw3, dt, 0.28)
+        val rSum = dMax(0.0001, rw1 + rw2 + rw3)
+        state.rheoW1 = rw1 / rSum
+        state.rheoW2 = rw2 / rSum
+        state.rheoW3 = rw3 / rSum
+
+        var targetSlider = if (speed < 25.0) ((speed / 25.0) / 3.0) else (if (speed < 50.0) ((1.0 + (speed - 25.0) / 25.0) / 3.0) else ((2.0 + dClamp((speed - 50.0) / 25.0, 0.0, 1.0)) / 3.0))
+        if (nextTier == 3 && speed < 50.0) {
+            targetSlider = dMax(targetSlider, 0.70 + 0.30 * targetOut)
+        }
+        state.rheoSliderPos = reactiveExpEase(state.rheoSliderPos, dClamp(targetSlider, 0.0, 1.0), dt, 0.14)
     }
 
     val effectiveNav = if (sig.isNavActive) liveNav else state.lastActiveNav

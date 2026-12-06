@@ -304,7 +304,8 @@ public final class DashboardFrameGate {
             lastGearTransitionUptime = now
         }
         lastGearKey = currentGearKey
-        let gearTransitionActive = (now - lastGearTransitionUptime) < 0.90
+        let gearHoldWindow = theme.capabilities.requiresNinebotBLE ? 1.25 : 0.90
+        let gearTransitionActive = (now - lastGearTransitionUptime) < gearHoldWindow
 
         let current = VisualState(
             theme: theme,

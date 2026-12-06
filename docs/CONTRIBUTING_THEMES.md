@@ -13,7 +13,7 @@
 | :--- | :--- |
 | **收录与发布方式** | 通过 GitHub PR 提交源码与元数据，审核合并后随下一个 NinebotDash 正式版（iOS IPA / Android APK）内置发布 |
 | **源码隔离路径** | 必须放置在 `Sources/NinebotDashCore/Themes/Community/<ThemeName>Theme.swift`（单文件，不得在主题 PR 中顺带修改蓝牙/推流/业务核心代码） |
-| **纯矢量渲染（v1）** | 社区主题 v1 仅使用 `DashCanvas` 矢量绘图原语，暂不支持调用 `drawImage(...)` 或引入位图贴图（由 `sync_themes.py` 自动校验），保证任意屏幕分辨率锐利缩放且不膨胀安装包体积 |
+| **渲染与贴图资源** | 推荐优先使用 `DashCanvas` 矢量绘图原语以兼顾清晰度与包体积；如需在主题内使用 `drawImage(...)` 加载位图立绘/部件，须将轻量 PNG 资源收纳至 `Sources/NinebotDashCore/Resources/<ThemeName>/` 子目录（单部件建议不超过 `~400×560`），经 `sync_themes.py` 自动双端同步 |
 | **开源协议** | 遵循项目 **[GPL-3.0-only](../LICENSE)** 协议与 **[NOTICE](../NOTICE)** 附加条款；作品须为创作者原创，不含第三方车企商标 Logo、未经授权的动漫/游戏 IP 或商业水印（详见下方「版权归属与开源共享须知」） |
 | **作者署名与链接** | App 主题画廊与 README 均自动展示创作者署名（`author`）；`authorUrl` 仅白名单允许 `https://github.com/<username>`，不得填写微信、QQ 群、二维码或商业/倒卖引流外链 |
 
@@ -103,6 +103,8 @@ import Foundation
 | `reactive` | 是 | 声明 `brands: all`、`screens: all`、多尺寸或跨品牌时**强制为 `true`** |
 | `navigation` / `mapBackdrop` | 是 | 社区主题强制 `true`，支持高德无框导航热插拔 |
 | `continuousDynamic` | 否 | 默认 `false`（停车降频 2 FPS 省电，遮挡区保持纯净底色）；有连续/扩散动效时设为 `true`，且**背景动态效果应无视原生遮挡区做到扩散全屏**（在 `clipOutKeepouts()` 之前绘制动效层，之后再裁剪绘制读数） |
+| `requiresNinebotBLE` | 否 | 默认 `false`；当主题强依赖九号原厂蓝牙凭证（例如实时实车档位驱动的核心特效）时设为 `true`，此时 `brands:` 必须仅为 `ninebot`（由 `sync_themes.py` 强制校验，明确排除极核并在双端画廊标注提示） |
+| `usesGear` | 否 | 默认 `false`（非档位主题下九号 BLE **零查档发包**，避免占用车速/多蓝牙空口）；若主题渲染 `s.vehicleGear` / `ctx.effectiveGear` 须声明 `usesGear: true` 以按需开启九号 `DIS 0x01:0x09` 轮询 |
 
 ---
 
@@ -122,11 +124,12 @@ NinebotDash 的主题层与数据源完全解耦：你只需从 `TelemetrySnapsh
    - **仅手机测速态（GPS+IMU，无蓝牙）**：功率组件自动切纵向 `±G`；**不要把手机电量（`99%`）误标为车辆电量**；无胎压与无档位数据时建议 0 像素隐藏（尽量不要常驻 `--` 占位，且胎压数值省略 `bar` 单位）。
    - **跨品牌 / 改装车混合态（电压估算 / 蓝牙 BMS / 小哈锂电）**：只要存在有效电压（`ctx.battery.voltageText != nil`），**推荐展示实时电压（如 `73.9V`）**；里程统一读取 `s.displayedTripDistanceKm`（或 `MetricKind.tripDistance`）。
    - **推荐显示与精简建议**：推荐显示当前时间（`snapshotClockText(s)` / `MetricKind.clock`）；尽量不要在仪表画面中堆砌「骑行时长」「海拔」以及无真实数据源的硬编码静态假档位占位，并尽量避免网页式卡片容器（`drawSolidCard` / `drawGlassCard` / 带描边 `drawPill` 目前由自动化门禁默认拦截）。
-   - **实车档位与切档动效（已适配，可选）**：当 `s.vehicleGear.hasData == true`（`ctx.signals.hasVehicleGear`）时，可直接读取实车档位（`s.vehicleGear.label` 如九号原厂 `A / E / D / S / 4 / X1 / X2` 或外接控制器 `R / N / 1..15`、`s.vehicleGear.rawValue`、`s.vehicleGear.source`）；`ctx.fx`（`ReactiveThemeState`）已内置跨端 dt 解耦的切档动效总线：
+   - **实车档位与切档动效（已适配，按需开启）**：凡是准备读取/展示实车档位的主题，请在头部声明 `// usesGear: true`（未声明的主题默认关闭九号 `0x01:0x09` 轮询以节省蓝牙空口；外接控制器若本身上报档位，则自动优先采用外控档位）。当 `s.vehicleGear.hasData == true`（`ctx.signals.hasVehicleGear`）时，可直接读取实车档位（`s.vehicleGear.label` 如九号原厂 `A / E / D / S / 4 / X1 / X2` 或外接控制器 `R / N / 1..15`、`s.vehicleGear.rawValue`、`s.vehicleGear.source`）；`ctx.fx`（`ReactiveThemeState`）已内置跨端 dt 解耦的切档动效总线：
      - `ctx.fx.gearMix`（`0.0...1.0` 出现/消失淡入淡出）与 `ctx.effectiveGear`（淡出期间保底显示上一有效档位）
      - `ctx.fx.previousGearLabel` → `ctx.fx.activeGearLabel`（旧档位滑出 / 新档位滑入）
      - `ctx.fx.gearShiftDirection`（`+1` 升档 / `-1` 降档 / `0` 静止）
      - `ctx.fx.gearShiftProgress`（切档后 `0.55s` 线性推进 `0.0 → 1.0`）、`ctx.fx.gearShiftPulse`（`1.0 → 0.0` 指数爆发高光脉冲）与 `ctx.fx.gearShiftElapsedSec`（切档后精确经过秒数）
+     - **重要：默认拿不到全车可用档位清单，渲染未选中档位时须全部渲染**：九号 `DIS 0x01:0x09` 仅上报**当前激活档位**，无法预先读出车主在九号 App 中自定义开启/关闭了哪些档位。若主题只显示当前档位可直接展示 `ctx.effectiveGear.label`；**若主题需要同时渲染「未选中档位」列表/档位条，必须完整渲染全部九号标准档位（`A / E / D / S / X1 / X2`，兼容保留位 `4`）**，避免某车型缺失或自定义了特定档位导致高亮错位或跳动，未启用的档位保持未选中暗态即可。
      - 驻车 `0 km/h` 切档时，`DashboardFrameGate` 会自动维持 `0.90s` 全帧率（无需将主题设为 `continuousDynamic: true`），确保切档动效在等红灯/静止状态下同样丝滑；无实车档位数据时（`ctx.fx.gearMix < 0.01`）建议 0 像素平滑收起隐藏（若主题基于实时功率设计虚拟挡位玩法，如 `ctx.fx.virtualPowerGear`，建议在视觉上区分于原车物理档位）。
 
 #### 最小可编译响应式骨架参考

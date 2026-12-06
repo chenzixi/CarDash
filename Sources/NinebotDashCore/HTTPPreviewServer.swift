@@ -878,6 +878,16 @@ public final class HTTPPreviewServer {
           <a class="btn" href="/logs.txt" download="NinebotDash-logs.txt">导出日志</a>
         </div>
         <div class="group">
+          <span style="font-size:12px;color:#94a3b8;align-self:center;margin-right:2px;">实车档位模拟：</span>
+          <button id="gear-auto" onclick="sendAction('demo_gear_auto')">自动跟随</button>
+          <button id="gear-A" onclick="sendAction('demo_gear_0')">A 助力</button>
+          <button id="gear-E" onclick="sendAction('demo_gear_1')">E 节能</button>
+          <button id="gear-D" onclick="sendAction('demo_gear_2')">D 巡航</button>
+          <button id="gear-S" onclick="sendAction('demo_gear_3')">S 运动</button>
+          <button id="gear-X1" onclick="sendAction('demo_gear_5')">X1 极客</button>
+          <button id="gear-X2" onclick="sendAction('demo_gear_6')">X2 超频</button>
+        </div>
+        <div class="group">
           <span style="font-size:12px;color:#94a3b8;align-self:center;margin-right:2px;">氮气配色：</span>
           <button id="nc-purple" onclick="sendAction('nitro_color_purple')"><span style="color:#b054ff;">●</span> 幻影紫</button>
           <button id="nc-cyan" onclick="sendAction('nitro_color_cyan')"><span style="color:#22d3ff;">●</span> 液氮蓝</button>
@@ -989,6 +999,14 @@ public final class HTTPPreviewServer {
             ['purple','cyan','crimson','gold','emerald','pink','ice','prism'].forEach(c => {
               const el = document.getElementById('nc-' + c);
               if (el) el.classList.toggle('active', curNc === c);
+            });
+            const curGear = d.vehicleGearLabel || '';
+            const gearIsLive = d.vehicleGearSource === 'ninebot_ble';
+            const autoGearBtn = document.getElementById('gear-auto');
+            if (autoGearBtn) autoGearBtn.classList.toggle('active', !gearIsLive);
+            ['A','E','D','S','X1','X2'].forEach(g => {
+              const el = document.getElementById('gear-' + g);
+              if (el) el.classList.toggle('active', curGear === g);
             });
             document.getElementById('v-speed').textContent = d.speedKmh.toFixed(1) + ' km/h';
             if (typeof d.vehiclePowerWatts === 'number') {

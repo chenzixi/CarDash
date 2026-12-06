@@ -259,10 +259,15 @@ class NinebotDashCoreTest {
         assertTrue(DashboardTheme.PURE_MAP.isContinuousDynamic)
         assertTrue(DashboardTheme.PURE_MAP.isLightAppearance)
         assertTrue(DashboardTheme.PURE_MAP.capabilities.usesFullScreenMap)
+        assertTrue(DashboardTheme.GEAR_SHIFT.isContinuousDynamic)
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
+        assertTrue(DashboardTheme.GEAR_SHIFT.compatibility.supports(DashboardBrand.NINEBOT))
+        assertFalse(DashboardTheme.GEAR_SHIFT.compatibility.supports(DashboardBrand.ZEEHO))
         assertFalse(DashboardTheme.NAV_HUD.capabilities.usesFullScreenMap)
         assertFalse(DashboardTheme.HYPERDRIVE.isContinuousDynamic)
         assertEquals(DashboardTheme.FIREFLY, DashboardTheme.fromRaw("firefly"))
         assertEquals(DashboardTheme.PURE_MAP, DashboardTheme.fromRaw("puremap"))
+        assertEquals(DashboardTheme.GEAR_SHIFT, DashboardTheme.fromRaw("gearshift"))
 
         snap = snap.copy(speedKmh = 18.5)
         assertTrue(gate.shouldSend(snap, DashboardTheme.HYPERDRIVE, 102.74))
@@ -2423,6 +2428,248 @@ class NinebotDashCoreTest {
 
         val offOut = hiEngine.update(NavigationGeoPoint(53.4505, 139.00041), 4.0, 0.0, 20.0, 14.0, align, fixUptime = 14.0)
         assertTrue(offOut.hudState.upcomingPoints.first().x < -10.0)
+    }
+
+    @Test
+    fun testAmapLongDistanceFallbackAndMotorcycleRouting() {
+        // 1. Corrected Amap infocode messages (20800 = OUT_OF_SERVICE, 20803 = OVER_DIRECTION_RANGE, 30001 = engine timeout)
+        assertTrue(AmapWebServiceClient.friendlyErrorMessage("20800").contains("中国大陆"))
+        assertTrue(AmapWebServiceClient.friendlyErrorMessage("20803").contains("距离过远"))
+        assertFalse(AmapWebServiceClient.friendlyErrorMessage("20803").contains("过近"))
+        assertTrue(AmapWebServiceClient.friendlyErrorMessage("30001").contains("超时"))
+
+        // 2. Motorcycle mode metadata & v5 direction request builder
+        assertEquals("motorcycle", NavigationTravelMode.MOTORCYCLE.rawValue)
+        assertEquals("摩托车", NavigationTravelMode.MOTORCYCLE.shortLabel)
+        assertEquals("摩托车导航", NavigationTravelMode.MOTORCYCLE.displayName)
+        assertEquals(NavigationTravelMode.MOTORCYCLE, NavigationTravelMode.fromRaw("motorcycle"))
+
+        val bj = NavigationGeoPoint(39.9042, 116.4074)
+        val tj = NavigationGeoPoint(39.1256, 117.1909) // ~110 km SE
+        val nearBj = NavigationGeoPoint(39.9300, 116.4074) // ~2.9 km N
+
+        val motoNoHwy = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, tj, NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = true)
+        assertEquals("/v5/direction/driving", motoNoHwy.path)
+        assertEquals("35", motoNoHwy.params["strategy"])
+        assertEquals("cost,navi,polyline", motoNoHwy.params["show_fields"])
+
+        val motoAllowHwy = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, tj, NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = false)
+        assertEquals("/v5/direction/driving", motoAllowHwy.path)
+        assertEquals("32", motoAllowHwy.params["strategy"])
+
+        // 3. Driving v5 parser handles nested path.cost.duration, step.cost.navi, and instruction fallback
+        val drivingJson = """
+        {"status":"1","info":"OK","infocode":"10000","route":{
+          "origin":"116.407400,39.904200","destination":"117.190900,39.125600",
+          "paths":[{"distance":"125000","cost":{"duration":"9600"},"steps":[
+            {"instruction":"沿京津公路向东南行驶50000米右转进入主路","orientation":"东南","road_name":"京津公路","step_distance":"50000",
+             "cost":{"duration":"3800","navi":{"action":"","assistant_action":"进入主路"}},
+             "polyline":"116.407400,39.904200;116.800000,39.500000"},
+            {"instruction":"沿津京线行驶75000米左转到达天津站","orientation":"东南","road_name":"津京线","step_distance":"75000",
+             "cost":{"duration":"5800"},"navi":{"action":"2","assistant_action":""},
+             "polyline":"116.800000,39.500000;117.190900,39.125600"}
+          ]}]
+        }}
+        """.trimIndent()
+        val parsedMoto = AmapWebServiceClient.parseDirectionV5Response(
+            drivingJson, NavigationTravelMode.MOTORCYCLE, bj, tj, "天津站"
+        )
+        assertEquals(NavigationTravelMode.MOTORCYCLE, parsedMoto.travelMode)
+        assertEquals(125_000.0, parsedMoto.totalDistanceMeters, 0.1)
+        assertEquals(9_600.0, parsedMoto.totalDurationSeconds, 0.1)
+        assertEquals(2, parsedMoto.steps.size)
+        assertEquals(NavigationManeuver.RIGHT, parsedMoto.steps[0].maneuver)
+        assertEquals(NavigationManeuver.ARRIVE, parsedMoto.steps[1].maneuver)
+        assertFalse(parsedMoto.usedLongDistanceFallback)
+
+        // 4. End-to-end long-distance fallback: electrobike 20803 -> /v5/direction/driving?strategy=35
+        val calledRequests = ArrayList<Pair<String, Map<String, String>>>()
+        val overRangeJson = """{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"""
+        val fallbackClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            calledRequests.add(path to LinkedHashMap(params))
+            if (path == "/v5/direction/electrobike") overRangeJson else drivingJson
+        })
+        val fallbackRoute = fallbackClient.planCyclingRoute(
+            "testkey1234567890", bj, tj, "天津站", NavigationTravelMode.ELECTROBIKE
+        )
+        assertTrue(fallbackRoute.usedLongDistanceFallback)
+        assertEquals(NavigationTravelMode.ELECTROBIKE, fallbackRoute.travelMode)
+        assertEquals(125_000.0, fallbackRoute.totalDistanceMeters, 0.1)
+        assertEquals(listOf("/v5/direction/electrobike", "/v5/direction/driving"), calledRequests.map { it.first })
+        assertEquals("35", calledRequests[1].second["strategy"])
+
+        // 5. Short-distance 20802 does NOT fall back; long-distance (>30 km) 20802 DOES fall back
+        val routeFailJson = """{"status":"0","info":"ROUTE_FAIL","infocode":"20802"}"""
+        val strictClient = AmapWebServiceClient(customTextLoader = { path, _ ->
+            if (path == "/v5/direction/electrobike") routeFailJson else drivingJson
+        })
+        val shortErr = assertThrows(AmapNavigationException::class.java) {
+            strictClient.planCyclingRoute("testkey1234567890", bj, nearBj, "近处测试", NavigationTravelMode.ELECTROBIKE)
+        }
+        assertEquals("infocode_20802", shortErr.diagnosticCategory)
+
+        val long20802Route = strictClient.planCyclingRoute("testkey1234567890", bj, tj, "天津站", NavigationTravelMode.ELECTROBIKE)
+        assertTrue(long20802Route.usedLongDistanceFallback)
+
+        // Direct motorcycle mode hits /v5/direction/driving once without fallback
+        val motoRequests = ArrayList<Pair<String, Map<String, String>>>()
+        val motoClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            motoRequests.add(path to LinkedHashMap(params))
+            drivingJson
+        })
+        val directMoto = motoClient.planCyclingRoute(
+            "testkey1234567890", bj, tj, "天津站", NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = false
+        )
+        assertFalse(directMoto.usedLongDistanceFallback)
+        assertEquals(NavigationTravelMode.MOTORCYCLE, directMoto.travelMode)
+        assertEquals(1, motoRequests.size)
+        assertEquals("/v5/direction/driving", motoRequests[0].first)
+        assertEquals("32", motoRequests[0].second["strategy"])
+
+        // 6. CyclingNavigationEngine handles a 200 km / 2,000-vertex motorcycle route cleanly
+        val longPts = (0..2000).map { i -> NavigationGeoPoint(35.0 + i * 0.0009, 139.0) }
+        val longRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.MOTORCYCLE,
+            origin = longPts.first(),
+            destination = longPts.last(),
+            destinationName = "长途摩旅终点",
+            totalDistanceMeters = 200_000.0,
+            totalDurationSeconds = 10_000.0,
+            steps = listOf(
+                NavigationRouteStep(
+                    instruction = "沿国道向北行驶200公里到达终点",
+                    roadName = "G108国道",
+                    orientation = "北",
+                    distanceMeters = 200_000.0,
+                    durationSeconds = 10_000.0,
+                    maneuver = NavigationManeuver.ARRIVE,
+                    rawAction = "到达目的地",
+                    polyline = longPts
+                )
+            )
+        )
+        val motoEngine = CyclingNavigationEngine()
+        motoEngine.startRoute(longRoute, uptime = 10.0)
+        val midPt = longPts[1000]
+        val midOut = motoEngine.update(midPt, 5.0, 0.0, 90.0, 12.0, fixUptime = 12.0)
+        assertEquals(NavigationStatus.NAVIGATING, midOut.hudState.status)
+        assertEquals(NavigationTravelMode.MOTORCYCLE, midOut.hudState.travelMode)
+        assertEquals(0.5, midOut.hudState.routeProgress, 0.02)
+        assertTrue(midOut.hudState.mapScaleMetersPerPx > 2.3)
+
+        // 50 m East of road stays on-route for motorcycle (effective threshold = 45 * 1.25 = 56.25 m)
+        val slightlyWide = NavigationGeoPoint(midPt.latitude, midPt.longitude + 0.00055)
+        val wideOut = motoEngine.update(slightlyWide, 5.0, 0.0, 85.0, 14.0, fixUptime = 14.0)
+        assertFalse(wideOut.shouldRequestReroute)
+        assertEquals(NavigationStatus.NAVIGATING, wideOut.hudState.status)
+
+        // 150 m East sustained 4.5s triggers reroute once
+        val farOff = NavigationGeoPoint(midPt.latitude, midPt.longitude + 0.00165)
+        assertFalse(motoEngine.update(farOff, 5.0, 90.0, 60.0, 20.0, fixUptime = 20.0).shouldRequestReroute)
+        assertFalse(motoEngine.update(farOff, 5.0, 90.0, 60.0, 22.0, fixUptime = 22.0).shouldRequestReroute)
+        val offC = motoEngine.update(farOff, 5.0, 90.0, 60.0, 24.5, fixUptime = 24.5)
+        assertTrue(offC.shouldRequestReroute)
+        assertEquals(NavigationStatus.REROUTING, offC.hudState.status)
+    }
+
+    @Test
+    fun testAmapMultiRouteSelectionParsingFallbackAndLabels() {
+        val bj = NavigationGeoPoint(39.989643, 116.481028)
+        val dest = NavigationGeoPoint(39.937492, 116.455294)
+
+        // 1. buildDirectionRequest includes alternative_route=3 only when > 1
+        val ebikeMulti = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, dest, NavigationTravelMode.ELECTROBIKE, alternativeRouteCount = 3)
+        assertEquals("3", ebikeMulti.params["alternative_route"])
+        val ebikeSingle = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, dest, NavigationTravelMode.ELECTROBIKE, alternativeRouteCount = 1)
+        assertNull(ebikeSingle.params["alternative_route"])
+        val motoMulti = AmapWebServiceClient.buildDirectionRequest("testkey1234567890", bj, dest, NavigationTravelMode.MOTORCYCLE, avoidHighwayForMotorcycle = true, alternativeRouteCount = 3)
+        assertEquals("/v5/direction/driving", motoMulti.path)
+        assertEquals("35", motoMulti.params["strategy"])
+        assertEquals("3", motoMulti.params["alternative_route"])
+
+        // 2. parseDirectionV5Routes returns up to 3 distinct routes, deduplicating exact duplicates & filtering numeric strategy
+        val multiJson = """
+        {"status":"1","info":"OK","infocode":"10000","count":"4","route":{
+          "origin":"116.481028,39.989643","destination":"116.455294,39.937492",
+          "paths":[
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7100","strategy":"","cost":{"duration":"1440","traffic_lights":"16","tolls":"0"},"steps":[
+              {"instruction":"沿酒仙桥路行驶","road_name":"酒仙桥路","step_distance":"7100","cost":{"duration":"1440"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.485000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"8300","strategy":"","cost":{"duration":"1380","traffic_lights":"8","tolls":"12"},"steps":[
+              {"instruction":"沿东四环辅路行驶","road_name":"东四环辅路","step_distance":"8300","cost":{"duration":"1380"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.492000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"9500","strategy":"备选四","cost":{"duration":"1700","traffic_lights":"20"},"steps":[
+              {"instruction":"沿东五环行驶","road_name":"东五环","step_distance":"9500","cost":{"duration":"1700"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.510000,39.960000;116.455294,39.937492"}
+            ]}
+          ]
+        }}
+        """.trimIndent()
+
+        val parsed = AmapWebServiceClient.parseDirectionV5Routes(
+            multiJson, NavigationTravelMode.ELECTROBIKE, bj, dest, "三里屯", maxRoutes = 3
+        )
+        assertEquals(3, parsed.size)
+        assertEquals("", parsed[0].strategyLabel)
+        assertEquals(listOf("望京街", "三里屯路"), parsed[0].viaRoads)
+        assertEquals(14, parsed[0].trafficLightsCount)
+        assertEquals(8, parsed[2].trafficLightsCount)
+        assertEquals(12.0, parsed[2].tollsYuan!!, 0.01)
+
+        // 3. Candidate labels differentiate recommended, shortest distance, fewest traffic lights
+        val labels = NavigationRoute.assignCandidateLabels(parsed)
+        assertEquals(listOf("推荐路线", "距离最短", "红绿灯最少"), labels)
+
+        // 4. Overview downsampling preserves endpoints
+        val densePts = (0..400).map { i -> NavigationGeoPoint(39.9 + i * 0.0005, 116.4) }
+        val denseRoute = NavigationRoute(
+            travelMode = NavigationTravelMode.MOTORCYCLE, origin = densePts.first(), destination = densePts.last(), destinationName = "终点",
+            totalDistanceMeters = 22_000.0, totalDurationSeconds = 1800.0,
+            steps = listOf(NavigationRouteStep("直行", "京密路", "北", 22_000.0, 1800.0, NavigationManeuver.ARRIVE, "到达", densePts))
+        )
+        val sampled = denseRoute.sampledOverviewPoints(maxPoints = 60)
+        assertEquals(60, sampled.size)
+        assertEquals(densePts.first(), sampled.first())
+        assertEquals(densePts.last(), sampled.last())
+
+        // 5. Defensive retry on 20000 when alternative_route=3 is rejected + long-distance 20803 fallback returning 3 routes
+        val retryCalls = ArrayList<Pair<String, Map<String, String>>>()
+        val invalidParamJson = """{"status":"0","info":"INVALID_PARAMS","infocode":"20000"}"""
+        val retryClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            retryCalls.add(path to LinkedHashMap(params))
+            if (params["alternative_route"] == "3") invalidParamJson else multiJson
+        })
+        val recovered = retryClient.planRouteOptions(
+            "testkey1234567890", bj, dest, "三里屯", NavigationTravelMode.MOTORCYCLE, maxAlternatives = 3
+        )
+        assertEquals(3, recovered.size)
+        assertEquals(2, retryCalls.size)
+        assertEquals("3", retryCalls[0].second["alternative_route"])
+        assertNull(retryCalls[1].second["alternative_route"])
+
+        val fbCalls = ArrayList<Pair<String, Map<String, String>>>()
+        val overRangeJson = """{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"""
+        val fbClient = AmapWebServiceClient(customTextLoader = { path, params ->
+            fbCalls.add(path to LinkedHashMap(params))
+            if (path == "/v5/direction/electrobike") overRangeJson else multiJson
+        })
+        val fbRoutes = fbClient.planRouteOptions(
+            "testkey1234567890", bj, NavigationGeoPoint(39.1256, 117.1909),
+            "天津站", NavigationTravelMode.ELECTROBIKE, maxAlternatives = 3
+        )
+        assertEquals(3, fbRoutes.size)
+        assertTrue(fbRoutes.all { it.usedLongDistanceFallback && it.travelMode == NavigationTravelMode.ELECTROBIKE })
+        assertEquals(listOf("/v5/direction/electrobike", "/v5/direction/driving"), fbCalls.map { it.first })
+        assertEquals("3", fbCalls[1].second["alternative_route"])
     }
 
     @Test
@@ -4759,6 +5006,16 @@ class NinebotDashCoreTest {
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.20))
         assertTrue(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 10.95))
         assertFalse(gate.shouldSend(parkedX1, DashboardTheme.CYBER_SPORT, 11.10))
+
+        // Gear-cinema themes (`requiresNinebotBLE`, e.g. `GEAR_SHIFT`) hold full FPS across their full 1.18s shift animation (1.25s gate)
+        val gearGate = DashboardFrameGate(0.5)
+        val parkedGsD = TelemetrySnapshot(speedKmh = 0.0, vehicleGear = VehicleGearReading.fromNinebotRaw(2))
+        assertTrue(gearGate.shouldSend(parkedGsD, DashboardTheme.GEAR_SHIFT, 20.0))
+        val parkedGsS = parkedGsD.copy(vehicleGear = VehicleGearReading.fromNinebotRaw(3))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 20.10))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.20))
+        assertTrue(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.33))
+        assertFalse(gearGate.shouldSend(parkedGsS, DashboardTheme.GEAR_SHIFT, 21.38))
     }
 
     @Test
@@ -4786,6 +5043,7 @@ class NinebotDashCoreTest {
         val logs = java.util.Collections.synchronizedList(mutableListOf<String>())
         client.onLog = { logs.add(it) }
         client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(NinebotGearPollingMode.FAST)
         client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
 
         val d1 = System.currentTimeMillis() + 2500L
@@ -4799,21 +5057,28 @@ class NinebotDashCoreTest {
         assertEquals(80, client.telemetry.nosPercent)
         assertEquals(true, client.telemetry.nosOpen)
 
+        val shiftStartMs = System.currentTimeMillis()
         vehicle.setRegisterUInt16LE(0x01, 0x09, 3)
-        val d2 = System.currentTimeMillis() + 2000L
+        val d2 = System.currentTimeMillis() + 1200L
         while (System.currentTimeMillis() < d2 && client.telemetry.gearRaw != 3) {
-            Thread.sleep(20)
+            Thread.sleep(15)
         }
         assertEquals(3, client.telemetry.gearRaw)
         assertEquals("S", client.telemetry.gearReading.label)
 
         vehicle.setRegisterUInt16LE(0x01, 0x09, 0)
-        val d3 = System.currentTimeMillis() + 2000L
+        val d3 = System.currentTimeMillis() + 1200L
         while (System.currentTimeMillis() < d3 && client.telemetry.gearRaw != 0) {
-            Thread.sleep(20)
+            Thread.sleep(15)
         }
+        val twoShiftsMs = System.currentTimeMillis() - shiftStartMs
         assertEquals(0, client.telemetry.gearRaw)
         assertEquals("A", client.telemetry.gearReading.label)
+        assertTrue("Fast gear polling should surface two shifts well under 1000ms, took ${twoShiftsMs}ms", twoShiftsMs < 1000L)
+        val speedPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x26 }
+        val gearPolls = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertTrue(gearPolls >= 3)
+        assertTrue("Fast gear polling must never starve live speed polls ($speedPolls vs $gearPolls)", speedPolls > gearPolls)
 
         val snapshotLogs = synchronized(logs) { logs.toList() }
         assertTrue(snapshotLogs.any { it.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
@@ -4823,6 +5088,90 @@ class NinebotDashCoreTest {
         client.disconnect()
         client.syncBarrier()
         assertNull(client.telemetry.gearRaw)
+        client.shutdown()
+    }
+
+    @Test
+    fun testDemandDrivenGearPollingPolicyZeroReadsWhenOffAndDynamicToggle() {
+        // 1. Declarative `usesGear` theme capability contract: only gear-aware themes opt into DIS 0x01:0x09 polling
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.usesGear)
+        assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
+        for (theme in DashboardTheme.entries) {
+            if (theme != DashboardTheme.GEAR_SHIFT) {
+                assertFalse("${theme.rawValue} does not render gear and must stay usesGear=false", theme.capabilities.usesGear)
+            }
+        }
+
+        // 2. Policy truth table
+        val nonGearCaps = DashboardTheme.CYBER_SPORT.capabilities
+        val gearBadgeCaps = ThemeCapabilities(isReactiveLayout = true, requiresNinebotBLE = false, usesGear = true)
+        val gearCinemaCaps = DashboardTheme.GEAR_SHIFT.capabilities
+
+        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, false, false))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, true, false))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearBadgeCaps, false, false))
+        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false, false))
+        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false, true))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true, true))
+        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true, false))
+
+        // 3. Default OFF mode MUST send ZERO `0x01:0x09` reads even on a scooter that supports gear
+        val transport = MockBLETransport()
+        val vehicle = MockNinebotV2VehicleResponder(VEC_SN, VEC_BLE_KEY_HEX_16).apply {
+            setRegisterUInt16LE(0x01, 0x26, 220)
+            setRegisterInt16LE(0x01, 0xBD, 650)
+            setRegisterUInt16LE(0x01, 0xB5, 88)
+            setRegisterUInt16LE(0x01, 0x09, 3) // S
+            attach(transport)
+        }
+        val fastTiming = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec = 1.0,
+            requestTimeoutSec = 0.08,
+            pollIntervalSec = 0.008,
+            registerCooldownSec = 5.0,
+            maxRegisterCooldownSec = 60.0,
+            maxConsecutiveTimeouts = 4,
+            maxConsecutiveMACErrors = 2,
+            reconnectBaseDelaySec = 0.06,
+            reconnectMaxDelaySec = 0.12
+        )
+        val client = NinebotBLETelemetryClient(transport, fastTiming)
+        client.connect(NinebotBLECredentials(VEC_SN, VEC_BLE_KEY_HEX_16), NinebotVehicleProfile.DEFAULT_TWO_WHEELER)
+
+        val dOff = System.currentTimeMillis() + 2000L
+        while (System.currentTimeMillis() < dOff && client.readStats.first < 20) {
+            Thread.sleep(15)
+        }
+        assertTrue(client.readStats.first >= 20)
+        val gearPollsWhileOff = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertEquals("Default OFF mode must emit ZERO 0x01:0x09 gear reads", 0, gearPollsWhileOff)
+        assertNull(client.telemetry.gearRaw)
+
+        // 4. Mid-session switch OFF -> FAST immediately reads gear
+        client.setGearPollingMode(NinebotGearPollingMode.FAST)
+        val dFast = System.currentTimeMillis() + 1000L
+        while (System.currentTimeMillis() < dFast && client.telemetry.gearRaw != 3) {
+            Thread.sleep(15)
+        }
+        assertEquals(3, client.telemetry.gearRaw)
+        assertEquals("S", client.telemetry.gearReading.label)
+
+        // 5. Switching back FAST -> OFF immediately clears cached gear AND stops future `0x01:0x09` reads
+        client.setGearPollingMode(NinebotGearPollingMode.OFF)
+        client.syncBarrier()
+        assertNull(client.telemetry.gearRaw)
+        val countRightAfterOff = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        val readsBefore = client.readStats.first
+        val dQuiet = System.currentTimeMillis() + 1500L
+        while (System.currentTimeMillis() < dQuiet && (client.readStats.first - readsBefore) < 16) {
+            Thread.sleep(15)
+        }
+        val countLaterAfterOff = vehicle.auditedRequests.count { !it.isHandshake && it.board == 0x01 && it.register == 0x09 }
+        assertEquals(0, countLaterAfterOff - countRightAfterOff)
+        assertNull(client.telemetry.gearRaw)
+
+        client.disconnect()
+        client.syncBarrier()
         client.shutdown()
     }
 }

@@ -1085,16 +1085,30 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(DashboardTheme.firefly.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.auroraChord.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.pureMap.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.hajimiao.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.bigFish.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.claudeNoble.isContinuousDynamic)
         XCTAssertTrue(DashboardTheme.pureMap.isLightAppearance)
         XCTAssertTrue(DashboardTheme.pureMap.capabilities.usesFullScreenMap)
+        XCTAssertTrue(DashboardTheme.gearShift.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(brand: .zeeho))
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(brand: .ninebot))
         XCTAssertFalse(DashboardTheme.navHud.capabilities.usesFullScreenMap)
         XCTAssertFalse(DashboardTheme.hyperdrive.isContinuousDynamic)
         XCTAssertFalse(DashboardTheme.apexDial.isContinuousDynamic)
         XCTAssertEqual(DashboardTheme.fromSaved("firefly"), .firefly)
         XCTAssertEqual(DashboardTheme.fromSaved("aurorachord"), .auroraChord)
         XCTAssertEqual(DashboardTheme.fromSaved("puremap"), .pureMap)
+        XCTAssertEqual(DashboardTheme.fromSaved("gearshift"), .gearShift)
+        XCTAssertEqual(DashboardTheme.fromSaved("hajimiao"), .hajimiao)
+        XCTAssertEqual(DashboardTheme.fromSaved("bigfish"), .bigFish)
+        XCTAssertEqual(DashboardTheme.fromSaved("claudenoble"), .claudeNoble)
+        XCTAssertEqual(DashboardTheme.hajimiao.tier, .community)
+        XCTAssertEqual(DashboardTheme.bigFish.tier, .community)
+        XCTAssertEqual(DashboardTheme.claudeNoble.tier, .community)
         XCTAssertNil(DashboardTheme.fromSaved(""))
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -3560,6 +3574,319 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertLessThan(firstUpcoming.x, -10.0, "Off-route polyline must split on the projected road, not at raw rider (0,0)")
     }
 
+    func testAmapLongDistanceFallbackAndMotorcycleRouting() async throws {
+        // 1. Corrected Amap infocode messages (20800 = OUT_OF_SERVICE, 20803 = OVER_DIRECTION_RANGE, 30001 = engine timeout)
+        XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "20800").contains("中国大陆"))
+        XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "20803").contains("距离过远"))
+        XCTAssertFalse(AmapWebServiceClient.friendlyErrorMessage(infocode: "20803").contains("过近"))
+        XCTAssertTrue(AmapWebServiceClient.friendlyErrorMessage(infocode: "30001").contains("超时"))
+
+        // 2. Motorcycle mode metadata & v5 direction request builder (avoid highway = 35, allow highway = 32)
+        XCTAssertEqual(NavigationTravelMode.motorcycle.rawValue, "motorcycle")
+        XCTAssertEqual(NavigationTravelMode.motorcycle.shortLabel, "摩托车")
+        XCTAssertEqual(NavigationTravelMode.motorcycle.displayName, "摩托车导航")
+
+        let bj = NavigationGeoPoint(latitude: 39.9042, longitude: 116.4074)
+        let tj = NavigationGeoPoint(latitude: 39.1256, longitude: 117.1909) // ~110 km SE
+        let nearBj = NavigationGeoPoint(latitude: 39.9300, longitude: 116.4074) // ~2.9 km N
+
+        let motoNoHwy = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: tj, mode: .motorcycle, avoidHighwayForMotorcycle: true
+        )
+        XCTAssertEqual(motoNoHwy.path, "/v5/direction/driving")
+        XCTAssertTrue(motoNoHwy.params.contains(where: { $0.0 == "strategy" && $0.1 == "35" }))
+        XCTAssertTrue(motoNoHwy.params.contains(where: { $0.0 == "show_fields" && $0.1 == "cost,navi,polyline" }))
+
+        let motoAllowHwy = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: tj, mode: .motorcycle, avoidHighwayForMotorcycle: false
+        )
+        XCTAssertEqual(motoAllowHwy.path, "/v5/direction/driving")
+        XCTAssertTrue(motoAllowHwy.params.contains(where: { $0.0 == "strategy" && $0.1 == "32" }))
+
+        // 3. Driving v5 parser handles nested path.cost.duration, step.cost.navi, and instruction fallback when assistant_action is non-turn text
+        let drivingJSON = """
+        {"status":"1","info":"OK","infocode":"10000","route":{
+          "origin":"116.407400,39.904200","destination":"117.190900,39.125600",
+          "paths":[{"distance":"125000","cost":{"duration":"9600"},"steps":[
+            {"instruction":"沿京津公路向东南行驶50000米右转进入主路","orientation":"东南","road_name":"京津公路","step_distance":"50000",
+             "cost":{"duration":"3800","navi":{"action":"","assistant_action":"进入主路"}},
+             "polyline":"116.407400,39.904200;116.800000,39.500000"},
+            {"instruction":"沿津京线行驶75000米左转到达天津站","orientation":"东南","road_name":"津京线","step_distance":"75000",
+             "cost":{"duration":"5800"},"navi":{"action":"2","assistant_action":""},
+             "polyline":"116.800000,39.500000;117.190900,39.125600"}
+          ]}]
+        }}
+        """.data(using: .utf8)!
+        let parsedMoto = try AmapWebServiceClient.parseDirectionV5Response(
+            drivingJSON,
+            mode: .motorcycle,
+            fallbackOrigin: bj,
+            fallbackDestination: tj,
+            destinationName: "天津站"
+        )
+        XCTAssertEqual(parsedMoto.travelMode, .motorcycle)
+        XCTAssertEqual(parsedMoto.totalDistanceMeters, 125_000.0, accuracy: 0.1)
+        XCTAssertEqual(parsedMoto.totalDurationSeconds, 9_600.0, accuracy: 0.1)
+        XCTAssertEqual(parsedMoto.steps.count, 2)
+        XCTAssertEqual(parsedMoto.steps[0].maneuver, .right)
+        XCTAssertEqual(parsedMoto.steps[1].maneuver, .arrive)
+        XCTAssertFalse(parsedMoto.usedLongDistanceFallback)
+
+        // 4. End-to-end long-distance fallback: electrobike 20803 -> transparent retry via /v5/direction/driving?strategy=35
+        final class URLRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var urls: [URL] = []
+            func append(_ u: URL) { lock.withLock { urls.append(u) } }
+            func snapshot() -> [URL] { lock.withLock { urls } }
+        }
+        let recorder = URLRecorder()
+        let overRangeJSON = #"{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"#.data(using: .utf8)!
+        let fallbackClient = AmapWebServiceClient(customDataLoader: { url in
+            recorder.append(url)
+            if url.path == "/v5/direction/electrobike" {
+                return overRangeJSON
+            }
+            return drivingJSON
+        })
+        let fallbackRoute = try await fallbackClient.planCyclingRoute(
+            key: "testkey1234567890",
+            originGcj02: bj,
+            destinationGcj02: tj,
+            destinationName: "天津站",
+            mode: .electrobike
+        )
+        XCTAssertTrue(fallbackRoute.usedLongDistanceFallback)
+        XCTAssertEqual(fallbackRoute.travelMode, .electrobike)
+        XCTAssertEqual(fallbackRoute.totalDistanceMeters, 125_000.0, accuracy: 0.1)
+        let calledPaths = recorder.snapshot().map(\.path)
+        XCTAssertEqual(calledPaths, ["/v5/direction/electrobike", "/v5/direction/driving"])
+        XCTAssertTrue(recorder.snapshot()[1].absoluteString.contains("strategy=35"))
+
+        // 5. Short-distance 20802 / 20801 or disabled fallback must NOT silently switch endpoints
+        let routeFailJSON = #"{"status":"0","info":"ROUTE_FAIL","infocode":"20802"}"#.data(using: .utf8)!
+        let strictClient = AmapWebServiceClient(customDataLoader: { url in
+            if url.path == "/v5/direction/electrobike" { return routeFailJSON }
+            return drivingJSON
+        })
+        do {
+            _ = try await strictClient.planCyclingRoute(
+                key: "testkey1234567890",
+                originGcj02: bj,
+                destinationGcj02: nearBj,
+                destinationName: "近处测试",
+                mode: .electrobike
+            )
+            XCTFail("Short-distance 20802 should throw instead of falling back")
+        } catch let err as AmapNavigationError {
+            XCTAssertEqual(err.diagnosticCategory, "infocode_20802")
+        }
+
+        // Long-distance (>30 km) 20802 DOES fall back cleanly
+        let long20802Route = try await strictClient.planCyclingRoute(
+            key: "testkey1234567890",
+            originGcj02: bj,
+            destinationGcj02: tj,
+            destinationName: "天津站",
+            mode: .electrobike
+        )
+        XCTAssertTrue(long20802Route.usedLongDistanceFallback)
+
+        // Direct motorcycle mode hits /v5/direction/driving once without fallback
+        let motoRecorder = URLRecorder()
+        let motoClient = AmapWebServiceClient(customDataLoader: { url in
+            motoRecorder.append(url)
+            return drivingJSON
+        })
+        let directMoto = try await motoClient.planCyclingRoute(
+            key: "testkey1234567890",
+            originGcj02: bj,
+            destinationGcj02: tj,
+            destinationName: "天津站",
+            mode: .motorcycle,
+            avoidHighwayForMotorcycle: false
+        )
+        XCTAssertFalse(directMoto.usedLongDistanceFallback)
+        XCTAssertEqual(directMoto.travelMode, .motorcycle)
+        XCTAssertEqual(motoRecorder.snapshot().count, 1)
+        XCTAssertEqual(motoRecorder.snapshot()[0].path, "/v5/direction/driving")
+        XCTAssertTrue(motoRecorder.snapshot()[0].absoluteString.contains("strategy=32"))
+
+        // 6. Legacy NavigationRoute JSON missing usedLongDistanceFallback decodes cleanly to false
+        var routeDict = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(parsedMoto)) as? [String: Any]
+        )
+        routeDict.removeValue(forKey: "usedLongDistanceFallback")
+        let legacyDecoded = try JSONDecoder().decode(NavigationRoute.self, from: JSONSerialization.data(withJSONObject: routeDict))
+        XCTAssertFalse(legacyDecoded.usedLongDistanceFallback)
+
+        // 7. CyclingNavigationEngine handles a 200 km / 2,000-vertex motorcycle route cleanly (recovery + wider off-route threshold + high-speed zoom)
+        var longPts: [NavigationGeoPoint] = []
+        longPts.reserveCapacity(2001)
+        for i in 0...2000 {
+            longPts.append(NavigationGeoPoint(latitude: 35.0 + Double(i) * 0.0009, longitude: 139.0))
+        }
+        let longRoute = NavigationRoute(
+            travelMode: .motorcycle,
+            origin: longPts.first!,
+            destination: longPts.last!,
+            destinationName: "长途摩旅终点",
+            totalDistanceMeters: 200_000.0,
+            totalDurationSeconds: 10_000.0,
+            steps: [
+                NavigationRouteStep(
+                    instruction: "沿国道向北行驶200公里到达终点",
+                    roadName: "G108国道",
+                    orientation: "北",
+                    distanceMeters: 200_000.0,
+                    durationSeconds: 10_000.0,
+                    maneuver: .arrive,
+                    rawAction: "到达目的地",
+                    polyline: longPts
+                )
+            ]
+        )
+        let motoEngine = CyclingNavigationEngine()
+        motoEngine.startRoute(longRoute, at: 10.0)
+        // Jump to midpoint (~100 km North) -> AABB-pruned full-route recovery snaps immediately
+        let midPt = longPts[1000]
+        let midOut = motoEngine.update(wgs84Point: midPt, gpsAccuracyMeters: 5.0, headingDegrees: 0.0, speedKmh: 90.0, uptime: 12.0, fixUptime: 12.0)
+        XCTAssertEqual(midOut.hudState.status, .navigating)
+        XCTAssertEqual(midOut.hudState.travelMode, .motorcycle)
+        XCTAssertEqual(midOut.hudState.routeProgress, 0.5, accuracy: 0.02)
+        XCTAssertGreaterThan(midOut.hudState.mapScaleMetersPerPx, 2.3)
+
+        // 50 m East of road stays on-route for motorcycle (effective threshold = 45 * 1.25 = 56.25 m)
+        let slightlyWide = NavigationGeoPoint(latitude: midPt.latitude, longitude: midPt.longitude + 0.00055) // ~50 m
+        let wideOut = motoEngine.update(wgs84Point: slightlyWide, gpsAccuracyMeters: 5.0, headingDegrees: 0.0, speedKmh: 85.0, uptime: 14.0, fixUptime: 14.0)
+        XCTAssertFalse(wideOut.shouldRequestReroute)
+        XCTAssertEqual(wideOut.hudState.status, .navigating)
+
+        // 150 m East sustained 4.5s triggers reroute once (and repeated frames at same coord reuse cache)
+        let farOff = NavigationGeoPoint(latitude: midPt.latitude, longitude: midPt.longitude + 0.00165)
+        let offA = motoEngine.update(wgs84Point: farOff, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 60.0, uptime: 20.0, fixUptime: 20.0)
+        XCTAssertFalse(offA.shouldRequestReroute)
+        let offB = motoEngine.update(wgs84Point: farOff, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 60.0, uptime: 22.0, fixUptime: 22.0)
+        XCTAssertFalse(offB.shouldRequestReroute)
+        let offC = motoEngine.update(wgs84Point: farOff, gpsAccuracyMeters: 5.0, headingDegrees: 90.0, speedKmh: 60.0, uptime: 24.5, fixUptime: 24.5)
+        XCTAssertTrue(offC.shouldRequestReroute)
+        XCTAssertEqual(offC.hudState.status, .rerouting)
+    }
+
+    func testAmapMultiRouteSelectionParsingFallbackAndLabels() async throws {
+        let bj = NavigationGeoPoint(latitude: 39.989643, longitude: 116.481028)
+        let dest = NavigationGeoPoint(latitude: 39.937492, longitude: 116.455294)
+
+        // 1. buildDirectionRequest includes alternative_route=3 only when > 1
+        let ebikeMulti = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, mode: .electrobike, alternativeRouteCount: 3
+        )
+        XCTAssertTrue(ebikeMulti.params.contains(where: { $0.0 == "alternative_route" && $0.1 == "3" }))
+        let ebikeSingle = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, mode: .electrobike, alternativeRouteCount: 1
+        )
+        XCTAssertFalse(ebikeSingle.params.contains(where: { $0.0 == "alternative_route" }))
+        let motoMulti = AmapWebServiceClient.buildDirectionRequest(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, mode: .motorcycle, avoidHighwayForMotorcycle: true, alternativeRouteCount: 3
+        )
+        XCTAssertEqual(motoMulti.path, "/v5/direction/driving")
+        XCTAssertTrue(motoMulti.params.contains(where: { $0.0 == "strategy" && $0.1 == "35" }))
+        XCTAssertTrue(motoMulti.params.contains(where: { $0.0 == "alternative_route" && $0.1 == "3" }))
+
+        // 2. parseDirectionV5Routes returns up to 3 distinct routes, deduplicating exact duplicates & filtering numeric strategy codes
+        let multiJSON = """
+        {"status":"1","info":"OK","infocode":"10000","count":"4","route":{
+          "origin":"116.481028,39.989643","destination":"116.455294,39.937492",
+          "paths":[
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7800","strategy":"0","cost":{"duration":"1320","traffic_lights":"14","tolls":"0"},"steps":[
+              {"instruction":"沿望京街行驶","road_name":"望京街","step_distance":"2600","cost":{"duration":"440"},"navi":{"action":"直行"},"polyline":"116.481028,39.989643;116.475000,39.970000"},
+              {"instruction":"沿无名道路行驶","road_name":"无名道路","step_distance":"1200","cost":{"duration":"200"},"navi":{"action":"左转"},"polyline":"116.475000,39.970000;116.468000,39.955000"},
+              {"instruction":"沿三里屯路行驶","road_name":"三里屯路","step_distance":"4000","cost":{"duration":"680"},"navi":{"action":"到达目的地"},"polyline":"116.468000,39.955000;116.455294,39.937492"}
+            ]},
+            {"distance":"7100","strategy":"","cost":{"duration":"1440","traffic_lights":"16","tolls":"0"},"steps":[
+              {"instruction":"沿酒仙桥路行驶","road_name":"酒仙桥路","step_distance":"7100","cost":{"duration":"1440"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.485000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"8300","strategy":"","cost":{"duration":"1380","traffic_lights":"8","tolls":"12"},"steps":[
+              {"instruction":"沿东四环辅路行驶","road_name":"东四环辅路","step_distance":"8300","cost":{"duration":"1380"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.492000,39.960000;116.455294,39.937492"}
+            ]},
+            {"distance":"9500","strategy":"备选四","cost":{"duration":"1700","traffic_lights":"20"},"steps":[
+              {"instruction":"沿东五环行驶","road_name":"东五环","step_distance":"9500","cost":{"duration":"1700"},"navi":{"action":"到达目的地"},"polyline":"116.481028,39.989643;116.510000,39.960000;116.455294,39.937492"}
+            ]}
+          ]
+        }}
+        """.data(using: .utf8)!
+
+        let parsed = try AmapWebServiceClient.parseDirectionV5Routes(
+            multiJSON, mode: .electrobike, fallbackOrigin: bj, fallbackDestination: dest, destinationName: "三里屯", maxRoutes: 3
+        )
+        XCTAssertEqual(parsed.count, 3)
+        XCTAssertEqual(parsed[0].strategyLabel, "") // numeric "0" stripped
+        XCTAssertEqual(parsed[0].viaRoads, ["望京街", "三里屯路"]) // "无名道路" excluded, traversal order preserved
+        XCTAssertEqual(parsed[0].trafficLightsCount, 14)
+        XCTAssertEqual(parsed[2].trafficLightsCount, 8)
+        XCTAssertEqual(parsed[2].tollsYuan ?? -1, 12.0, accuracy: 0.01)
+
+        // 3. Candidate labels differentiate recommended, shortest distance, fewest traffic lights
+        let labels = NavigationRoute.assignCandidateLabels(for: parsed)
+        XCTAssertEqual(labels, ["推荐路线", "距离最短", "红绿灯最少"])
+
+        // 4. Overview downsampling caps vertex count while preserving endpoints
+        let densePts = (0...400).map { i in NavigationGeoPoint(latitude: 39.9 + Double(i) * 0.0005, longitude: 116.4) }
+        let denseRoute = NavigationRoute(
+            travelMode: .motorcycle, origin: densePts.first!, destination: densePts.last!, destinationName: "终点",
+            totalDistanceMeters: 22_000, totalDurationSeconds: 1800,
+            steps: [NavigationRouteStep(instruction: "直行", roadName: "京密路", orientation: "北", distanceMeters: 22_000, durationSeconds: 1800, maneuver: .arrive, rawAction: "到达", polyline: densePts)]
+        )
+        let sampled = denseRoute.sampledOverviewPoints(maxPoints: 60)
+        XCTAssertEqual(sampled.count, 60)
+        XCTAssertEqual(sampled.first, densePts.first)
+        XCTAssertEqual(sampled.last, densePts.last)
+
+        // 5. Defensive retry on 20000 when alternative_route=3 is rejected + long-distance 20803 fallback returning 3 routes
+        final class MultiURLRecorder: @unchecked Sendable {
+            private let lock = NSLock()
+            var urls: [URL] = []
+            func append(_ u: URL) { lock.withLock { urls.append(u) } }
+            func snapshot() -> [URL] { lock.withLock { urls } }
+        }
+        let rec20000 = MultiURLRecorder()
+        let invalidParamJSON = #"{"status":"0","info":"INVALID_PARAMS","infocode":"20000"}"#.data(using: .utf8)!
+        let retryClient = AmapWebServiceClient(customDataLoader: { url in
+            rec20000.append(url)
+            if url.absoluteString.contains("alternative_route=3") {
+                return invalidParamJSON
+            }
+            return multiJSON
+        })
+        let recovered = try await retryClient.planRouteOptions(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: dest, destinationName: "三里屯", mode: .motorcycle, maxAlternatives: 3
+        )
+        XCTAssertEqual(recovered.count, 3)
+        XCTAssertEqual(rec20000.snapshot().count, 2)
+        XCTAssertTrue(rec20000.snapshot()[0].absoluteString.contains("alternative_route=3"))
+        XCTAssertFalse(rec20000.snapshot()[1].absoluteString.contains("alternative_route"))
+
+        let recFallback = MultiURLRecorder()
+        let overRangeJSON = #"{"status":"0","info":"OVER_DIRECTION_RANGE","infocode":"20803"}"#.data(using: .utf8)!
+        let fbClient = AmapWebServiceClient(customDataLoader: { url in
+            recFallback.append(url)
+            if url.path == "/v5/direction/electrobike" { return overRangeJSON }
+            return multiJSON
+        })
+        let fbRoutes = try await fbClient.planRouteOptions(
+            key: "testkey1234567890", originGcj02: bj, destinationGcj02: NavigationGeoPoint(latitude: 39.1256, longitude: 117.1909),
+            destinationName: "天津站", mode: .electrobike, maxAlternatives: 3
+        )
+        XCTAssertEqual(fbRoutes.count, 3)
+        XCTAssertTrue(fbRoutes.allSatisfy { $0.usedLongDistanceFallback && $0.travelMode == .electrobike })
+        XCTAssertEqual(recFallback.snapshot().map(\.path), ["/v5/direction/electrobike", "/v5/direction/driving"])
+        XCTAssertTrue(recFallback.snapshot()[1].absoluteString.contains("alternative_route=3"))
+    }
+
     func testPowerDecodingModeStandardVsUnsignedTenthWattAndBackwardCompat() throws {
         // Default factory profile must remain .standard (signed Int16 * 1 W, zero change for stock users)
         XCTAssertEqual(NinebotVehicleProfile.defaultTwoWheeler.powerDecodingMode, .standard)
@@ -4305,7 +4632,7 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(stageMirrored.workRect.maxY, 540.0 - 34.0, accuracy: 0.01, "Bottom dock inset must lift lower slots automatically")
 
         // 3. Auto-Registry & Full Matrix Pixel Audit: All Registered Themes x Declared Screen Topologies x (Cruise + GPS-Only + Nav+TPMS)
-        XCTAssertEqual(DashboardTheme.officialThemes.count, 14)
+        XCTAssertEqual(DashboardTheme.officialThemes.count, 15)
         XCTAssertEqual(
             DashboardTheme.allCases.count,
             DashboardTheme.officialThemes.count + DashboardTheme.communityThemes.count
@@ -4324,7 +4651,7 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(theme.capabilities.supportsNavigation, "\(theme.rawValue) must support pluggable navigation")
             XCTAssertTrue(theme.capabilities.usesMapBackdrop, "\(theme.rawValue) must advertise map backdrop support")
             if theme.tier == .official {
-                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap)
+                XCTAssertEqual(theme.isContinuousDynamic, theme == .warpTunnel || theme == .firefly || theme == .auroraChord || theme == .pureMap || theme == .gearShift)
             }
             XCTAssertLessThanOrEqual(theme.styleTags.count, 3, "\(theme.rawValue) may declare at most 3 style tags")
             XCTAssertEqual(Set(theme.styleTags).count, theme.styleTags.count, "\(theme.rawValue) styleTags must be unique")
@@ -7131,6 +7458,7 @@ final class NinebotDashCoreTests: XCTestCase {
             logsLock.withLock { logs.append(msg) }
         }
         client.setNitroPollingEnabled(true)
+        client.setGearPollingMode(.fast)
         client.connect(
             credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16),
             profile: .defaultTwoWheeler
@@ -7150,22 +7478,29 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(client.telemetry.nosPercent, 80)
         XCTAssertEqual(client.telemetry.nosOpen, true)
 
-        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!)
+        // Simulate handlebar gear shift 5 -> 3 -> 0 (matching real Mz330 capture!) under fast gear polling
+        let shiftStart = Date()
         vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)
-        let deadline2 = Date().addingTimeInterval(2.0)
+        let deadline2 = Date().addingTimeInterval(1.2)
         while Date() < deadline2 && client.telemetry.gearRaw != 3 {
-            Thread.sleep(forTimeInterval: 0.02)
+            Thread.sleep(forTimeInterval: 0.015)
         }
         XCTAssertEqual(client.telemetry.gearRaw, 3)
         XCTAssertEqual(client.telemetry.gearReading.label, "S")
 
         vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 0)
-        let deadline3 = Date().addingTimeInterval(2.0)
+        let deadline3 = Date().addingTimeInterval(1.2)
         while Date() < deadline3 && client.telemetry.gearRaw != 0 {
-            Thread.sleep(forTimeInterval: 0.02)
+            Thread.sleep(forTimeInterval: 0.015)
         }
+        let twoShiftsSec = Date().timeIntervalSince(shiftStart)
         XCTAssertEqual(client.telemetry.gearRaw, 0)
         XCTAssertEqual(client.telemetry.gearReading.label, "A")
+        XCTAssertLessThan(twoShiftsSec, 1.0, "Fast gear polling should surface two consecutive shifts well under 1.0s, took \(twoShiftsSec)s")
+        let speedPolls = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x26 }.count
+        let gearPolls = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        XCTAssertGreaterThanOrEqual(gearPolls, 3)
+        XCTAssertGreaterThan(speedPolls, gearPolls, "Fast gear polling must never starve live speed polls (\(speedPolls) vs \(gearPolls))")
 
         let capturedLogs = logsLock.withLock { logs }
         XCTAssertTrue(capturedLogs.contains { $0.contains("原厂档位 (0x01:0x09) 已识别：raw=5 -> X1") })
@@ -7175,6 +7510,86 @@ final class NinebotDashCoreTests: XCTestCase {
         client.disconnect()
         client.syncBarrier()
         XCTAssertNil(client.telemetry.gearRaw)
+    }
+
+    func testDemandDrivenGearPollingPolicyZeroReadsWhenOffAndDynamicToggle() throws {
+        // 1. Declarative `usesGear` theme capability contract: only gear-aware themes opt into DIS 0x01:0x09 polling
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.usesGear)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
+        for theme in DashboardTheme.allCases where theme != .gearShift {
+            XCTAssertFalse(theme.capabilities.usesGear, "\(theme.rawValue) does not render gear and must stay usesGear=false")
+        }
+
+        // 2. Policy truth table: non-gear themes & external-controller gear -> .off; BLE advanced diagnostics -> .standard; gearShift -> .fast
+        let nonGearCaps = DashboardTheme.cyberSport.capabilities
+        let gearBadgeCaps = ThemeCapabilities(isReactiveLayout: true, requiresNinebotBLE: false, usesGear: true)
+        let gearCinemaCaps = DashboardTheme.gearShift.capabilities
+
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .off)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: nonGearCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: false), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearBadgeCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: false), .fast)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: false, externalControllerSuppliesGear: true), .off)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: true), .standard)
+        XCTAssertEqual(NinebotBLETelemetryClient.resolveGearPollingMode(themeCapabilities: gearCinemaCaps, diagnosticProbeActive: true, externalControllerSuppliesGear: false), .fast)
+
+        // 3. Default `.off` mode MUST send ZERO `0x01:0x09` reads even on a scooter that supports gear
+        let transport = MockBLETransport()
+        let vehicle = try MockNinebotV2VehicleResponder(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16)
+        vehicle.setRegister(board: 0x01, register: 0x26, uint16LE: 220) // 22.0 km/h
+        vehicle.setRegister(board: 0x01, register: 0xBD, int16LE: 650)  // 650 W
+        vehicle.setRegister(board: 0x01, register: 0xB5, uint16LE: 88)  // 88%
+        vehicle.setRegister(board: 0x01, register: 0x09, uint16LE: 3)   // S
+        vehicle.attach(to: transport)
+
+        let timing = NinebotBLETelemetryClient.TimingConfig(
+            authTimeoutSec: 1.0,
+            requestTimeoutSec: 0.08,
+            pollIntervalSec: 0.008,
+            registerCooldownSec: 5.0,
+            maxRegisterCooldownSec: 60.0,
+            maxConsecutiveTimeouts: 4,
+            maxConsecutiveMACErrors: 2,
+            reconnectBaseDelaySec: 0.06,
+            reconnectMaxDelaySec: 0.12
+        )
+        let client = NinebotBLETelemetryClient(transport: transport, timing: timing)
+        client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
+
+        let dOff = Date().addingTimeInterval(2.0)
+        while Date() < dOff && client.readStats.ok < 20 {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertGreaterThanOrEqual(client.readStats.ok, 20)
+        let gearPollsWhileOff = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        XCTAssertEqual(gearPollsWhileOff, 0, "Default `.off` mode must emit ZERO 0x01:0x09 gear reads, got \(gearPollsWhileOff)")
+        XCTAssertNil(client.telemetry.gearRaw)
+
+        // 4. Mid-session switch `.off -> .fast` immediately reads gear within ~100ms
+        client.setGearPollingMode(.fast)
+        let dFast = Date().addingTimeInterval(1.0)
+        while Date() < dFast && client.telemetry.gearRaw != 3 {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        XCTAssertEqual(client.telemetry.gearRaw, 3)
+        XCTAssertEqual(client.telemetry.gearReading.label, "S")
+
+        // 5. Switching back `.fast -> .off` immediately clears cached gear AND stops future `0x01:0x09` reads
+        client.setGearPollingMode(.off)
+        client.syncBarrier()
+        XCTAssertNil(client.telemetry.gearRaw, "Switching gear polling `.off` must clear stale gear telemetry")
+        let countRightAfterOff = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        let readsBefore = client.readStats.ok
+        let dQuiet = Date().addingTimeInterval(1.5)
+        while Date() < dQuiet && (client.readStats.ok - readsBefore) < 16 {
+            Thread.sleep(forTimeInterval: 0.015)
+        }
+        let countLaterAfterOff = vehicle.auditedRequests.filter { !$0.isHandshake && $0.board == 0x01 && $0.register == 0x09 }.count
+        XCTAssertLessThanOrEqual(countLaterAfterOff - countRightAfterOff, 0, "No new 0x01:0x09 reads should be issued after turning `.off`")
+        XCTAssertNil(client.telemetry.gearRaw)
+
+        client.disconnect()
+        client.syncBarrier()
     }
 
     func testVehicleGearArbiterPriorityAndParkedFrameGate() {
@@ -7253,6 +7668,16 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.20), "Parked gear-shift animation must keep full FPS at +50ms")
         XCTAssertTrue(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.95), "Parked gear-shift animation must keep full FPS at +800ms")
         XCTAssertFalse(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 11.10), "Frame gate returns to idle throttle once 0.90s gear transition finishes")
+
+        // Gear-cinema themes (`requiresNinebotBLE`, e.g. `gearShift`) hold full FPS across their full 1.18s shift animation (1.25s gate)
+        let gearGate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
+        var parkedGS = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 20.0))
+        parkedGS.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 20.10))
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 21.20), "GearShift 1.18s cinema shift must hold full FPS at +1.10s")
+        XCTAssertTrue(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 21.33), "GearShift continues smoothly at +1.23s (< 1.25s)")
+        XCTAssertFalse(gearGate.shouldSend(snapshot: parkedGS, theme: .gearShift, uptime: 21.38), "After 1.25s shift completes (+1.28s), continuousDynamic returns to its 0.08s idle cadence")
 
         // ReactiveThemeState gear-shift animation bus (upshift +1, progress/pulse decay, downshift -1)
         let rxState = ReactiveThemeState()
@@ -7417,6 +7842,202 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertTrue(canvas.recordedTexts.contains("TIME"))
         XCTAssertTrue(canvas.recordedTexts.contains("2"))
         XCTAssertFalse(canvas.recordedTexts.contains("—"))
+    }
+    func testGearShiftThemeNinebotBLEExclusiveFullScreenShockwaveAndColorMorph() throws {
+        // 1. Explicit Ninebot-BLE-exclusive compatibility contract (strictly excludes ZEEHO!)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.requiresNinebotBLE)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.isContinuousDynamic)
+        XCTAssertTrue(DashboardTheme.gearShift.capabilities.isReactiveLayout)
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(brand: .ninebot))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(brand: .zeeho))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supportsAllBrands)
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(model: .fourThreeInch))
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(model: .fiveInch))
+        XCTAssertTrue(DashboardTheme.gearShift.compatibility.supports(model: .sevenInch))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: .zeehoSixTwoInch))
+        XCTAssertFalse(DashboardTheme.gearShift.compatibility.supports(model: .zeehoAE3FiveInch))
+
+        // 2. Live D -> S shift emits giant centered glyph + shift trail + mode banner strictly inside clipOutKeepouts()
+        final class ShiftProbeCanvas: DashCanvas {
+            var screen: DashScreenProfile = .fiveInch
+            var clipStack: [Bool] = [false]
+            var unclippedTexts: [String] = []
+            var recordedTexts: [(text: String, size: Double, x: Double, y: Double)] = []
+            var recordedGradients: [(text: String, size: Double, x: Double, y: Double)] = []
+
+            func reset() {
+                clipStack = [false]
+                unclippedTexts.removeAll()
+                recordedTexts.removeAll()
+                recordedGradients.removeAll()
+            }
+            func save() { clipStack.append(clipStack.last ?? false) }
+            func restore() { if clipStack.count > 1 { clipStack.removeLast() } }
+            func translate(dx: Double, dy: Double) {}
+            func scale(sx: Double, sy: Double) {}
+            func clipRect(rect: DashRect) {}
+            func clipPath(path: DashPath, evenOdd: Bool) {}
+            func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            func clipOutKeepouts() { clipStack[clipStack.count - 1] = true }
+            func clipOutNinebotKeepouts() { clipOutKeepouts() }
+            func setShadow(blur: Double, color: DashColor) {}
+            func clearShadow() {}
+            func fillRect(rect: DashRect, color: DashColor) {}
+            func fillPath(path: DashPath, color: DashColor) {}
+            func strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: [Double]?) {}
+            func fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            func drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            func drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            func drawGlassCard(rect: DashRect) {}
+            func fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: [DashColor], locations: [Double]?) {}
+            func drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            func drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: [DashColor], locations: [Double]) {}
+            func drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Bool, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {
+                recordedTexts.append((text, size, x, y))
+                if !(clipStack.last ?? false) { unclippedTexts.append(text) }
+            }
+            func drawGradientText(text: String, x: Double, y: Double, size: Double, colors: [DashColor], glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Bool) {
+                recordedGradients.append((text, size, x, y))
+                if !(clipStack.last ?? false) { unclippedTexts.append(text) }
+            }
+            func drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Bool) {}
+        }
+
+        let probe = ShiftProbeCanvas()
+        let pfx = PowerFXState()
+        let rfx = ReactiveThemeState()
+        let t0 = Date(timeIntervalSince1970: 1_700_005_000.0)
+        var snap = TelemetrySnapshot(
+            speedKmh: 48.0, maxSpeedKmh: 62.0, avgSpeedKmh: 35.0, tripDistanceKm: 10.2,
+            telemetrySource: .vehicleBLE, vehiclePowerWatts: 1500, peakPowerWatts: 2800,
+            vehicleBatteryPercent: 84, vehicleBatteryVoltage: 78.6, vehicleRangeKm: 52.0,
+            bleConnected: true, timestamp: t0, tirePressure: .samplePreview,
+            vehicleGear: VehicleGearReading.fromNinebotRaw(2)
+        )
+        drawGearShiftTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: snap)
+        XCTAssertTrue(probe.unclippedTexts.isEmpty)
+        XCTAssertFalse(probe.recordedGradients.contains { $0.text == "D" && $0.size >= 140.0 }, "Steady state must not show giant shift takeover")
+
+        // Shift D (2) -> S (3) and step forward 0.25s into peak centered hero + radial expansion
+        snap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        for step in 1...8 {
+            snap.timestamp = t0.addingTimeInterval(Double(step) * 0.033)
+            probe.reset()
+            drawGearShiftTheme(canvas: probe, powerFX: pfx, reactiveFX: rfx, s: snap)
+        }
+        XCTAssertTrue(probe.unclippedTexts.isEmpty, "Shift takeover text must stay clipped out of keepouts: \(probe.unclippedTexts)")
+        let giantS = probe.recordedGradients.first { $0.text == "S" && $0.size >= 150.0 }
+        XCTAssertNotNil(giantS, "Shift takeover must draw giant centered 'S' emblem")
+        if let g = giantS {
+            XCTAssertEqual(g.x, 424.0, accuracy: 2.0, "Giant gear emblem must be centered horizontally on 848px screen")
+            XCTAssertEqual(g.y, 240.0, accuracy: 2.0, "Giant gear emblem must be centered vertically on 480px screen")
+        }
+        XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("D") && $0.text.contains("S") }, "Should show D ▸ S transition echo")
+        XCTAssertTrue(probe.recordedTexts.contains { $0.text.contains("S P O R T") }, "Should show spaced SPORT mode callout")
+
+        // 3. Global color morph pixel verification: steady D (cyan) vs steady S (blazing red-orange) differ markedly in R vs B channel balance
+        let renderer = DashboardRenderer()
+        func avgRB(_ pb: CVPixelBuffer) throws -> (r: Double, b: Double) {
+            CVPixelBufferLockBaseAddress(pb, .readOnly)
+            defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+            let base = try XCTUnwrap(CVPixelBufferGetBaseAddress(pb)).assumingMemoryBound(to: UInt8.self)
+            let bpr = CVPixelBufferGetBytesPerRow(pb)
+            var sumR = 0.0
+            var sumB = 0.0
+            var n = 0.0
+            for y in stride(from: 0, to: 480, by: 4) {
+                for x in stride(from: 0, to: 848, by: 4) {
+                    let off = y * bpr + x * 4
+                    sumB += Double(base[off])
+                    sumR += Double(base[off + 2])
+                    n += 1.0
+                }
+            }
+            return (sumR / n, sumB / n)
+        }
+
+        var dSnap = snap
+        dSnap.vehicleGear = VehicleGearReading.fromNinebotRaw(2)
+        dSnap.timestamp = t0.addingTimeInterval(20.0) // snap
+        let pbD = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: dSnap, theme: .gearShift))
+        let rbD = try avgRB(pbD)
+
+        var sSnap = snap
+        sSnap.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
+        sSnap.timestamp = t0.addingTimeInterval(30.0) // snap
+        let pbS = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: sSnap, theme: .gearShift))
+        let rbS = try avgRB(pbS)
+
+        XCTAssertGreaterThan(rbD.b, rbD.r, "Drive (D) domain must be cyan/blue dominant")
+        XCTAssertGreaterThan(rbS.r, rbS.b, "Sport (S) domain must be fiery red/orange dominant")
+    }
+
+    func testSpriteSubdirectoryDiscoveryAndBoundedLRUCache() throws {
+        let budget = 4 * 1024 * 1024 // 4 MiB tight budget to force LRU eviction across 360x510 sprites
+        let renderer = DashboardRenderer(spriteCacheByteLimit: budget)
+        let themes: [DashboardTheme] = [.firefly, .hajimiao, .bigFish, .claudeNoble]
+        let tierSpeeds: [Double] = [10.0, 38.0, 62.0]
+        var t = Date(timeIntervalSince1970: 1_760_000_000)
+
+        for theme in themes {
+            for spd in tierSpeeds {
+                t = t.addingTimeInterval(3.0) // snap rheostat tier cleanly
+                let snap = TelemetrySnapshot(
+                    speedKmh: spd,
+                    maxSpeedKmh: max(62.0, spd),
+                    avgSpeedKmh: 28.0,
+                    tripDistanceKm: 12.4,
+                    headingDegrees: 120.0,
+                    gpsAccuracyMeters: 4.0,
+                    hasGPSFix: true,
+                    longitudinalG: 0.12,
+                    telemetrySource: .vehicleBLE,
+                    vehiclePowerWatts: spd > 50 ? 2600.0 : 980.0,
+                    vehicleBatteryPercent: 82,
+                    vehicleRangeKm: 54.0,
+                    bleConnected: true,
+                    timestamp: t,
+                    isSimulated: false,
+                    maxScaleKmh: 80.0
+                )
+                let pb = try XCTUnwrap(renderer.renderPixelBuffer(snapshot: snap, theme: theme))
+                XCTAssertEqual(CVPixelBufferGetWidth(pb), DashboardRenderer.width)
+                XCTAssertGreaterThan(renderer.spriteCacheEntryCount, 0, "\(theme.rawValue) must load sprites from subdirectory")
+                XCTAssertLessThanOrEqual(
+                    renderer.spriteCacheByteCount,
+                    budget,
+                    "LRU sprite cache must remain within \(budget) bytes after rendering \(theme.rawValue) at \(spd) km/h"
+                )
+            }
+        }
+
+        // Re-render an earlier evicted theme to ensure sprites reload cleanly from disk
+        t = t.addingTimeInterval(3.0)
+        let reloadSnap = TelemetrySnapshot(
+            speedKmh: 42.0,
+            maxSpeedKmh: 62.0,
+            avgSpeedKmh: 28.0,
+            tripDistanceKm: 12.4,
+            headingDegrees: 120.0,
+            gpsAccuracyMeters: 4.0,
+            hasGPSFix: true,
+            telemetrySource: .vehicleBLE,
+            vehiclePowerWatts: 1100.0,
+            vehicleBatteryPercent: 82,
+            vehicleRangeKm: 54.0,
+            bleConnected: true,
+            timestamp: t,
+            isSimulated: false,
+            maxScaleKmh: 80.0
+        )
+        XCTAssertNotNil(renderer.renderPixelBuffer(snapshot: reloadSnap, theme: .hajimiao))
+        XCTAssertLessThanOrEqual(renderer.spriteCacheByteCount, budget)
+
+        renderer.clearSpriteCache()
+        XCTAssertEqual(renderer.spriteCacheByteCount, 0)
+        XCTAssertEqual(renderer.spriteCacheEntryCount, 0)
     }
 }
 

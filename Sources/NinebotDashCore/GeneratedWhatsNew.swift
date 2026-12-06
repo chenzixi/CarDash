@@ -8,42 +8,44 @@ import Foundation
 
 public enum WhatsNewCatalog {
     public static let current = WhatsNewRelease(
-        version: "1.6.6",
-        releaseKey: "1.6.6",
+        version: "1.6.7",
+        releaseKey: "1.6.7",
         title: "版本更新",
-        subtitle: "来看看这次车友们带来的新帮助和新功能",
+        subtitle: "来看看这次社区创作者们带来的新主题和新功能",
         authorWorks: [
             WhatsNewAuthorWork(
-                author: "FyuuuuYu",
-                authorURL: "https://github.com/FyuuuuYu",
-                thanks: "非常感谢 FyuuuuYu 提出并梳理磷酸铁锂电池连接电压型 BMS 时的电量估算方案！",
+                author: "SilenceXSJ",
+                authorURL: "https://github.com/SilenceXSJ",
+                thanks: "非常感谢 SilenceXSJ 连投两套高完成度社区主题，细节和全尺寸适配都很到位！",
                 works: [
-                    WhatsNewWorkItem(title: "蓝牙 BMS 支持切换 App 估算电量", summary: "连上仅靠电压查表的 BMS 时，可开启 App 能量积分估算电量，骑行电量不再乱飘，同时保留电压电流明细。", themeID: nil)
+                    WhatsNewWorkItem(title: "明日香 · 贰号机", summary: "纯矢量绘制的插入栓座舱与双层八角光框，发梢随风轻摆，小屏给转向指引、大屏能展开无框地图。", themeID: "asuka"),
+                    WhatsNewWorkItem(title: "流光速域", summary: "透视光轨配 26 格渐变斜刻度与双侧功率弧，给油松油层次分明，巡航读数清爽利落。", themeID: "chromaflux")
                 ]
             ),
             WhatsNewAuthorWork(
-                author: "Ninecentre",
-                authorURL: "https://github.com/Ninecentre",
-                thanks: "感谢 Ninecentre 提供 SPD 控制器实车型号与蓝牙广播信息！",
+                author: "JZSTAR01",
+                authorURL: "https://github.com/JZSTAR01",
+                thanks: "非常感谢 JZSTAR01 带来三套会随车速进化的二次元三挡变阻器动态主题！",
                 works: [
-                    WhatsNewWorkItem(title: "支持 SPD（好盈）外接控制器", summary: "支持蓝牙直连只读获取 SPD 控制器实时车速、电压和功率。", themeID: nil)
+                    WhatsNewWorkItem(title: "哈吉喵", summary: "随着车速和油门从猫娘一路进化到星穹神女，眨眼摇尾动效很灵动。", themeID: "hajimiao"),
+                    WhatsNewWorkItem(title: "蓝色大肥鱼", summary: "深海鲸鱼娘随车速三段变身，搭配温润变色光影与导航同屏。", themeID: "bigfish"),
+                    WhatsNewWorkItem(title: "傲娇大小姐", summary: "暖橘贵族风大小姐三段形态平滑过渡，歪头流苏和圣光权杖细节满满。", themeID: "claudenoble")
                 ]
             ),
             WhatsNewAuthorWork(
-                author: "bit-tiger-RX",
-                authorURL: "https://github.com/bit-tiger-RX",
-                thanks: "感谢 bit-tiger-RX（以及 Superzhuxi、748781955 等车友）提供速牛与 APT 控制器实车信息及反馈！",
+                author: "chang797",
+                authorURL: "https://github.com/chang797",
+                thanks: "非常感谢 chang797 贡献经典黄底机械功率表主题，指针回弹手感十足！",
                 works: [
-                    WhatsNewWorkItem(title: "支持速牛控制器 & 修复 APT 连控", summary: "新增速牛控制器蓝牙只读支持，并修复部分 APT 控制器连上后收不到数据反复重连的问题。", themeID: nil)
+                    WhatsNewWorkItem(title: "Ferrari Giallo", summary: "金色机械大表盘搭配每 1000 W 进一虚拟挡与阻尼指针，无蓝牙时自动切为加减速 G 值表。", themeID: "studio4580012345")
                 ]
             )
         ],
         features: [
-            WhatsNewFeatureItem(icon: .navigation, title: "新增「全屏地图」动态主题", summary: "高德浅色原色街景铺满整块屏幕，不设目的地巡航也能实时跟车转，左上常驻大号车速。"),
-            WhatsNewFeatureItem(icon: .palette, title: "新增「极光弦澜」动态主题", summary: "全屏柔滑流光天幕配超大号车速与随速展开的天际光翼，静止和骑行都很丝滑。"),
-            WhatsNewFeatureItem(icon: .bluetooth, title: "新增 AUSI（玉铖）控制器支持", summary: "外接控制器新增 AUSI 蓝牙只读接入，连同速牛、SPD 一共已支持 6 类常见控制器。"),
-            WhatsNewFeatureItem(icon: .sun, title: "九号 7 寸屏支持顶栏字色切换", summary: "7 寸仪表也能设置投屏原厂叠加字色（白字 / 黑字 / 跟随主题自动切换），浅色主题不再糊字。")
+            WhatsNewFeatureItem(icon: .bolt, title: "新增「脉冲档域」九号蓝牙换挡主题", summary: "九号连蓝牙后读取实车档位，每次切档都会居中弹出大字档位并全屏斜切变色。"),
+            WhatsNewFeatureItem(icon: .navigation, title: "导航支持多路线挑选、摩托车模式与长途规划", summary: "出发前可挑最多 3 条备选路线，并支持摩托车导航与跨城长距离骑行规划。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "氮气爆发支持延迟与实时灵敏度调节", summary: "可在设置里自由调整频闪延迟（0–3 秒）和触发灵敏度，大油门提速的视觉节奏更跟手。")
         ],
-        bugfixSummary: "修复了若干 bug（笑），改善了部分机型长时间投屏掉帧卡顿问题，用起来更稳了。"
+        bugfixSummary: "修复了若干 bug（笑），顺手优化了切档读取和立绘主题内存占用，用起来更稳了。"
     )
 }

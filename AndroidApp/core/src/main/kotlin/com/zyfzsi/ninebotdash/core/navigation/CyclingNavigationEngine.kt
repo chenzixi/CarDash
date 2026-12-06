@@ -67,6 +67,14 @@ class CyclingNavigationEngine {
     private var lastUpdateUptime: Double = Double.NEGATIVE_INFINITY
     private var lastAcceptedFixUptime: Double = Double.NEGATIVE_INFINITY
     private var lastGcj02: NavigationGeoPoint? = null
+    // Cached full-route off-route recovery to avoid scanning 10k+ segments at 30 Hz between 1 Hz GPS fixes
+    private var lastFullRecoveryPoint: NavigationGeoPoint? = null
+    private var lastFullRecoveryHadCourse: Boolean = false
+    private var lastFullRecoveryHeadingDeg: Double = 0.0
+    private var lastFullRecoverySegIdx: Int = 0
+    private var lastFullRecoveryDist: Double = Double.POSITIVE_INFINITY
+    private var lastFullRecoveryFrac: Double = 0.0
+    private var lastFullRecoveryProj: NavigationGeoPoint? = null
 
     val currentRoute: NavigationRoute? get() = synchronized(lock) { activeRoute }
     val currentStatus: NavigationStatus get() = synchronized(lock) { status }
@@ -90,6 +98,7 @@ class CyclingNavigationEngine {
         matchedVertexIndex = 0
         matchedCumulativeMeters = 0.0
         offRouteSinceUptime = null
+        clearFullRecoveryCacheLocked()
         if (isReroute && uptime > 0.0) {
             lastRerouteUptime = uptime
         } else if (!isReroute) {
@@ -131,6 +140,17 @@ class CyclingNavigationEngine {
         matchedCumulativeMeters = 0.0
         offRouteSinceUptime = null
         lastRerouteUptime = Double.NEGATIVE_INFINITY
+        clearFullRecoveryCacheLocked()
+    }
+
+    private fun clearFullRecoveryCacheLocked() {
+        lastFullRecoveryPoint = null
+        lastFullRecoveryHadCourse = false
+        lastFullRecoveryHeadingDeg = 0.0
+        lastFullRecoverySegIdx = 0
+        lastFullRecoveryDist = Double.POSITIVE_INFINITY
+        lastFullRecoveryFrac = 0.0
+        lastFullRecoveryProj = null
     }
 
     fun update(
@@ -227,6 +247,11 @@ class CyclingNavigationEngine {
         val riderGcj = gcjPoint ?: route.origin
         val totalRouteLen = max(1.0, flattened.lastOrNull()?.cumulativeMeters ?: route.totalDistanceMeters)
         val hasReliableCourse = speedKmh >= 4.0 && hasMovingHeading
+        val effectiveOffRouteThreshold = if (route.travelMode == NavigationTravelMode.MOTORCYCLE) {
+            offRouteThresholdMeters * 1.25
+        } else {
+            offRouteThresholdMeters
+        }
 
         val searchStart = max(0, matchedVertexIndex - 6)
         val searchEnd = min(flattened.size - 2, matchedVertexIndex + 65)
@@ -237,10 +262,34 @@ class CyclingNavigationEngine {
         var bestProj = flattened[bestSegIdx].point
 
         if (flattened.size >= 2) {
-            fun evaluateRange(lo: Int, hi: Int, applyProgressBias: Boolean) {
+            val cosRiderLat = max(0.05, cos(riderGcj.latitude * PI / 180.0))
+            fun evaluateRange(lo: Int, hi: Int, applyProgressBias: Boolean, pruneByBestScore: Boolean) {
                 if (lo > hi) return
+                var padLat = 0.0
+                var padLng = 0.0
+                var pruneActive = pruneByBestScore && bestScore.isFinite() && bestScore < 50_000.0
+                if (pruneActive) {
+                    padLat = bestScore / 110_000.0 + 0.0005
+                    padLng = bestScore / (110_000.0 * cosRiderLat) + 0.0005
+                }
                 for (i in lo..hi) {
-                    val res = GeoCoordMath.projectPointToSegment(riderGcj, flattened[i].point, flattened[i + 1].point)
+                    val a = flattened[i].point
+                    val b = flattened[i + 1].point
+                    if (pruneActive) {
+                        val minLat = min(a.latitude, b.latitude)
+                        val maxLat = max(a.latitude, b.latitude)
+                        if (riderGcj.latitude < minLat - padLat || riderGcj.latitude > maxLat + padLat) {
+                            continue
+                        }
+                        if (abs(a.longitude - b.longitude) < 180.0) {
+                            val minLng = min(a.longitude, b.longitude)
+                            val maxLng = max(a.longitude, b.longitude)
+                            if (riderGcj.longitude < minLng - padLng || riderGcj.longitude > maxLng + padLng) {
+                                continue
+                            }
+                        }
+                    }
+                    val res = GeoCoordMath.projectPointToSegment(riderGcj, a, b)
                     val sStart = flattened[i].cumulativeMeters
                     val sEnd = flattened[i + 1].cumulativeMeters
                     val candCum = sStart + (sEnd - sStart) * res.alongFraction
@@ -268,12 +317,42 @@ class CyclingNavigationEngine {
                         bestSegIdx = i
                         bestFrac = res.alongFraction
                         bestProj = res.projectedPoint
+                        if (pruneByBestScore && bestScore < 50_000.0) {
+                            pruneActive = true
+                            padLat = bestScore / 110_000.0 + 0.0005
+                            padLng = bestScore / (110_000.0 * cosRiderLat) + 0.0005
+                        }
                     }
                 }
             }
-            evaluateRange(searchStart, searchEnd, true)
-            if (bestDist > offRouteThresholdMeters) {
-                evaluateRange(0, flattened.size - 2, false)
+            evaluateRange(searchStart, searchEnd, applyProgressBias = true, pruneByBestScore = false)
+            if (bestDist > effectiveOffRouteThreshold) {
+                val cachedPt = lastFullRecoveryPoint
+                val cachedProj = lastFullRecoveryProj
+                val canReuseCache = cachedPt != null &&
+                    cachedProj != null &&
+                    lastFullRecoverySegIdx < flattened.size - 1 &&
+                    abs(cachedPt.latitude - riderGcj.latitude) < 1e-6 &&
+                    abs(cachedPt.longitude - riderGcj.longitude) < 1e-6 &&
+                    lastFullRecoveryHadCourse == hasReliableCourse &&
+                    (!hasReliableCourse || abs(GeoCoordMath.shortestAngleDeltaDeg(lastFullRecoveryHeadingDeg, smoothedHeadingDeg)) < 8.0)
+                if (canReuseCache) {
+                    bestSegIdx = lastFullRecoverySegIdx
+                    bestDist = lastFullRecoveryDist
+                    bestFrac = lastFullRecoveryFrac
+                    bestProj = cachedProj!!
+                } else {
+                    evaluateRange(0, flattened.size - 2, applyProgressBias = false, pruneByBestScore = true)
+                    lastFullRecoveryPoint = riderGcj
+                    lastFullRecoveryHadCourse = hasReliableCourse
+                    lastFullRecoveryHeadingDeg = smoothedHeadingDeg
+                    lastFullRecoverySegIdx = bestSegIdx
+                    lastFullRecoveryDist = bestDist
+                    lastFullRecoveryFrac = bestFrac
+                    lastFullRecoveryProj = bestProj
+                }
+            } else {
+                clearFullRecoveryCacheLocked()
             }
         } else {
             bestDist = GeoCoordMath.haversineMeters(riderGcj, flattened[0].point)
@@ -284,7 +363,7 @@ class CyclingNavigationEngine {
         val segEndCum = if (bestSegIdx + 1 < flattened.size) flattened[bestSegIdx + 1].cumulativeMeters else segStartCum
         val newCum = segStartCum + (segEndCum - segStartCum) * bestFrac
 
-        if (bestDist <= offRouteThresholdMeters) {
+        if (bestDist <= effectiveOffRouteThreshold) {
             matchedVertexIndex = bestSegIdx
             matchedCumulativeMeters = max(matchedCumulativeMeters - 10.0, newCum)
             offRouteSinceUptime = null
@@ -312,7 +391,7 @@ class CyclingNavigationEngine {
         if (status != NavigationStatus.ARRIVED) {
             if (!hasValidCurrentFix) {
                 offRouteSinceUptime = null
-            } else if (bestDist <= offRouteThresholdMeters) {
+            } else if (bestDist <= effectiveOffRouteThreshold) {
                 offRouteSinceUptime = null
             } else if (hasReliableFreshFix) {
                 val since = offRouteSinceUptime
@@ -358,7 +437,12 @@ class CyclingNavigationEngine {
 
         val amapRemDur = computeRemainingAmapDurationLocked(route, activeStepIdx, distToTurn, remainingMeters, totalRouteLen)
         val remDur = if (speedKmh >= 8.0 && remainingMeters > 100.0) {
-            val speedMps = max(2.2, min(16.0, speedKmh / 3.6))
+            val maxLiveSpeedMps = when (route.travelMode) {
+                NavigationTravelMode.MOTORCYCLE -> 33.3
+                NavigationTravelMode.ELECTROBIKE -> 20.0
+                NavigationTravelMode.BICYCLING -> 11.0
+            }
+            val speedMps = max(2.2, min(maxLiveSpeedMps, speedKmh / 3.6))
             amapRemDur * 0.65 + (remainingMeters / speedMps) * 0.35
         } else {
             amapRemDur
@@ -536,6 +620,7 @@ class CyclingNavigationEngine {
 
     private fun selectHudMetersPerPx(speedKmh: Double, distToTurnMeters: Double): Double = when {
         distToTurnMeters > 0.0 && distToTurnMeters < 110.0 -> 1.25
+        speedKmh >= 65.0 -> 2.65
         speedKmh >= 42.0 -> 2.30
         speedKmh >= 24.0 -> 1.80
         else -> 1.45
@@ -667,7 +752,7 @@ class CyclingNavigationEngine {
             travelMode = travelMode,
             destinationName = destinationName,
             maneuver = NavigationManeuver.STRAIGHT,
-            instructionText = if (overrideStatus == NavigationStatus.PLANNING) "正在规划骑行路线…" else "",
+            instructionText = if (overrideStatus == NavigationStatus.PLANNING) "正在规划${travelMode.displayName}路线…" else "",
             hasMapBackdrop = tileProj.hasTile,
             mapBackdropOffsetX = tileProj.offX,
             mapBackdropOffsetY = tileProj.offY,

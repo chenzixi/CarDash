@@ -942,7 +942,7 @@ private func drawPureMapGuidanceAndLoad(
         let secondaryText: String
         if nav.status == NavigationStatus.planning {
             primaryText = "规划中"
-            secondaryText = truncateLabel(nav.destinationName.isEmpty ? "计算骑行路线" : nav.destinationName, 8)
+            secondaryText = truncateLabel(nav.destinationName.isEmpty ? "计算导航路线" : nav.destinationName, 8)
         } else if nav.status == NavigationStatus.arrived {
             primaryText = "已到达"
             secondaryText = truncateLabel(nav.destinationName.isEmpty ? "导航结束" : nav.destinationName, 8)

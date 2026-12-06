@@ -1026,8 +1026,35 @@ final class DashboardController: ObservableObject {
         didSet {
             UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
             pipeline.update(theme: selectedTheme)
+            syncGearPollingModeToBLEClient()
             syncTFTNaviThemeToBLEClient(forceSend: false)
         }
+    }
+
+    private var bleGearDiagnosticProbeActive: Bool = false
+    private var lastAppliedGearPollingMode: NinebotGearPollingMode?
+
+    /// Temporarily enables standard gear polling while the user expands "高级车型参数" in BLE settings.
+    func setBLEGearDiagnosticProbeActive(_ active: Bool) {
+        guard bleGearDiagnosticProbeActive != active else { return }
+        bleGearDiagnosticProbeActive = active
+        syncGearPollingModeToBLEClient()
+    }
+
+    /// Resolves and applies demand-driven `DIS 0x01:0x09` polling mode (`.off` for non-gear themes
+    /// or whenever an external controller already supplies live gear).
+    private func syncGearPollingModeToBLEClient() {
+        let ctrlSuppliesGear = externalControllerConfig.enabled
+            && controllerState.isConnected
+            && (controllerTelemetry.gear.map { VehicleGearReading.fromExternalControllerRaw($0).hasData } ?? false)
+        let mode = NinebotBLETelemetryClient.resolveGearPollingMode(
+            themeCapabilities: selectedTheme.capabilities,
+            diagnosticProbeActive: bleGearDiagnosticProbeActive,
+            externalControllerSuppliesGear: ctrlSuppliesGear
+        )
+        guard mode != lastAppliedGearPollingMode else { return }
+        lastAppliedGearPollingMode = mode
+        bleClient.setGearPollingMode(mode)
     }
 
     /// User-starred themes (pinned to the front of the home strip, filterable in the gallery).
@@ -1417,8 +1444,23 @@ final class DashboardController: ObservableObject {
             UserDefaults.standard.set(navTravelMode.rawValue, forKey: "nd_nav_travel_mode")
             navEngine.setTravelMode(navTravelMode)
             guard oldValue != navTravelMode else { return }
-            if let destPoi = activeDestinationPOI, isNavigationActive {
+            if let candPoi = navCandidateDestination {
+                previewNavigationRoutes(to: candPoi)
+            } else if let destPoi = activeDestinationPOI, isNavigationActive {
                 startNavigation(to: destPoi, autoSwitchTheme: false)
+            }
+        }
+    }
+    @Published var navMotorcycleAvoidHighway: Bool = true {
+        didSet {
+            UserDefaults.standard.set(navMotorcycleAvoidHighway, forKey: "nd_nav_moto_avoid_highway")
+            guard oldValue != navMotorcycleAvoidHighway else { return }
+            if navTravelMode == .motorcycle {
+                if let candPoi = navCandidateDestination {
+                    previewNavigationRoutes(to: candPoi)
+                } else if let destPoi = activeDestinationPOI, isNavigationActive {
+                    startNavigation(to: destPoi, autoSwitchTheme: false)
+                }
             }
         }
     }
@@ -1443,6 +1485,10 @@ final class DashboardController: ObservableObject {
     @Published var navHUDState: NavigationHUDState = NavigationHUDState()
     @Published var navSearchResults: [NavigationPOI] = []
     @Published var navRecentDestinations: [NavigationPOI] = []
+    @Published var navCandidateDestination: NavigationPOI?
+    @Published var navCandidateRoutes: [NavigationRoute] = []
+    @Published var navSelectedCandidateIndex: Int = 0
+    @Published var isLoadingCandidateRoutes: Bool = false
     @Published var isSearchingNavPOI: Bool = false
     @Published var isValidatingAmapKey: Bool = false
     @Published var isPlanningNavRoute: Bool = false
@@ -1454,9 +1500,11 @@ final class DashboardController: ObservableObject {
     private var activeDestinationPOI: NavigationPOI?
     private var navSessionID: UInt64 = 0
     private var navRouteRequestID: UInt64 = 0
+    private var navCandidateRequestID: UInt64 = 0
     private var navSearchRequestID: UInt64 = 0
     private var amapKeyMutationID: UInt64 = 0
     private var activeRouteTask: Task<Void, Never>?
+    private var activeCandidateTask: Task<Void, Never>?
     private var activeSearchTask: Task<Void, Never>?
     private var activeKeyValidationTask: Task<Void, Never>?
     private let amapClient = AmapWebServiceClient()
@@ -1689,6 +1737,7 @@ final class DashboardController: ObservableObject {
         bleClient.configureTFTProjection(enabled: hasEverConnectedBLE && bleProjectionTriggerEnabled, mode: bleProjectionMode)
         syncTFTNaviThemeToBLEClient(forceSend: false)
         bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
+        syncGearPollingModeToBLEClient()
         applyXiaohaScannerConfig()
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")
@@ -2385,6 +2434,7 @@ final class DashboardController: ObservableObject {
         persistExternalControllerConfig(normalized)
         pipeline.update(controllerConfig: normalized)
         externalControllerClient.updateConfig(normalized)
+        syncGearPollingModeToBLEClient()
         if prev.enabled && !normalized.enabled {
             appendLog("已关闭外接控制器连接并断开链路", category: "CTRL")
         }
@@ -3264,6 +3314,7 @@ final class DashboardController: ObservableObject {
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 self.controllerState = newState
+                self.syncGearPollingModeToBLEClient()
                 if newState.isConnected && self.disableDemoOnceControllerConnects {
                     self.disableDemoOnceControllerConnects = false
                     if self.isDemoMode {
@@ -3277,7 +3328,9 @@ final class DashboardController: ObservableObject {
         }
         externalControllerClient.onTelemetryUpdated = { [weak self] data in
             Task { @MainActor [weak self] in
-                self?.controllerTelemetry = data
+                guard let self else { return }
+                self.controllerTelemetry = data
+                self.syncGearPollingModeToBLEClient()
             }
         }
         externalControllerClient.onConnectedDeviceUpdated = { [weak self] devName, devID in
@@ -3555,13 +3608,21 @@ final class DashboardController: ObservableObject {
                 ? String(format: "%.1f 公里", safeRemDist / 1000.0)
                 : "\(max(10, Int((safeRemDist / 10.0).rounded()) * 10)) 米"
             let remMin = max(1, Int(ceil(safeRemDur / 60.0)))
+            let remTime: String
+            if remMin >= 60 {
+                let h = remMin / 60
+                let m = remMin % 60
+                remTime = m == 0 ? "约 \(h) 小时" : "约 \(h) 小时 \(m) 分钟"
+            } else {
+                remTime = "约 \(remMin) 分钟"
+            }
             let nextAction = navHUDState.maneuver.shortChineseAction
             let turnDist = safeTurnDist >= 1000.0
                 ? String(format: "%.1f 公里", safeTurnDist / 1000.0)
                 : "\(max(5, Int((safeTurnDist / 5.0).rounded()) * 5)) 米"
-            return "剩余 \(remDist) · 约 \(remMin) 分钟 · \(turnDist)后\(nextAction)"
+            return "剩余 \(remDist) · \(remTime) · \(turnDist)后\(nextAction)"
         default:
-            return amapKeyConfigured ? "已就绪 · 点击搜索目的地开始骑行导航" : "请先配置您自己的高德地图 Key"
+            return amapKeyConfigured ? "已就绪 · 点击搜索目的地开始导航" : "请先配置您自己的高德地图 Key"
         }
     }
 
@@ -3586,6 +3647,9 @@ final class DashboardController: ObservableObject {
            let mode = NavigationTravelMode(rawValue: savedMode) {
             navTravelMode = mode
             navEngine.setTravelMode(mode)
+        }
+        if d.object(forKey: "nd_nav_moto_avoid_highway") != nil {
+            navMotorcycleAvoidHighway = d.bool(forKey: "nd_nav_moto_avoid_highway")
         }
         if d.object(forKey: "nd_nav_dark_map") != nil {
             navDarkMapBackdropEnabled = d.bool(forKey: "nd_nav_dark_map")
@@ -3687,6 +3751,7 @@ final class DashboardController: ObservableObject {
         activeKeyValidationTask = nil
         isValidatingAmapKey = false
         cancelNavigationSearch(clearResults: true)
+        clearNavigationCandidates()
         stopNavigation()
 
         do {
@@ -3781,6 +3846,134 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    func clearNavigationCandidates() {
+        navCandidateRequestID &+= 1
+        activeCandidateTask?.cancel()
+        activeCandidateTask = nil
+        isLoadingCandidateRoutes = false
+        navCandidateDestination = nil
+        navCandidateRoutes = []
+        navSelectedCandidateIndex = 0
+    }
+
+    func selectCandidateRoute(index: Int) {
+        guard !navCandidateRoutes.isEmpty else { return }
+        navSelectedCandidateIndex = max(0, min(navCandidateRoutes.count - 1, index))
+    }
+
+    /// Fetches up to 3 alternative Amap routes for user selection without disturbing any active navigation session.
+    func previewNavigationRoutes(to poi: NavigationPOI) {
+        let key = storedAmapKey
+        guard !key.isEmpty else {
+            navErrorMessage = "请先配置高德地图 Key"
+            return
+        }
+        guard let originGcj = currentRiderGcj02() else {
+            navErrorMessage = "暂未获取到当前位置，请确认已开启定位权限并等待定位成功"
+            appendLog("规划可选路线失败：尚无有效 GPS 坐标", category: "NAV")
+            return
+        }
+
+        cancelNavigationSearch(clearResults: false)
+        activeCandidateTask?.cancel()
+        navCandidateRequestID &+= 1
+        let reqID = navCandidateRequestID
+        let mode = navTravelMode
+        let avoidHighway = navMotorcycleAvoidHighway
+
+        navCandidateDestination = poi
+        navCandidateRoutes = []
+        navSelectedCandidateIndex = 0
+        isLoadingCandidateRoutes = true
+        navErrorMessage = nil
+        navInfoMessage = nil
+        navSearchResults = []
+
+        activeCandidateTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let routes = try await amapClient.planRouteOptions(
+                    key: key,
+                    originGcj02: originGcj,
+                    destinationGcj02: poi.coordinate,
+                    destinationName: poi.name,
+                    mode: mode,
+                    avoidHighwayForMotorcycle: avoidHighway,
+                    maxAlternatives: 3
+                )
+                guard !Task.isCancelled,
+                      self.navCandidateRequestID == reqID,
+                      !self.storedAmapKey.isEmpty else { return }
+                navCandidateRoutes = routes
+                navSelectedCandidateIndex = 0
+                isLoadingCandidateRoutes = false
+                appendLog("高德\(mode.displayName)备选路线已获取：\(poi.name) | 共 \(routes.count) 条方案", category: "NAV")
+            } catch is CancellationError {
+                guard self.navCandidateRequestID == reqID else { return }
+                isLoadingCandidateRoutes = false
+            } catch {
+                guard self.navCandidateRequestID == reqID else { return }
+                isLoadingCandidateRoutes = false
+                navCandidateDestination = nil
+                navCandidateRoutes = []
+                navSelectedCandidateIndex = 0
+                navErrorMessage = uiMessageForNavError(error, fallback: "路线规划失败，请稍后重试")
+                appendLog("高德\(mode.displayName)多路线算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+            }
+        }
+    }
+
+    @discardableResult
+    func confirmCandidateRouteSelection(autoSwitchTheme: Bool = true) -> Bool {
+        guard let poi = navCandidateDestination,
+              !navCandidateRoutes.isEmpty else { return false }
+        let idx = max(0, min(navCandidateRoutes.count - 1, navSelectedCandidateIndex))
+        let route = navCandidateRoutes[idx]
+
+        cancelNavigationSearch(clearResults: true)
+        activeRouteTask?.cancel()
+        activeRouteTask = nil
+        navSessionID &+= 1
+        navRouteRequestID &+= 1
+        activeDestinationPOI = poi
+        isPlanningNavRoute = false
+        isReroutingInFlight = false
+        navErrorMessage = nil
+
+        navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+        recordRecentDestination(poi)
+        clearNavigationCandidates()
+
+        if autoSwitchTheme {
+            if !selectedTheme.capabilities.supportsNavigation {
+                selectedTheme = .navHud
+            }
+            if isDemoMode {
+                isDemoMode = false
+            }
+        }
+
+        if route.usedLongDistanceFallback {
+            navInfoMessage = "路线已就绪：\(poi.name)（超出\(route.travelMode.shortLabel)单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"
+        } else {
+            navInfoMessage = "路线已就绪：\(poi.name)"
+        }
+        appendLog(
+            String(
+                format: "已确认高德%@方案 %d：%@%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                route.travelMode.displayName,
+                idx + 1,
+                poi.name,
+                route.usedLongDistanceFallback ? "(远距离不走高速回退)" : "",
+                route.totalDistanceMeters,
+                route.totalDurationSeconds,
+                route.steps.count
+            ),
+            category: "NAV"
+        )
+        return true
+    }
+
     func startNavigation(to poi: NavigationPOI, autoSwitchTheme: Bool) {
         let key = storedAmapKey
         guard !key.isEmpty else {
@@ -3800,6 +3993,7 @@ final class DashboardController: ObservableObject {
         let sessionID = navSessionID
         let reqID = navRouteRequestID
         let mode = navTravelMode
+        let avoidHighway = navMotorcycleAvoidHighway
 
         activeDestinationPOI = poi
         navErrorMessage = nil
@@ -3825,7 +4019,8 @@ final class DashboardController: ObservableObject {
                     originGcj02: originGcj,
                     destinationGcj02: poi.coordinate,
                     destinationName: poi.name,
-                    mode: mode
+                    mode: mode,
+                    avoidHighwayForMotorcycle: avoidHighway
                 )
                 guard !Task.isCancelled,
                       self.navSessionID == sessionID,
@@ -3836,11 +4031,20 @@ final class DashboardController: ObservableObject {
                 recordRecentDestination(poi)
                 isPlanningNavRoute = false
                 navSearchResults = []
-                navInfoMessage = "路线已就绪：\(poi.name)"
+                if route.usedLongDistanceFallback {
+                    navInfoMessage = "路线已就绪：\(poi.name)（超出\(mode.shortLabel)单次距离上限，已自动切换不走高速远距离路线，请注意限行标志）"
+                } else {
+                    navInfoMessage = "路线已就绪：\(poi.name)"
+                }
                 appendLog(
                     String(
-                        format: "高德%@规划成功：%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
-                        mode.displayName, poi.name, route.totalDistanceMeters, route.totalDurationSeconds, route.steps.count
+                        format: "高德%@规划成功%@：%@ | 总距=%.0fm | 耗时=%.0fs | 分段=%d",
+                        mode.displayName,
+                        route.usedLongDistanceFallback ? "(远距离不走高速回退)" : "",
+                        poi.name,
+                        route.totalDistanceMeters,
+                        route.totalDurationSeconds,
+                        route.steps.count
                     ),
                     category: "NAV"
                 )
@@ -3855,8 +4059,8 @@ final class DashboardController: ObservableObject {
                     navHUDState = NavigationHUDState(status: .error, travelMode: mode)
                 }
                 isPlanningNavRoute = false
-                navErrorMessage = uiMessageForNavError(error, fallback: "骑行路线规划失败，请稍后重试")
-                appendLog("高德骑行算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
+                navErrorMessage = uiMessageForNavError(error, fallback: "路线规划失败，请稍后重试")
+                appendLog("高德\(mode.displayName)算路失败（code=\(diagnosticCategoryForNavError(error))）", category: "NAV")
             }
         }
     }
@@ -3916,6 +4120,7 @@ final class DashboardController: ObservableObject {
         isReroutingInFlight = true
         appendLog("检测到偏航，自动重新规划至「\(current.destinationName)」", category: "NAV")
 
+        let avoidHighway = navMotorcycleAvoidHighway
         activeRouteTask?.cancel()
         activeRouteTask = Task { [weak self] in
             guard let self else { return }
@@ -3925,7 +4130,8 @@ final class DashboardController: ObservableObject {
                     originGcj02: originGcj,
                     destinationGcj02: current.destination,
                     destinationName: current.destinationName,
-                    mode: current.travelMode
+                    mode: current.travelMode,
+                    avoidHighwayForMotorcycle: avoidHighway
                 )
                 guard !Task.isCancelled,
                       self.navSessionID == sessionID,
