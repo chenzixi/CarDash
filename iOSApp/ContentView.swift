@@ -243,6 +243,10 @@ struct ContentView: View {
             }
             .background(DS.bg.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
+                // 只预留高度：Tab 栏改成浮在内容之上，内容才能从玻璃底下滚过去。
+                Color.clear.frame(height: 66)
+            }
+            .overlay(alignment: .bottom) {
                 bottomTabBar
             }
             .confirmationDialog("清零本次里程？", isPresented: $confirmResetTrip, titleVisibility: .visible) {
@@ -337,22 +341,15 @@ struct ContentView: View {
                             Text(tab.title)
                                 .font(.system(size: 16.5, weight: isSelected ? .bold : .semibold))
                         }
-                        .foregroundStyle(isSelected ? DS.accentText : DS.textSecondary)
+                        .foregroundStyle(isSelected ? DS.onAccent : DS.textSecondary)
                         .frame(maxWidth: .infinity, minHeight: 36)
                         .background {
                             if isSelected {
-                                RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                    .fill(DS.surface)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                            .fill(DS.accent.opacity(0.10))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10.5, style: .continuous)
-                                            .stroke(DS.accent.opacity(0.48), lineWidth: 1.2)
-                                    )
-                                    .shadow(color: Color.black.opacity(0.08), radius: 4, y: 1.5)
-                                    .matchedGeometryEffect(id: "primaryTabPill", in: primaryTabNamespace)
+                                LiquidGlassPill(
+                                    shape: RoundedRectangle(cornerRadius: 10.5, style: .continuous),
+                                    tint: DS.accent
+                                )
+                                .matchedGeometryEffect(id: "primaryTabPill", in: primaryTabNamespace)
                             }
                         }
                         .contentShape(Rectangle())
@@ -363,12 +360,13 @@ struct ContentView: View {
             }
             .padding(4)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .background(DS.surfaceHigh)
-            .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                    .stroke(DS.border, lineWidth: 1)
-            )
+            .background {
+                LiquidGlassBarBackground(
+                    shape: RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous),
+                    accent: DS.accent,
+                    depth: 0.65
+                )
+            }
 
             Button {
                 showSettings = true
@@ -377,12 +375,13 @@ struct ContentView: View {
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(DS.textPrimary)
                     .frame(width: 44, height: 44)
-                    .background(DS.surfaceHigh)
-                    .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
-                            .stroke(DS.border, lineWidth: 1)
-                    )
+                    .background {
+                        LiquidGlassBarBackground(
+                            shape: RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous),
+                            accent: DS.accent,
+                            depth: 0.65
+                        )
+                    }
                     .contentShape(Rectangle())
             }
             .buttonStyle(PressableButtonStyle())
@@ -394,9 +393,9 @@ struct ContentView: View {
         .background(DS.bg)
     }
 
-    /// 浮动胶囊 Tab 栏：只有两个大模块，选中项展开成实心胶囊 + 文字。
+    /// 液态玻璃浮动 Tab 栏：玻璃胶囊底 + 选中项实心玻璃胶囊，切换时一束光扫过。
     private var bottomTabBar: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(AppTab.allCases) { tab in
                 let selected = activeTab == tab
                 Button {
@@ -405,6 +404,7 @@ struct ContentView: View {
                     HStack(spacing: 7) {
                         Image(systemName: tab.iconName)
                             .font(.system(size: 17, weight: .semibold))
+                            .scaleEffect(selected ? 1.06 : 1)
                         if selected {
                             Text(tab.title)
                                 .font(.system(size: 15, weight: .semibold))
@@ -413,12 +413,11 @@ struct ContentView: View {
                         }
                     }
                     .foregroundStyle(selected ? DS.onAccent : DS.textSecondary)
-                    .padding(.horizontal, selected ? 16 : 10)
+                    .padding(.horizontal, selected ? 17 : 11)
                     .frame(maxWidth: .infinity, minHeight: 46)
                     .background {
                         if selected {
-                            Capsule(style: .continuous)
-                                .fill(DS.accent)
+                            LiquidGlassPill(shape: Capsule(style: .continuous), tint: DS.accent)
                                 .matchedGeometryEffect(id: "appTabPill", in: tabNamespace)
                         }
                     }
@@ -431,17 +430,29 @@ struct ContentView: View {
         }
         .padding(5)
         .background {
+            // 一层薄雾垫在玻璃下面，保证图标压在任意内容上都读得清。
             Capsule(style: .continuous)
-                .fill(.ultraThinMaterial)
-                .overlay(Capsule(style: .continuous).fill(DS.surface.opacity(0.55)))
+                .fill(DS.surface.opacity(0.30))
+            LiquidGlassBarBackground(shape: Capsule(style: .continuous), accent: DS.accent)
+                .allowsHitTesting(false)
         }
-        .overlay(Capsule(style: .continuous).stroke(DS.border.opacity(0.9), lineWidth: 0.8))
-        .shadow(color: Color.black.opacity(0.12), radius: 16, y: 6)
+        .overlay {
+            LiquidGlassSheen(progress: tabSheenProgress)
+                .clipShape(Capsule(style: .continuous))
+                .allowsHitTesting(false)
+        }
         .frame(maxWidth: 340)
         .padding(.horizontal, 24)
         .padding(.top, 4)
         .padding(.bottom, 6)
-        .animation(.spring(response: 0.26, dampingFraction: 0.86), value: activeTab)
+        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: activeTab)
+    }
+
+    /// 扫光位置：0 最左、1 最右，跟着当前 Tab 走。
+    private var tabSheenProgress: CGFloat {
+        let count = max(1, AppTab.allCases.count - 1)
+        let index = AppTab.allCases.firstIndex(of: activeTab) ?? 0
+        return CGFloat(index) / CGFloat(count)
     }
 
     private var dashboardPage: some View {
