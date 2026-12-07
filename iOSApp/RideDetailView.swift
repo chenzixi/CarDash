@@ -113,6 +113,9 @@ struct RideDetailView: View {
             if record.hasBMSSoc, let soc = socText {
                 statCell("电量变化", soc, "", DS.green)
             }
+            if record.hasBMSSoc, let drop = socDropText {
+                statCell("电量消耗", drop, "", DS.green)
+            }
             statCell("电压区间", voltageText, "", DS.textPrimary)
             statCell("控制器温度", controllerTempText, controllerTempText == "--" ? "" : "℃", DS.red)
             if record.hasBMSSoc, let ah = record.bmsUsedAh {
@@ -128,6 +131,14 @@ struct RideDetailView: View {
               let s = record.bmsSocStartPercent,
               let e = record.bmsSocEndPercent else { return nil }
         return String(format: "%.1f%% → %.1f%%", s, e)
+    }
+
+    /// 保护板算出的本次耗电百分比（起止电量之差）。
+    private var socDropText: String? {
+        guard record.hasBMSSoc,
+              let s = record.bmsSocStartPercent,
+              let e = record.bmsSocEndPercent else { return nil }
+        return String(format: "%.1f%%", max(0, s - e))
     }
 
     private var voltageText: String {
