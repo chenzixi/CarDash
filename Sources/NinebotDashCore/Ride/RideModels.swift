@@ -245,6 +245,23 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
         samples.compactMap { busCurrentAmps(for: $0) }.filter { $0 > 0.2 }.max()
     }
 
+    /// 母线谷值电流（A）：最小瞬时电流，回收/滑行时可能为负。
+    public var busValleyAmps: Double? {
+        samples.compactMap { busCurrentAmps(for: $0) }.min()
+    }
+
+    /// 母线平均电流（A）。
+    public var busAvgAmps: Double? {
+        let amps = samples.compactMap { busCurrentAmps(for: $0) }
+        guard !amps.isEmpty else { return nil }
+        return amps.reduce(0, +) / Double(amps.count)
+    }
+
+    /// 瞬时母线电流曲线（A），放电为正、回收为负。
+    public var busCurrentSeries: [Double?] {
+        samples.map { busCurrentAmps(for: $0) }
+    }
+
     /// 单次骑行母线放电量（Ah）：按 I × dt 累计，只算正向放电，回收不抵扣。
     public var busDischargeAh: Double {
         var total = 0.0
