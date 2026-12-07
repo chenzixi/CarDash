@@ -42,6 +42,7 @@ fun dispatchGeneratedTheme(
         DashboardTheme.CHROMA_FLUX -> drawChromaFluxTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.STUDIO_4580012345 -> drawStudio4580012345Theme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.ASUKA -> drawAsukaTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.PINK_WORMHOLE -> drawPinkWormholeTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.HAJIMIAO -> drawHajimiaoTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.BIG_FISH -> drawBigFishTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.CLAUDE_NOBLE -> drawClaudeNobleTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)

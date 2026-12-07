@@ -44,6 +44,7 @@ enum class DashboardTheme(
     CHROMA_FLUX("chromaflux", "流光速域", "渐变斜刻度 · 双侧功率弧", "流光速域", "透视光轨环绕中央车速，顶部 26 根渐变斜刻度随车速逐格点亮。双侧功率弧随给油上升、松油回落，内沿显示回收或制动力度。车速下方显示整瓦功率或纵向 G，底栏汇集单程、均速和极速，并随数据来源显示天气、气温及电压。", ThemeTier.COMMUNITY, "@SilenceXSJ", "https://github.com/SilenceXSJ", false),
     STUDIO_4580012345("studio4580012345", "Ferrari Giallo", "Adaptive instrument cluster", "Ferrari Giallo", "Live drive power sweeps a gold dial in 100 W marks with damped virtual gears every 1000 W, switching to longitudinal G in phone-only mode.", ThemeTier.COMMUNITY, "@chang797", "https://github.com/chang797", false),
     ASUKA("asuka", "明日香 · 贰号机", "中央驾驶员 · 同步率光带 · 双模导航", "插入栓座舱", "明日香的头肩和胸口随呼吸起伏，发梢随风摆动，双眼自然眨动。身后双层八角环交替外扩，流焰与火星升起。左翼显示车速与功率或纵向 G，巡航显示车电；小屏用转向提示，大屏可展开地图。", ThemeTier.COMMUNITY, "SilenceXSJ", "https://github.com/SilenceXSJ", false),
+    PINK_WORMHOLE("pinkwormhole", "粉虹虫洞", "六边形虫洞隧道｜粉虹粒子流｜奇点脉冲｜四角流光框｜扰动指数指示器", "粉色六边形虫洞动态主题", "社区投稿矢量动态主题。多层向内收缩六边形虫洞，内置粉色飘散粒子流；色彩随车速：低速柔粉→中速玫粉→高速艳红，满速四角边框红紫流光爆闪，中心奇点剧烈脉冲；新增虫洞扰动指数独立组件；完整兼容导航、TPMS胎压、全屏幕适配，无外部贴图。", ThemeTier.COMMUNITY, "ppww0716", "https://github.com/ppww0716", false),
     HAJIMIAO("hajimiao", "哈吉喵", "三挡变阻器神圣进化 · 眨眼Wink摇尾 · 导航同屏", "异色瞳猫娘", "二次元星梦猫娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由双手托腮卖萌猫娘丝滑蜕变为自信微笑站姿与星穹捧星祈愿神女，联动色温升温、丁达尔圣光束与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false),
     BIG_FISH("bigfish", "蓝色大肥鱼", "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏", "深海鲸鱼娘", "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false),
     CLAUDE_NOBLE("claudenoble", "傲娇大小姐", "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏", "暖橘贵族风", "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。", ThemeTier.COMMUNITY, "@JZSTAR01", "https://github.com/JZSTAR01", false);
@@ -77,6 +78,7 @@ enum class DashboardTheme(
             CHROMA_FLUX -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             STUDIO_4580012345 -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = false, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             ASUKA -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
+            PINK_WORMHOLE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             HAJIMIAO -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             BIG_FISH -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
             CLAUDE_NOBLE -> ThemeCapabilities(isReactiveLayout = true, supportsNavigation = true, usesMapBackdrop = true, isContinuousDynamic = true, usesFullScreenMap = false, requiresNinebotBLE = false, usesGear = false)
@@ -108,6 +110,7 @@ enum class DashboardTheme(
             CHROMA_FLUX -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             STUDIO_4580012345 -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             ASUKA -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
+            PINK_WORMHOLE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             HAJIMIAO -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             BIG_FISH -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
             CLAUDE_NOBLE -> ThemeCompatibility(brands = listOf(DashboardBrand.NINEBOT, DashboardBrand.ZEEHO), screens = listOf(DashboardScreenSize.FOUR_THREE_INCH, DashboardScreenSize.FIVE_INCH, DashboardScreenSize.SIX_TWO_INCH, DashboardScreenSize.SEVEN_INCH), supportsAllBrands = true, supportsAllScreens = true)
@@ -139,6 +142,7 @@ enum class DashboardTheme(
             CHROMA_FLUX -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.SCIFI)
             STUDIO_4580012345 -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MECHANICAL)
             ASUKA -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.MECHANICAL)
+            PINK_WORMHOLE -> listOf(ThemeStyleTag.SCIFI)
             HAJIMIAO -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.RACING)
             BIG_FISH -> listOf(ThemeStyleTag.SCIFI, ThemeStyleTag.MINIMAL)
             CLAUDE_NOBLE -> listOf(ThemeStyleTag.RACING, ThemeStyleTag.MINIMAL)
