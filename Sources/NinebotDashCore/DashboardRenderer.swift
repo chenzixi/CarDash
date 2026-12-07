@@ -189,6 +189,7 @@ public final class DashboardRenderer {
                 canvas.screen = .fiveInch
             }
 
+            canvas.markContentReferenceFrame()
             dispatchRegisteredTheme(
                 theme: theme,
                 canvas: canvas,
@@ -508,6 +509,35 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
     private let colorSpace: CGColorSpace
     private let fontProvider: DashboardRenderer
 
+    /// 主题已画过的文字/卡片区域，控温徽标等浮层据此避让。
+    private(set) var paintedContentRects: [DashRect] = []
+
+    /// 主题开始绘制时的 CTM：把各处局部坐标换算回主题坐标系。
+    private var contentReferenceCTM: CGAffineTransform?
+
+    /// 在主题绘制前打一个坐标参考点（此时画布已经做完 viewport 变换）。
+    func markContentReferenceFrame() {
+        contentReferenceCTM = ctx.ctm
+    }
+
+    func notePaintedContent(_ rect: DashRect) {
+        guard rect.width > 0.5, rect.height > 0.5, paintedContentRects.count < 600 else { return }
+        var record = rect
+        if let reference = contentReferenceCTM {
+            let device = CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+                .applying(ctx.ctm)
+                .applying(reference.inverted())
+                .standardized
+            record = DashRect(
+                x: Double(device.minX),
+                y: Double(device.minY),
+                width: Double(device.width),
+                height: Double(device.height)
+            )
+        }
+        paintedContentRects.append(record)
+    }
+
     init(ctx: CGContext, screen: DashScreenProfile, colorSpace: CGColorSpace, fontProvider: DashboardRenderer) {
         self.ctx = ctx
         self.screen = screen
@@ -648,6 +678,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
     func drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {
         let r = cgRect(rect)
         guard r.width > 0, r.height > 0 else { return }
+        notePaintedContent(rect)
         let cr = safeCornerRadius(radius, for: r)
         let path: CGPath
         if cr > 0 {
@@ -754,6 +785,16 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         }
         let capHeight = CTFontGetCapHeight(font)
         let baselineY = CGFloat(y) + capHeight * 0.5
+
+        // 文字占位登记：宽用排版宽度，高按字号估算（略放宽），供浮层避让。
+        notePaintedContent(
+            DashRect(
+                x: Double(drawX),
+                y: Double(y) - Double(size) * 0.58,
+                width: Double(lineWidth),
+                height: Double(size) * 1.16
+            )
+        )
 
         ctx.saveGState()
         if let glowColor {
@@ -950,7 +991,10 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 /// 与雨情横幅同一层级画在所有主题之上，因此 24 个主题、4 种屏幕尺寸都自动生效，
 /// 不需要改任何主题文件；只在快照带 `controllerTempC` 时出现（即外接控制器已连上并回包），
 /// 其余情况一个像素都不画。
-/// 位置固定在右下角安全区内；若该屏幕的原生浮层禁绘区正好压在这里，就往左让开。
+///
+/// 摆放不再写死右下角：优先贴着底部信息带，但会避开主题已经画上屏的文字/卡片，
+/// 逐个候选位置打分（文字压盖面积 + 硬件禁绘区 + 越界），取分最低的一处；
+/// 底部整条都被占满时自动往上抬一行，所以任何主题都不会压到读数。
 private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, theme: DashboardTheme) {
     guard let temp = s.controllerTempC else { return }
     // MotoSport 主题把温度做进了底部状态行（极速/均速/续航/控温），这里不再叠加浮层，避免遮挡「续航」。
@@ -959,12 +1003,12 @@ private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, t
     let h = dClamp(sp.height * 0.062, 20.0, 34.0)
     let text = "控温 \(temp)℃"
     let w = dClamp(h * (1.6 + Double(strLen(text)) * 0.44), h * 3.6, sp.width * 0.32)
-    var x = sp.width - sp.rightInset - w - 8.0
-    let y = sp.height - sp.bottomInset - h - 8.0
-    if let fk = sp.floatingKeepout,
-       fk.minX < x + w, fk.maxX > x, fk.minY < y + h, fk.maxY > y {
-        x = dMax(sp.leftInset + 8.0, fk.minX - w - 8.0)
-    }
+    let rect = bestBadgeRect(
+        canvas: canvas,
+        screen: sp,
+        width: w,
+        height: h
+    )
     let accent = temp >= 90
         ? rgba(255.0, 84.0, 84.0)
         : (temp >= 75 ? rgba(255.0, 176.0, 32.0) : rgba(120.0, 205.0, 255.0))
@@ -972,19 +1016,93 @@ private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, t
     canvas.save()
     canvas.clipOutKeepouts()
     canvas.drawPill(
-        rect: DashRect(x: x, y: y, width: w, height: h),
+        rect: rect,
         fill: rgba(8.0, 12.0, 22.0, 0.82),
         stroke: withAlpha(accent, 0.9),
         radius: h * 0.5
     )
     canvas.drawText(
         text: text,
-        x: x + w * 0.5,
-        y: y + h * 0.5,
+        x: rect.x + rect.width * 0.5,
+        y: rect.y + rect.height * 0.5,
         size: dClamp(h * 0.52, 11.0, 18.0),
         weight: DashFontWeight.semibold,
         color: accent,
         align: DashTextAlign.center
     )
     canvas.restore()
+}
+
+/// 在屏幕安全区内为一枚徽标找最不碍事的位置。
+///
+/// 候选顺序体现偏好：右下 → 左下 → 右上一行 → 左上一行 → 底部居中 → 再高一档；
+/// 打分只惩罚三类问题：压到主题文字/卡片、落进硬件禁绘区、越出安全区。
+private func bestBadgeRect(
+    canvas: DashCanvas,
+    screen sp: DashScreenProfile,
+    width: Double,
+    height: Double
+) -> DashRect {
+    let margin = 8.0
+    let gap = 6.0
+    let leftLimit = sp.leftInset + margin
+    let rightLimit = sp.width - sp.rightInset - margin
+    let topLimit = sp.topInset + margin
+    let bottomLimit = sp.height - sp.bottomInset - margin
+
+    let candidates: [DashRect] = [
+        DashRect(x: rightLimit - width, y: bottomLimit - height, width: width, height: height),
+        DashRect(x: leftLimit, y: bottomLimit - height, width: width, height: height),
+        DashRect(x: rightLimit - width, y: bottomLimit - height * 2.0 - gap, width: width, height: height),
+        DashRect(x: leftLimit, y: bottomLimit - height * 2.0 - gap, width: width, height: height),
+        DashRect(x: (sp.width - width) * 0.5, y: bottomLimit - height, width: width, height: height),
+        DashRect(x: rightLimit - width, y: bottomLimit - height * 3.0 - gap * 2.0, width: width, height: height)
+    ]
+
+    let painted = canvas.paintedContentRects
+    let keepouts: [DashRect] = (sp.floatingKeepout.map { [$0] } ?? []) + sp.extraKeepouts
+
+    var best: DashRect?
+    var bestCost = Double.greatestFiniteMagnitude
+    // 徽标始终待在下半屏的状态带里，避免为了避让被顶到画面中央。
+    let lowestAllowedY = sp.height * 0.45
+    for candidate in candidates {
+        let insideBounds =
+            candidate.x >= leftLimit - 0.5 &&
+            candidate.maxX <= rightLimit + 0.5 &&
+            candidate.y >= topLimit - 0.5 &&
+            candidate.maxY <= bottomLimit + 0.5
+        guard insideBounds, candidate.minY >= lowestAllowedY else { continue }
+
+        var cost = 0.0
+        for blocked in painted {
+            cost += overlapArea(candidate.insetBy(dx: -3.0, dy: -3.0), blocked)
+        }
+        for keepout in keepouts {
+            let overlap = overlapArea(candidate, keepout)
+            if overlap > 0 { cost += overlap * 60.0 + 5000.0 }
+        }
+        // 同分时偏好在下方：每往上抬一档轻微加价。
+        cost += (bottomLimit - candidate.maxY) * 1.5
+
+        if cost < bestCost {
+            bestCost = cost
+            best = candidate
+        }
+    }
+
+    // 所有候选都越界（极小屏）时退回右下角，至少保证可见。
+    return best ?? DashRect(
+        x: dMax(leftLimit, rightLimit - width),
+        y: dMax(topLimit, bottomLimit - height),
+        width: width,
+        height: height
+    )
+}
+
+private func overlapArea(_ a: DashRect, _ b: DashRect) -> Double {
+    let w = min(a.maxX, b.maxX) - max(a.minX, b.minX)
+    let h = min(a.maxY, b.maxY) - max(a.minY, b.minY)
+    guard w > 0, h > 0 else { return 0 }
+    return w * h
 }

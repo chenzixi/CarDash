@@ -433,9 +433,18 @@ public protocol DashCanvas: AnyObject {
         alpha: Double,
         additive: Bool
     )
+
+    /// 记录主题已经画上屏的文字/卡片区域，给浮层（控温徽标等）避让用。
+    func notePaintedContent(_ rect: DashRect)
+
+    /// 本次渲染到目前为止已画过的文字/卡片区域。
+    var paintedContentRects: [DashRect] { get }
 }
 
 public extension DashCanvas {
+    func notePaintedContent(_ rect: DashRect) {}
+    var paintedContentRects: [DashRect] { [] }
+
     func clipOutNinebotKeepouts() {
         clipOutKeepouts()
     }
