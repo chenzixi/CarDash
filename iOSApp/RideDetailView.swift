@@ -115,9 +115,6 @@ struct RideDetailView: View {
             if let peak = record.busPeakDischargeAmps {
                 statCell("母线峰值", String(format: "%.1f", peak), "A", DS.red)
             }
-            if let valley = record.busValleyAmps, let peak = record.busPeakDischargeAmps, valley < peak - 0.2 {
-                statCell("母线谷值", String(format: "%.1f", valley), "A", DS.purple)
-            }
             // 电量相关只在接上保护板时出现，避免用车机上报或 App 估算值冒充电量变化。
             if record.hasBMSSoc, let soc = socText {
                 statCell("电量变化", soc, "", DS.green)
