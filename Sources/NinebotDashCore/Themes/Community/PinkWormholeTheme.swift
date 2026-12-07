@@ -114,7 +114,7 @@ private func buildHexagonGatePath(cx: Double, cy: Double, radius: Double) -> Das
         if i == 0 {
             path.moveTo(px,py)
         } else {
-            path.lineTo(x: px, y: py)
+            path.lineTo(px, py)
         }
     }
     path.close()
@@ -487,7 +487,7 @@ public func drawPinkWormholeTheme(
     let pal = makePinkWormholeThemePalette(wp:wp)
     let stage = resolveResponsiveStage(ctx:ctx, policy:UpperLayoutPolicy.expandHeroWhenNoNav)
     let fx = pinkWormholeFXInstance()
-    updatePinkWormholeFX(fx: fx, s:s, outputFrac: powerFX.loadOutFrac, regenFrac: powerFX.loadRegenFrac)
+    updatePinkWormholeFX(fx: fx, s:s, outputFrac: ctx.fx.loadOutFrac, regenFrac: ctx.fx.loadRegenFrac)
     let idleBreath = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 0.55)
     let hero = stage.upperHeroSlot.rect
     let arcR = dMax(50.0, dMin(hero.width*0.34, hero.height*0.58))
