@@ -50,6 +50,8 @@ private final class RenderPipeline {
 
     private var theme: DashboardTheme = .cyberSport
     private var dashboardModel: NinebotDashboardModel = .fiveInch
+    /// Non-Ninebot hardware: release the upper-right Ninebot overlay keepout slot.
+    private var reclaimOverlaySlot: Bool = false
     private var demoMode: Bool = false
     private var demoNavigationEnabled: Bool = false
     private var demoTirePressureEnabled: Bool = true
@@ -138,6 +140,7 @@ private final class RenderPipeline {
     func update(
         theme: DashboardTheme? = nil,
         dashboardModel: NinebotDashboardModel? = nil,
+        reclaimOverlaySlot: Bool? = nil,
         demoMode: Bool? = nil,
         demoNavigationEnabled: Bool? = nil,
         demoTirePressureEnabled: Bool? = nil,
@@ -166,6 +169,7 @@ private final class RenderPipeline {
         lock.withLock {
             if let theme { self.theme = theme }
             if let dashboardModel { self.dashboardModel = dashboardModel }
+            if let reclaimOverlaySlot { self.reclaimOverlaySlot = reclaimOverlaySlot }
             if let demoMode { self.demoMode = demoMode }
             if let demoNavigationEnabled { self.demoNavigationEnabled = demoNavigationEnabled }
             if let demoTirePressureEnabled { self.demoTirePressureEnabled = demoTirePressureEnabled }
@@ -1224,6 +1228,7 @@ final class DashboardController: ObservableObject {
         didSet {
             guard oldValue != reclaimOverlaySlot else { return }
             UserDefaults.standard.set(reclaimOverlaySlot, forKey: "nd_reclaim_overlay_slot")
+            pipeline.update(reclaimOverlaySlot: reclaimOverlaySlot)
             appendLog(
                 "右上角九号浮层留白：\(reclaimOverlaySlot ? "已解除（主题可用满角）" : "保留（为原生浮层让位）")",
                 category: "SYS"
