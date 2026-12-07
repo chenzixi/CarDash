@@ -83,7 +83,8 @@ struct RideDetailView: View {
                     .background(Capsule().fill(DS.accent.opacity(0.16)))
                     .foregroundStyle(DS.accentText)
             }
-            Text("采样 \(record.samples.count) 点 · GPS \(track.count) 点" + calibrationSuffix)
+            Text("采样 \(record.samples.count) 点 · GPS \(track.count) 点" + calibrationSuffix
+                 + (record.socSourceLabel == "--" ? "" : " · 电量源 \(record.socSourceLabel)"))
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
         }
@@ -113,13 +114,17 @@ struct RideDetailView: View {
             statCell("平均电压", avgVoltageText, "V", DS.purple)
             statCell("峰值电耗", String(format: "%.0f", record.peakInstantWhPerKm), "Wh/km", DS.amber)
             statCell("行驶时长", DashboardController.formatRideDuration(record.movingDurationSec), "", DS.textSecondary)
-            statCell("采样频率", "1", "Hz", DS.textTertiary)
+            if let ah = record.bmsUsedAh {
+                statCell("保护板放电", String(format: "%.2f", ah), "Ah", DS.green)
+            } else {
+                statCell("采样频率", "1", "Hz", DS.textTertiary)
+            }
         }
     }
 
     private var socText: String {
         guard let s = record.socStartPercent, let e = record.socEndPercent else { return "--" }
-        return String(format: "%.0f%% → %.0f%%", s, e)
+        return String(format: record.hasBMSSoc ? "%.1f%% → %.1f%%" : "%.0f%% → %.0f%%", s, e)
     }
 
     private var voltageText: String {
@@ -200,7 +205,7 @@ struct RideDetailView: View {
 
     private var socDropText: String {
         guard let d = record.socDropPercent else { return "--" }
-        return String(format: "%.0f%%", d)
+        return String(format: record.hasBMSSoc ? "%.1f%%" : "%.0f%%", d)
     }
 
     private var avgVoltageText: String {
@@ -256,9 +261,9 @@ struct RideDetailView: View {
     }
 
     private var socCard: some View {
-        metricCard(title: "电量变化曲线",
+        metricCard(title: record.hasBMSSoc ? "电量变化曲线（保护板）" : "电量变化曲线",
                    summary: socSummary,
-                   footnote: scrubValueText(percentValues, "%.0f%%")) {
+                   footnote: scrubValueText(percentValues, "%.1f%%")) {
             RideMetricChart(
                 samples: record.samples,
                 durationSec: max(1, record.durationSec),
@@ -289,7 +294,7 @@ struct RideDetailView: View {
 
     private var powerValues: [Double?] { record.samples.map(\.powerWatts) }
     private var voltageValues: [Double?] { record.samples.map(\.voltageVolts) }
-    private var percentValues: [Double?] { record.samples.map(\.batteryPercent) }
+    private var percentValues: [Double?] { record.socValues }
 
     private var consumptionValues: [Double?] {
         record.samples.map { sample in
@@ -311,7 +316,11 @@ struct RideDetailView: View {
 
     private var socSummary: String {
         guard let s = record.socStartPercent, let e = record.socEndPercent, let drop = record.socDropPercent else { return "无电量数据" }
-        return String(format: "%.0f%% → %.0f%%（消耗 %.0f%%）", s, e, max(0, drop))
+        let base = String(format: record.hasBMSSoc ? "%.1f%% → %.1f%%（消耗 %.1f%%）" : "%.0f%% → %.0f%%（消耗 %.0f%%）", s, e, max(0, drop))
+        if let ah = record.bmsUsedAh {
+            return base + String(format: " · 放电 %.2f Ah", ah)
+        }
+        return base
     }
 
     private var scrubSpeedText: String? {
@@ -378,7 +387,7 @@ struct RideDetailView: View {
             Text("说明")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DS.textSecondary)
-            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。删除记录只影响本机，不上传任何数据。")
+            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。电量变化优先取保护板（BMS/计量模块）的库仑计读数与剩余容量差值，没有保护板时才用车辆上报或电压估算值。删除记录只影响本机，不上传任何数据。")
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

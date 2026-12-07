@@ -264,6 +264,16 @@ private final class RenderPipeline {
         t.resume()
     }
 
+    /// 供 1 Hz 骑行采样使用的保护板遥测：未启用 / 未连接 / 数据过期时返回 nil。
+    /// 骑行明细的「电量变化」直接取这块板子的库仑计读数，避免用 App 侧电压积分估算。
+    private func freshBMSForRide(config: BMSConfig, now: TimeInterval) -> BMSTelemetry? {
+        guard config.enabled, smartBMSClient.state.isConnected else { return nil }
+        let tel = smartBMSClient.telemetry
+        guard tel.hasValidBatteryData else { return nil }
+        let age = tel.lastUpdatedUptime.map { max(0.0, now - $0) } ?? .infinity
+        return age <= 15.0 ? tel : nil
+    }
+
     private func tickOnQueue() {
         let now = ProcessInfo.processInfo.systemUptime
         let dt = now - lastTickUptime
@@ -725,6 +735,7 @@ private final class RenderPipeline {
             let lead = sensorProvider.controllerLeadDiagnostics(windowSec: 0.35, nowUptime: now)
             rideService.ingest(
                 snapshot: snap,
+                bms: freshBMSForRide(config: curBmsCfg, now: now),
                 gpsKmh: max(0, lead.rawGpsSpeedKmh),
                 gpsAccuracy: coord?.accuracyMeters ?? -1,
                 latitude: coord?.latitude,

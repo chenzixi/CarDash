@@ -16,6 +16,12 @@ public struct RideSample: Codable, Sendable, Equatable {
     public var powerWatts: Double?
     public var voltageVolts: Double?
     public var batteryPercent: Double?
+    /// BMS (保护板/计量模块) coulomb-counted SOC at this sample, when a smart BMS was connected.
+    public var bmsSocPercent: Double?
+    /// BMS reported remaining capacity (Ah) — the board's own coulomb counter.
+    public var bmsRemainingAh: Double?
+    /// BMS reported design capacity (Ah), used to turn `bmsRemainingAh` into a fine-grained SOC.
+    public var bmsDesignAh: Double?
     /// Controller (MOS) temperature in Celsius; nil when the controller reports none.
     public var controllerTempC: Double?
     /// Cumulative ride distance in km at this sample.
@@ -30,6 +36,9 @@ public struct RideSample: Codable, Sendable, Equatable {
         powerWatts: Double? = nil,
         voltageVolts: Double? = nil,
         batteryPercent: Double? = nil,
+        bmsSocPercent: Double? = nil,
+        bmsRemainingAh: Double? = nil,
+        bmsDesignAh: Double? = nil,
         controllerTempC: Double? = nil,
         distanceKm: Double,
         gpsAccuracyMeters: Double? = nil
@@ -41,9 +50,17 @@ public struct RideSample: Codable, Sendable, Equatable {
         self.powerWatts = powerWatts
         self.voltageVolts = voltageVolts
         self.batteryPercent = batteryPercent
+        self.bmsSocPercent = bmsSocPercent
+        self.bmsRemainingAh = bmsRemainingAh
+        self.bmsDesignAh = bmsDesignAh
         self.controllerTempC = controllerTempC
         self.distanceKm = distanceKm
         self.gpsAccuracyMeters = gpsAccuracyMeters
+    }
+
+    /// BMS-native SOC for this sample as reported by the board (1% resolution).
+    public var bmsPercent: Double? {
+        bmsSocPercent.map { min(max($0, 0.0), 100.0) }
     }
 
     public var hasCoordinate: Bool {
@@ -144,12 +161,65 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
         return energyWh / distanceKm
     }
 
+    /// True when the recording carried BMS-native (保护板) samples, so headline SOC comes from the board.
+    public var hasBMSSoc: Bool {
+        samples.contains { $0.bmsRemainingAh != nil || $0.bmsSocPercent != nil }
+    }
+
+    /// 保护板额定容量（Ah）。同一条记录内取最后一次上报值，保证整段曲线用同一分母。
+    public var bmsDesignAh: Double? {
+        samples.compactMap(\.bmsDesignAh).last
+    }
+
+    /// 单条样本的 BMS 电量：优先「剩余容量 ÷ 额定容量」（0.01% 分辨率），否则用板子上报的 1% SOC。
+    private func bmsPercent(for sample: RideSample) -> Double? {
+        if let remaining = sample.bmsRemainingAh, let design = bmsDesignAh, design > 1.0 {
+            return min(max(remaining / design * 100.0, 0.0), 100.0)
+        }
+        return sample.bmsPercent
+    }
+
+    /// First/last BMS coulomb-counted SOC of the ride.
+    public var bmsSocStartPercent: Double? {
+        samples.first(where: { $0.bmsRemainingAh != nil || $0.bmsSocPercent != nil }).flatMap(bmsPercent(for:))
+    }
+
+    public var bmsSocEndPercent: Double? {
+        samples.last(where: { $0.bmsRemainingAh != nil || $0.bmsSocPercent != nil }).flatMap(bmsPercent(for:))
+    }
+
+    /// BMS remaining-capacity readings at the ride boundaries (Ah), and what the ride actually drew.
+    public var bmsStartAh: Double? {
+        samples.first(where: { $0.bmsRemainingAh != nil })?.bmsRemainingAh
+    }
+
+    public var bmsEndAh: Double? {
+        samples.last(where: { $0.bmsRemainingAh != nil })?.bmsRemainingAh
+    }
+
+    /// 单次骑行放电量（Ah），按保护板剩余容量前后差值计算；回充时可能为负。
+    public var bmsUsedAh: Double? {
+        guard let s = bmsStartAh, let e = bmsEndAh else { return nil }
+        return s - e
+    }
+
+    /// SOC series for charts: BMS-native when present, otherwise the resolver's percent.
+    public var socValues: [Double?] {
+        hasBMSSoc ? samples.map { bmsPercent(for: $0) } : samples.map(\.batteryPercent)
+    }
+
     public var socStartPercent: Double? {
-        samples.first(where: { $0.batteryPercent != nil })?.batteryPercent
+        bmsSocStartPercent ?? samples.first(where: { $0.batteryPercent != nil })?.batteryPercent
     }
 
     public var socEndPercent: Double? {
-        samples.last(where: { $0.batteryPercent != nil })?.batteryPercent
+        bmsSocEndPercent ?? samples.last(where: { $0.batteryPercent != nil })?.batteryPercent
+    }
+
+    /// 电量变化所用数据源标签（保护板 / 车辆 / 电压估算）。
+    public var socSourceLabel: String {
+        if hasBMSSoc { return "保护板" }
+        return socEndPercent == nil ? "--" : "车辆/估算"
     }
 
     public var voltageMin: Double? {
