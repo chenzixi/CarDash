@@ -1969,6 +1969,17 @@ private struct SettingsSheet: View {
                     }
                     .tint(.primary)
 
+                    if controller.dashboardModel.screenProfile.floatingKeepout != nil {
+                        Toggle(isOn: $controller.reclaimOverlaySlot) {
+                            SettingsLabel(
+                                title: "占用右上角浮层留白",
+                                subtitle: "我的车不是九号：解锁右上角给原生浮层预留的禁绘区，主题可以画满整块屏幕；九号真车请保持关闭，否则内容会被官方浮层盖住",
+                                icon: "rectangle.dashed",
+                                tint: DS.purple
+                            )
+                        }
+                    }
+
                     HStack {
                         Text("仪表地址")
                         Spacer()

@@ -186,7 +186,10 @@ public final class DashboardRenderer {
                 canvas.clipRect(rect: DashRect(x: fit.x, y: fit.y, width: fit.width, height: fit.height))
                 canvas.translate(dx: fit.x, dy: fit.y)
                 canvas.scale(sx: s, sy: s)
-                canvas.screen = .fiveInch
+                // Legacy themes only understand the reference 5" topology; carry the caller's keepout
+                // policy across so a non-Ninebot device keeps its reclaimed upper-right corner.
+                let reclaimSlot = screenProfile.floatingKeepout == nil && screenProfile.floatingAnchor == .none
+                canvas.screen = DashScreenProfile.fiveInch.reclaimingNativeOverlaySlot(reclaimSlot)
             }
 
             canvas.markContentReferenceFrame()

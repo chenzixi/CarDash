@@ -127,6 +127,35 @@ public struct DashScreenProfile: Equatable, Sendable {
         self.screenSize = screenSize
     }
 
+    /// Returns this topology with the native firmware overlay slot released.
+    ///
+    /// Ninebot firmware paints its own floating card in the upper-right corner, so themes must leave
+    /// `floatingKeepout` blank. Non-Ninebot hardware (ZEEHO, third-party controllers) has nothing
+    /// there, and that 228×220 slot just sits unused. Passing `true` clears the anchor, the primary
+    /// keepout and every extra keepout so themes can paint edge to edge; `false` returns `self`.
+    public func reclaimingNativeOverlaySlot(_ reclaim: Bool) -> DashScreenProfile {
+        guard reclaim,
+              floatingKeepout != nil || floatingAnchor != .none || !extraKeepouts.isEmpty else {
+            return self
+        }
+        return DashScreenProfile(
+            id: id,
+            displayName: displayName,
+            width: width,
+            height: height,
+            physicalInches: physicalInches,
+            topInset: topInset,
+            bottomInset: bottomInset,
+            leftInset: leftInset,
+            rightInset: rightInset,
+            floatingAnchor: .none,
+            floatingKeepout: nil,
+            extraKeepouts: [],
+            brand: brand,
+            screenSize: screenSize
+        )
+    }
+
     /// Returns whether this screen topology is covered by a theme's declared `ThemeCompatibility`.
     public func isCoveredBy(_ compatibility: ThemeCompatibility) -> Bool {
         let brandOK: Bool

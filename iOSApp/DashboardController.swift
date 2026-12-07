@@ -268,11 +268,11 @@ private final class RenderPipeline {
         var curWeatherAlert = true
         var curNitroCfg = NitroBoostConfig.default
         var curDemoNitroState = "auto"
-        let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav) = lock.withLock {
+        let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav, curReclaimSlot) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
-            return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled)
+            return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled, reclaimOverlaySlot)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
         let streamerReady = curStreaming && streamer.acceptsVideoFrames
@@ -753,7 +753,7 @@ private final class RenderPipeline {
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 theme: curTheme,
-                screenProfile: curModel.screenProfile
+                screenProfile: curModel.screenProfile.reclaimingNativeOverlaySlot(curReclaimSlot)
             ) else { return }
             if shouldSendNinebot {
                 streamer.submitFrame(pb)
@@ -795,13 +795,13 @@ private final class RenderPipeline {
     func renderOnDemandJPEG() -> Data? {
         queue.sync {
             let now = ProcessInfo.processInfo.systemUptime
-            let (curTheme, curModel) = lock.withLock { (theme, dashboardModel) }
+            let (curTheme, curModel, curReclaimSlot) = lock.withLock { (theme, dashboardModel, reclaimOverlaySlot) }
             let stats = streamer.stats
             let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 theme: curTheme,
-                screenProfile: curModel.screenProfile
+                screenProfile: curModel.screenProfile.reclaimingNativeOverlaySlot(curReclaimSlot)
             ),
                   let cg = renderer.makeCGImage(from: pb),
                   let jpg = renderer.encodeJPEG(from: cg, quality: 0.78) else {
@@ -1216,6 +1216,24 @@ final class DashboardController: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Reclaim the Ninebot upper-right native overlay slot for non-Ninebot hardware.
+    /// Off keeps the reference 5"/4.3"/7" keepout so a real Ninebot firmware card stays uncovered.
+    @Published var reclaimOverlaySlot: Bool = false {
+        didSet {
+            guard oldValue != reclaimOverlaySlot else { return }
+            UserDefaults.standard.set(reclaimOverlaySlot, forKey: "nd_reclaim_overlay_slot")
+            appendLog(
+                "右上角九号浮层留白：\(reclaimOverlaySlot ? "已解除（主题可用满角）" : "保留（为原生浮层让位）")",
+                category: "SYS"
+            )
+        }
+    }
+
+    /// Screen topology actually handed to the renderer, with the keepout policy applied.
+    var renderScreenProfile: DashScreenProfile {
+        dashboardModel.screenProfile.reclaimingNativeOverlaySlot(reclaimOverlaySlot)
     }
 
     @Published var httpPort: Int = 9888 {
@@ -1767,6 +1785,9 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_power_saving") != nil {
             powerSavingEnabled = d.bool(forKey: "nd_power_saving")
+        }
+        if d.object(forKey: "nd_reclaim_overlay_slot") != nil {
+            reclaimOverlaySlot = d.bool(forKey: "nd_reclaim_overlay_slot")
         }
         if d.object(forKey: "nd_http_preview_enabled") != nil {
             httpPreviewEnabled = d.bool(forKey: "nd_http_preview_enabled")

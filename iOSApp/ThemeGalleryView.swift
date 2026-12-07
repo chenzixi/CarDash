@@ -236,6 +236,11 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()) ?? Date()
     }
 
+    /// Mirrors the live casting policy so previews match what the dashboard actually receives.
+    private static var reclaimsOverlaySlot: Bool {
+        UserDefaults.standard.bool(forKey: "nd_reclaim_overlay_slot")
+    }
+
     deinit {
         simTimer?.cancel()
     }
@@ -249,7 +254,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     ) {
         requestID &+= 1
         let currentID = requestID
-        let profile = screen.profile
+        let profile = screen.profile.reclaimingNativeOverlaySlot(Self.reclaimsOverlaySlot)
 
         queue.async { [weak self] in
             guard let self else { return }
@@ -294,6 +299,12 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         }
     }
 
+    /// Invalidate every cached thumbnail (keepout policy or screen topology changed).
+    func resetThumbnails() {
+        thumbGeneration &+= 1
+        thumbnails = [:]
+    }
+
     func warmThumbnails(
         themes: [DashboardTheme],
         screen: GalleryPreviewScreen,
@@ -305,7 +316,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         let missing = themes.filter { !existingKeys.contains(GalleryThumbnailKey(theme: $0, screen: screen, scenario: scenario)) }
         guard !missing.isEmpty else { return }
 
-        let profile = screen.profile
+        let profile = screen.profile.reclaimingNativeOverlaySlot(Self.reclaimsOverlaySlot)
         let thumbW = max(180, Int((profile.width * 0.5).rounded()))
         let thumbH = max(100, Int((profile.height * 0.5).rounded()))
         let snap = scenario.makeStaticSnapshot(timestamp: Self.referenceThumbnailDate)
@@ -365,7 +376,7 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
             guard let pb = self.liveRenderer.renderPixelBuffer(
                 snapshot: snap,
                 theme: cfg.theme,
-                screenProfile: cfg.screen.profile,
+                screenProfile: cfg.screen.profile.reclaimingNativeOverlaySlot(Self.reclaimsOverlaySlot),
                 drawKeepoutGuides: cfg.keepout
             ), let cg = self.liveRenderer.makeCGImage(from: pb) else {
                 return
@@ -404,6 +415,7 @@ struct ThemeGalleryView: View {
     @State private var previewScreen: GalleryPreviewScreen
     @State private var isSimulatingRide: Bool = false
     @State private var showKeepoutGuides: Bool = false
+    @AppStorage("nd_reclaim_overlay_slot") private var reclaimOverlaySlot: Bool = false
     @State private var showDetailSheet: Bool = false
     @State private var isZoomed: Bool = false
     @Namespace private var categoryUnderlineNamespace
@@ -543,6 +555,10 @@ struct ThemeGalleryView: View {
         .onChange(of: previewScenario) { _ in refreshPreviewAndThumbnails() }
         .onChange(of: previewScreen) { _ in refreshPreviewAndThumbnails() }
         .onChange(of: showKeepoutGuides) { _ in syncPreviewState() }
+        .onChange(of: reclaimOverlaySlot) { _ in
+            previewEngine.resetThumbnails()
+            refreshPreviewAndThumbnails()
+        }
         .sheet(isPresented: $showDetailSheet) {
             ThemeDetailSheet(
                 theme: inspectedTheme,
