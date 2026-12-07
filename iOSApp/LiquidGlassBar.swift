@@ -135,10 +135,14 @@ struct AdaptiveGlassBackground<S: InsettableShape>: ViewModifier {
     var shape: S
     var accent: Color
     var depth: Double
+    var interactive: Bool
 
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: shape)
+            content.glassEffect(
+                interactive ? .regular.interactive() : .regular,
+                in: shape
+            )
         } else {
             content.background {
                 LiquidGlassBarBackground(shape: shape, accent: accent, depth: depth)
@@ -152,31 +156,17 @@ extension View {
     func adaptiveGlassSurface<S: InsettableShape>(
         _ shape: S,
         accent: Color,
-        depth: Double = 1
+        depth: Double = 1,
+        interactive: Bool = false
     ) -> some View {
-        modifier(AdaptiveGlassBackground(shape: shape, accent: accent, depth: depth))
-    }
-}
-
-/// 在玻璃上滑动的一束光，切换 Tab 时扫过，模拟液体的流动。
-struct LiquidGlassSheen: View {
-    var progress: CGFloat
-
-    var body: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let band = width * 0.34
-            LinearGradient(
-                colors: [.clear, .white.opacity(0.16), .clear],
-                startPoint: .leading,
-                endPoint: .trailing
+        modifier(
+            AdaptiveGlassBackground(
+                shape: shape,
+                accent: accent,
+                depth: depth,
+                interactive: interactive
             )
-            .frame(width: band, height: geo.size.height * 1.6)
-            .blur(radius: 7)
-            .rotationEffect(.degrees(14))
-            .offset(x: -band * 0.4 + (width + band) * progress, y: -geo.size.height * 0.3)
-            .allowsHitTesting(false)
-        }
+        )
     }
 }
 

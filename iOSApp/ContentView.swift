@@ -153,7 +153,6 @@ struct ContentView: View {
     @State private var primaryTab: HomePrimaryTab = .dashboard
     @State private var hasVisitedThemesTab = false
     @State private var hasVisitedCastTab = false
-    @Namespace private var tabNamespace
     @Namespace private var primaryTabNamespace
     @State private var showSettings = false
     @State private var vehicleBluetoothPage: BLESettingsView.Page?
@@ -194,65 +193,8 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            ZStack {
-                // 模块一：CarDash 原样（顶栏 = 仪表 / 主题 + 设置）
-                VStack(spacing: 0) {
-                    topPrimaryTabBar
-
-                    ZStack {
-                        dashboardPage
-                            .opacity(primaryTab == .dashboard ? 1 : 0)
-                            .allowsHitTesting(primaryTab == .dashboard)
-                            .accessibilityHidden(primaryTab != .dashboard)
-
-                        if hasVisitedThemesTab || primaryTab == .themes {
-                            ThemeGalleryView(
-                                controller: controller,
-                                isActiveTab: primaryTab == .themes
-                            )
-                            .opacity(primaryTab == .themes ? 1 : 0)
-                            .allowsHitTesting(primaryTab == .themes)
-                            .accessibilityHidden(primaryTab != .themes)
-                        }
-                    }
-                }
-                .opacity(activeTab == .carDash ? 1 : 0)
-                .allowsHitTesting(activeTab == .carDash)
-                .accessibilityHidden(activeTab != .carDash)
-
-                // 模块二：行程（单次骑行记录列表 / 明细 / 轨迹复盘）
-                RideHistoryView(controller: controller)
-                    .opacity(activeTab == .ride ? 1 : 0)
-                    .allowsHitTesting(activeTab == .ride)
-                    .accessibilityHidden(activeTab != .ride)
-
-                // 模块三：CarWithin 原样（它自己的设置也在它自己的界面里）
-                if hasVisitedCastTab {
-                    CarWithinModuleView(onStarted: {
-                        // CarPlay 这边手动开始投屏 → 停掉 CarDash 的推流（Fail-safe：只在确实在投时停）
-                        if controller.isStreamingToNinebot {
-                            controller.stopNinebotStreaming()
-                        }
-                        // 用户要求：切到 CarPlay 投屏时，外接控制器与蓝牙 BMS 一并断开，别占着蓝牙空转。
-                        controller.releaseExternalLinksForProjectionSwitch(reason: "开始 CarPlay 投屏")
-                    })
-                    .opacity(activeTab == .carWithin ? 1 : 0)
-                    .allowsHitTesting(activeTab == .carWithin)
-                    .accessibilityHidden(activeTab != .carWithin)
-                }
-            }
+            tabView
             .background(DS.bg.ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                // 只预留高度：Tab 栏改成浮在内容之上，内容才能从玻璃底下滚过去。
-                Color.clear.frame(height: 66)
-            }
-            .overlay(alignment: .bottom) {
-                if #available(iOS 26.0, *) {
-                    nativeGlassTabBar
-                } else {
-                    bottomTabBar
-                }
-            }
             .confirmationDialog("清零本次里程？", isPresented: $confirmResetTrip, titleVisibility: .visible) {
                 Button("清零", role: .destructive) { controller.resetTrip() }
                 Button("取消", role: .cancel) {}
@@ -393,112 +335,69 @@ struct ContentView: View {
         .background(DS.bg)
     }
 
-    /// 液态玻璃浮动 Tab 栏：玻璃胶囊底 + 选中项实心玻璃胶囊，切换时一束光扫过。
-    private var bottomTabBar: some View {
-        HStack(spacing: 2) {
-            ForEach(AppTab.allCases) { tab in
-                let selected = activeTab == tab
-                Button {
-                    selectTab(tab)
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: tab.iconName)
-                            .font(.system(size: 17, weight: .semibold))
-                            .scaleEffect(selected ? 1.06 : 1)
-                        if selected {
-                            Text(tab.title)
-                                .font(.system(size: 15, weight: .semibold))
-                                .fixedSize()
-                                .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                        }
-                    }
-                    .foregroundStyle(selected ? DS.onAccent : DS.textSecondary)
-                    .padding(.horizontal, selected ? 17 : 11)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .background {
-                        if selected {
-                            LiquidGlassPill(shape: Capsule(style: .continuous), tint: DS.accent)
-                                .matchedGeometryEffect(id: "appTabPill", in: tabNamespace)
-                        }
-                    }
-                    .contentShape(Rectangle())
+    /// 主 Tab：交给系统 `TabView`，iOS 26 上直接就是原生液态玻璃栏（胶囊 + 选中透镜）。
+    private var tabView: some View {
+        TabView(selection: Binding(get: { activeTab }, set: { selectTab($0) })) {
+            carDashModule
+                .tabItem {
+                    Label(AppTab.carDash.title, systemImage: AppTab.carDash.iconName)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-            }
+                .tag(AppTab.carDash)
+
+            RideHistoryView(controller: controller)
+                .tabItem {
+                    Label(AppTab.ride.title, systemImage: AppTab.ride.iconName)
+                }
+                .tag(AppTab.ride)
+
+            castModule
+                .tabItem {
+                    Label(AppTab.carWithin.title, systemImage: AppTab.carWithin.iconName)
+                }
+                .tag(AppTab.carWithin)
         }
-        .padding(5)
-        .background {
-            // 一层薄雾垫在玻璃下面，保证图标压在任意内容上都读得清。
-            Capsule(style: .continuous)
-                .fill(DS.surface.opacity(0.30))
-            LiquidGlassBarBackground(shape: Capsule(style: .continuous), accent: DS.accent)
-                .allowsHitTesting(false)
-        }
-        .overlay {
-            LiquidGlassSheen(progress: tabSheenProgress)
-                .clipShape(Capsule(style: .continuous))
-                .allowsHitTesting(false)
-        }
-        .frame(maxWidth: 340)
-        .padding(.horizontal, 24)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: activeTab)
+        .tint(DS.accent)
     }
 
-    /// iOS 26 原生 Liquid Glass 版 Tab 栏：材质、触摸高光、形状融合都交给系统。
-    @available(iOS 26.0, *)
-    private var nativeGlassTabBar: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 2) {
-                ForEach(AppTab.allCases) { tab in
-                    let selected = activeTab == tab
-                    Button {
-                        selectTab(tab)
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: tab.iconName)
-                                .font(.system(size: 17, weight: .semibold))
-                            if selected {
-                                Text(tab.title)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .fixedSize()
-                                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-                            }
-                        }
-                        .foregroundStyle(selected ? DS.onAccent : DS.textSecondary)
-                        .padding(.horizontal, selected ? 17 : 11)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .contentShape(Capsule(style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .glassEffect(
-                        selected
-                            ? .regular.tint(DS.accent).interactive()
-                            : .regular.interactive(),
-                        in: .capsule
+    /// 模块一：CarDash（顶栏 = 仪表 / 主题 + 设置）。
+    private var carDashModule: some View {
+        VStack(spacing: 0) {
+            topPrimaryTabBar
+
+            ZStack {
+                dashboardPage
+                    .opacity(primaryTab == .dashboard ? 1 : 0)
+                    .allowsHitTesting(primaryTab == .dashboard)
+                    .accessibilityHidden(primaryTab != .dashboard)
+
+                if hasVisitedThemesTab || primaryTab == .themes {
+                    ThemeGalleryView(
+                        controller: controller,
+                        isActiveTab: primaryTab == .themes
                     )
-                    .glassEffectID(tab.id, in: tabNamespace)
-                    .accessibilityLabel(tab.title)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .opacity(primaryTab == .themes ? 1 : 0)
+                    .allowsHitTesting(primaryTab == .themes)
+                    .accessibilityHidden(primaryTab != .themes)
                 }
             }
-            .padding(5)
         }
-        .frame(maxWidth: 340)
-        .padding(.horizontal, 24)
-        .padding(.top, 4)
-        .padding(.bottom, 6)
-        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: activeTab)
     }
 
-    /// 扫光位置：0 最左、1 最右，跟着当前 Tab 走。
-    private var tabSheenProgress: CGFloat {
-        let count = max(1, AppTab.allCases.count - 1)
-        let index = AppTab.allCases.firstIndex(of: activeTab) ?? 0
-        return CGFloat(index) / CGFloat(count)
+    /// 模块三：CarWithin（它自己的设置也在它自己的界面里），首次进入才创建。
+    @ViewBuilder
+    private var castModule: some View {
+        if hasVisitedCastTab {
+            CarWithinModuleView(onStarted: {
+                // CarPlay 这边手动开始投屏 → 停掉 CarDash 的推流（Fail-safe：只在确实在投时停）
+                if controller.isStreamingToNinebot {
+                    controller.stopNinebotStreaming()
+                }
+                // 用户要求：切到 CarPlay 投屏时，外接控制器与蓝牙 BMS 一并断开，别占着蓝牙空转。
+                controller.releaseExternalLinksForProjectionSwitch(reason: "开始 CarPlay 投屏")
+            })
+        } else {
+            Color.clear
+        }
     }
 
     private var dashboardPage: some View {
