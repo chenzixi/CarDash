@@ -36,6 +36,9 @@ struct RideDetailView: View {
                     }
                     speedCard
                     powerCard
+                    if record.busPeakDischargeAmps != nil {
+                        busCard
+                    }
                     voltageCard
                     if record.hasBMSSoc {
                         socCard
@@ -109,6 +112,9 @@ struct RideDetailView: View {
             statCell("峰值回收", String(format: "%.0f", record.peakRegenWatts), "W", DS.green)
             statCell("平均电耗", String(format: "%.1f", abs(record.avgWhPerKm)), "Wh/km", DS.textPrimary)
             statCell("净耗电", String(format: "%.0f", abs(record.energyWh)), "Wh", DS.textPrimary)
+            if record.busPeakDischargeAmps != nil {
+                statCell("母线放电", String(format: "%.2f", record.busDischargeAh), "Ah", DS.red)
+            }
             // 电量相关只在接上保护板时出现，避免用车机上报或 App 估算值冒充电量变化。
             if record.hasBMSSoc, let soc = socText {
                 statCell("电量变化", soc, "", DS.green)
@@ -246,6 +252,35 @@ struct RideDetailView: View {
             )
             .frame(height: 112)
         }
+    }
+
+    private var busCard: some View {
+        metricCard(title: "母线放电曲线",
+                   summary: busSummary,
+                   footnote: scrubValueText(busAhValues, "%.2f Ah")) {
+            RideMetricChart(
+                samples: record.samples,
+                durationSec: max(1, record.durationSec),
+                values: busAhValues,
+                fixedRange: 0...max(0.05, record.busDischargeAh * 1.1),
+                lineColor: DS.red,
+                scrubSec: $scrubSec
+            )
+            .frame(height: 108)
+        }
+    }
+
+    private var busAhValues: [Double?] { record.busDischargeAhSeries }
+
+    private var busSummary: String {
+        var parts = [String(format: "累计 %.2f Ah", record.busDischargeAh)]
+        if let peak = record.busPeakDischargeAmps {
+            parts.append(String(format: "峰值 %.1f A", peak))
+        }
+        if record.busRegenAh > 0.01 {
+            parts.append(String(format: "回收 %.2f Ah", record.busRegenAh))
+        }
+        return parts.joined(separator: " · ")
     }
 
     private var voltageCard: some View {
@@ -391,7 +426,7 @@ struct RideDetailView: View {
             Text("说明")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DS.textSecondary)
-            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。「电量变化」只在骑行期间连接了保护板（BMS/计量模块）时显示，取保护板从骑行开始到结束的电量读数；没连保护板就不显示，不再用车辆上报或 App 估算值替代。删除记录只影响本机，不上传任何数据。")
+            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。母线放电量按「功率 ÷ 电压 × 时间」累计，只统计正向放电、回收单独计量。「电量变化」只在骑行期间连接了保护板（BMS/计量模块）时显示，取保护板从骑行开始到结束的电量读数；没连保护板就不显示，不再用车辆上报或 App 估算值替代。删除记录只影响本机，不上传任何数据。")
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -232,6 +232,71 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
         return socEndPercent == nil ? "--" : "车辆/估算"
     }
 
+    // MARK: - 母线电流 / 放电量
+
+    /// 单点母线电流（A）：功率 ÷ 电压，正 = 放电，负 = 回收。
+    public func busCurrentAmps(for sample: RideSample) -> Double? {
+        guard let p = sample.powerWatts, let v = sample.voltageVolts, v >= 10.0, v <= 130.0 else { return nil }
+        return p / v
+    }
+
+    /// 母线峰值放电电流（A）。
+    public var busPeakDischargeAmps: Double? {
+        samples.compactMap { busCurrentAmps(for: $0) }.filter { $0 > 0.2 }.max()
+    }
+
+    /// 单次骑行母线放电量（Ah）：按 I × dt 累计，只算正向放电，回收不抵扣。
+    public var busDischargeAh: Double {
+        var total = 0.0
+        var lastSec: Double?
+        for s in samples {
+            guard let amps = busCurrentAmps(for: s) else { lastSec = nil; continue }
+            if let prev = lastSec {
+                let dt = s.offsetSec - prev
+                if dt > 0, dt <= 5.0, amps > 0 { total += amps * dt / 3600.0 }
+            }
+            lastSec = s.offsetSec
+        }
+        return total
+    }
+
+    /// 单次骑行母线回收电量（Ah），正值表示回充进电池。
+    public var busRegenAh: Double {
+        var total = 0.0
+        var lastSec: Double?
+        for s in samples {
+            guard let amps = busCurrentAmps(for: s) else { lastSec = nil; continue }
+            if let prev = lastSec {
+                let dt = s.offsetSec - prev
+                if dt > 0, dt <= 5.0, amps < 0 { total += -amps * dt / 3600.0 }
+            }
+            lastSec = s.offsetSec
+        }
+        return total
+    }
+
+    /// 累计放电曲线（Ah），用于「母线放电曲线」；无有效功率/电压的点为 nil。
+    public var busDischargeAhSeries: [Double?] {
+        var total = 0.0
+        var lastSec: Double?
+        var series: [Double?] = []
+        series.reserveCapacity(samples.count)
+        for s in samples {
+            guard let amps = busCurrentAmps(for: s) else {
+                series.append(lastSec == nil ? nil : total)
+                lastSec = nil
+                continue
+            }
+            if let prev = lastSec {
+                let dt = s.offsetSec - prev
+                if dt > 0, dt <= 5.0, amps > 0 { total += amps * dt / 3600.0 }
+            }
+            lastSec = s.offsetSec
+            series.append(total)
+        }
+        return series
+    }
+
     public var voltageMin: Double? {
         samples.compactMap(\.voltageVolts).min()
     }
