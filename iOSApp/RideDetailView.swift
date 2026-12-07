@@ -37,7 +37,9 @@ struct RideDetailView: View {
                     speedCard
                     powerCard
                     voltageCard
-                    socCard
+                    if record.hasBMSSoc {
+                        socCard
+                    }
                     consumptionCard
                     sourceCard
                 }
@@ -84,7 +86,7 @@ struct RideDetailView: View {
                     .foregroundStyle(DS.accentText)
             }
             Text("采样 \(record.samples.count) 点 · GPS \(track.count) 点" + calibrationSuffix
-                 + (record.socSourceLabel == "--" ? "" : " · 电量源 \(record.socSourceLabel)"))
+                 + (record.hasBMSSoc ? " · 电量源 保护板" : ""))
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
         }
@@ -107,24 +109,25 @@ struct RideDetailView: View {
             statCell("峰值回收", String(format: "%.0f", record.peakRegenWatts), "W", DS.green)
             statCell("平均电耗", String(format: "%.1f", abs(record.avgWhPerKm)), "Wh/km", DS.textPrimary)
             statCell("净耗电", String(format: "%.0f", abs(record.energyWh)), "Wh", DS.textPrimary)
-            statCell("电量变化", socText, "", DS.green)
+            // 电量相关只在接上保护板时出现，避免用车机上报或 App 估算值冒充电量变化。
+            if record.hasBMSSoc, let soc = socText {
+                statCell("电量变化", soc, "", DS.green)
+            }
             statCell("电压区间", voltageText, "", DS.textPrimary)
             statCell("控制器温度", controllerTempText, controllerTempText == "--" ? "" : "℃", DS.red)
-            statCell("电量消耗", socDropText, "", DS.green)
-            statCell("平均电压", avgVoltageText, "V", DS.purple)
+            if record.hasBMSSoc, let ah = record.bmsUsedAh {
+                statCell("保护板放电", String(format: "%.2f", ah), "Ah", DS.green)
+            }
             statCell("峰值电耗", String(format: "%.0f", record.peakInstantWhPerKm), "Wh/km", DS.amber)
             statCell("行驶时长", DashboardController.formatRideDuration(record.movingDurationSec), "", DS.textSecondary)
-            if let ah = record.bmsUsedAh {
-                statCell("保护板放电", String(format: "%.2f", ah), "Ah", DS.green)
-            } else {
-                statCell("采样频率", "1", "Hz", DS.textTertiary)
-            }
         }
     }
 
-    private var socText: String {
-        guard let s = record.socStartPercent, let e = record.socEndPercent else { return "--" }
-        return String(format: record.hasBMSSoc ? "%.1f%% → %.1f%%" : "%.0f%% → %.0f%%", s, e)
+    private var socText: String? {
+        guard record.hasBMSSoc,
+              let s = record.bmsSocStartPercent,
+              let e = record.bmsSocEndPercent else { return nil }
+        return String(format: "%.1f%% → %.1f%%", s, e)
     }
 
     private var voltageText: String {
@@ -201,16 +204,6 @@ struct RideDetailView: View {
     private var controllerTempText: String {
         guard let mn = record.controllerTempMin, let mx = record.controllerTempMax else { return "--" }
         return String(format: "%.0f–%.0f", mn, mx)
-    }
-
-    private var socDropText: String {
-        guard let d = record.socDropPercent else { return "--" }
-        return String(format: record.hasBMSSoc ? "%.1f%%" : "%.0f%%", d)
-    }
-
-    private var avgVoltageText: String {
-        guard let v = record.avgVoltage else { return "--" }
-        return String(format: "%.1f", v)
     }
 
     // MARK: - Charts
@@ -315,8 +308,8 @@ struct RideDetailView: View {
     }
 
     private var socSummary: String {
-        guard let s = record.socStartPercent, let e = record.socEndPercent, let drop = record.socDropPercent else { return "无电量数据" }
-        let base = String(format: record.hasBMSSoc ? "%.1f%% → %.1f%%（消耗 %.1f%%）" : "%.0f%% → %.0f%%（消耗 %.0f%%）", s, e, max(0, drop))
+        guard let s = record.bmsSocStartPercent, let e = record.bmsSocEndPercent else { return "无保护板数据" }
+        let base = String(format: "%.1f%% → %.1f%%（消耗 %.1f%%）", s, e, max(0, s - e))
         if let ah = record.bmsUsedAh {
             return base + String(format: " · 放电 %.2f Ah", ah)
         }
@@ -387,7 +380,7 @@ struct RideDetailView: View {
             Text("说明")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DS.textSecondary)
-            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。电量变化优先取保护板（BMS/计量模块）的库仑计读数与剩余容量差值，没有保护板时才用车辆上报或电压估算值。删除记录只影响本机，不上传任何数据。")
+            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。「电量变化」只在骑行期间连接了保护板（BMS/计量模块）时显示，取保护板从骑行开始到结束的电量读数；没连保护板就不显示，不再用车辆上报或 App 估算值替代。删除记录只影响本机，不上传任何数据。")
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

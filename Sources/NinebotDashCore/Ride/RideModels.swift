@@ -161,9 +161,19 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
         return energyWh / distanceKm
     }
 
-    /// True when the recording carried BMS-native (保护板) samples, so headline SOC comes from the board.
+    /// True when the 保护板 covered the ride from start to end.
+    ///
+    /// Only then is「电量变化」trustworthy: if the board connected mid-ride we don't know the real
+    /// starting SOC, and the detail page shows nothing instead of a misleading delta.
     public var hasBMSSoc: Bool {
-        samples.contains { $0.bmsRemainingAh != nil || $0.bmsSocPercent != nil }
+        guard let first = samples.firstIndex(where: { Self.hasBMSReading($0) }),
+              let last = samples.lastIndex(where: { Self.hasBMSReading($0) }) else { return false }
+        guard samples.count > 4 else { return first == 0 }
+        return first <= 2 && last >= samples.count - 3
+    }
+
+    private static func hasBMSReading(_ sample: RideSample) -> Bool {
+        sample.bmsRemainingAh != nil || sample.bmsSocPercent != nil
     }
 
     /// 保护板额定容量（Ah）。同一条记录内取最后一次上报值，保证整段曲线用同一分母。
