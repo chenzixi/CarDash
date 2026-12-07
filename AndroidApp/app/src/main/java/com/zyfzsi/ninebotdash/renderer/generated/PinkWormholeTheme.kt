@@ -107,7 +107,7 @@ private fun buildHexagonGatePath(cx: Double, cy: Double, radius: Double): DashPa
         if (i == 0) {
             path.moveTo(px,py)
         } else {
-            path.lineTo(x = px, y = py)
+            path.lineTo(px, py)
         }
     }
     path.close()
@@ -411,7 +411,7 @@ fun drawPinkWormholeTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX:
     val pal = makePinkWormholeThemePalette(wp = wp)
     val stage = resolveResponsiveStage(ctx = ctx, policy = UpperLayoutPolicy.EXPAND_HERO_WHEN_NO_NAV)
     val fx = pinkWormholeFXInstance()
-    updatePinkWormholeFX(fx = fx, s = s, outputFrac = powerFX.loadOutFrac, regenFrac = powerFX.loadRegenFrac)
+    updatePinkWormholeFX(fx = fx, s = s, outputFrac = ctx.fx.loadOutFrac, regenFrac = ctx.fx.loadRegenFrac)
     val idleBreath = 0.5 + 0.5 * dSin(ctx.now * 2.0 * DASH_PI * 0.55)
     val hero = stage.upperHeroSlot.rect
     val arcR = dMax(50.0, dMin(hero.width*0.34, hero.height*0.58))
