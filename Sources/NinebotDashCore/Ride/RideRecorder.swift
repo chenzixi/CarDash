@@ -40,6 +40,8 @@ public final class RideRecorder: @unchecked Sendable {
     private var startedAt: Date?
     private var lastSampleAt: Date?
     private var distanceKm: Double = 0
+    /// 最近一次有效的（>0.2 km/h）速度，用于链路中断期间的回填。
+    private var lastValidSpeedKmh: Double = 0
     private var samples: [RideSample] = []
     private var sourceLabel: String = ""
     private var calibrationFactor: Double?
@@ -67,6 +69,7 @@ public final class RideRecorder: @unchecked Sendable {
         self.startedAt = date
         self.lastSampleAt = date
         self.distanceKm = 0
+        self.lastValidSpeedKmh = 0
         self.samples = []
         self.sourceLabel = sourceLabel
         self.calibrationFactor = calibrationFactor
@@ -124,8 +127,15 @@ public final class RideRecorder: @unchecked Sendable {
             dt = 0
         }
         guard dt >= 0.2 else { return false }
-        let clampedDt = min(dt, 5.0)
-        let distanceDelta = max(0, speedKmh) * clampedDt / 3600.0
+        // 链路中断 / App 被系统降频时 dt 可能几十秒；放宽容忍到 30 s，
+        // 并且空档期用「上一有效速度」回填，避免整段距离按 0 或仅按 5 s 计入。
+        let clampedDt = min(dt, 30.0)
+        var effectiveSpeed = max(0, speedKmh)
+        if effectiveSpeed < 0.2, lastValidSpeedKmh > 1.0, dt > 2.0 {
+            effectiveSpeed = lastValidSpeedKmh
+        }
+        if speedKmh > 0.2 { lastValidSpeedKmh = speedKmh }
+        let distanceDelta = effectiveSpeed * clampedDt / 3600.0
         distanceKm += distanceDelta
         lastSampleAt = date
 
@@ -133,7 +143,7 @@ public final class RideRecorder: @unchecked Sendable {
             offsetSec: date.timeIntervalSince(started),
             latitude: latitude,
             longitude: longitude,
-            speedKmh: max(0, speedKmh),
+            speedKmh: effectiveSpeed,
             powerWatts: powerWatts,
             voltageVolts: voltageVolts,
             batteryPercent: batteryPercent,
@@ -154,6 +164,7 @@ public final class RideRecorder: @unchecked Sendable {
         startedAt = nil
         lastSampleAt = nil
         distanceKm = 0
+        lastValidSpeedKmh = 0
         samples = []
         sourceLabel = ""
         calibrationFactor = nil

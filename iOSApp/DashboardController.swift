@@ -584,6 +584,9 @@ private final class RenderPipeline {
             }
         }
 
+        // 骑行记录用「动画前」的原始遥测（速度/功率不被显示层滤波改写），表显仍走动画值。
+        let rawSnap = snap
+
         // BLE uses ultra-low-latency 25 ms first-order tracking; GPS+IMU keeps smooth anti-jump spring.
         snap = displayAnimator.step(target: snap, dt: dt)
 
@@ -746,7 +749,7 @@ private final class RenderPipeline {
             let coord = sensorProvider.latestCoordinate
             let lead = sensorProvider.controllerLeadDiagnostics(windowSec: 0.35, nowUptime: now)
             rideService.ingest(
-                snapshot: snap,
+                snapshot: rawSnap,
                 bms: freshBMSForRide(config: curBmsCfg, now: now),
                 gpsKmh: max(0, lead.rawGpsSpeedKmh),
                 gpsAccuracy: coord?.accuracyMeters ?? -1,

@@ -104,7 +104,10 @@ struct RideDetailView: View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8),
                             GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
                   spacing: 8) {
-            statCell("里程", String(format: "%.2f", record.distanceKm), "km", DS.textPrimary)
+            statCell("里程（表计）", String(format: "%.2f", record.distanceKm), "km", DS.textPrimary)
+            if record.gpsDistanceKm >= 0.05 {
+                statCell("里程（GPS）", String(format: "%.2f", record.gpsDistanceKm), "km", DS.textSecondary)
+            }
             statCell("用时", DashboardController.formatRideDuration(record.durationSec), "", DS.textPrimary)
             statCell("均速", String(format: "%.1f", record.avgSpeedKmh), "km/h", DS.textPrimary)
             statCell("极速", String(format: "%.1f", record.maxSpeedKmh), "km/h", DS.amber)
@@ -437,7 +440,7 @@ struct RideDetailView: View {
             Text("说明")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(DS.textSecondary)
-            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；里程按车速积分，轨迹仅保留 GPS 有效（精度 ≤30 m）的点。母线放电电流按「功率 ÷ 电压」换算，展示峰值、谷值与实时曲线，放电为正、回收为负。「电量变化」只在骑行期间连接了保护板（BMS/计量模块）时显示，取保护板从骑行开始到结束的电量读数；没连保护板就不显示，不再用车辆上报或 App 估算值替代。删除记录只影响本机，不上传任何数据。")
+            Text("记录由 App 以 1 Hz 采样车速、功率、电压、控制器温度与 GPS；「里程（表计）」按原始车速积分（链路中断不超过 30 s 会用上一有效速度补算），「里程（GPS）」是轨迹逐点累加，两者略有差异属正常，偏差大说明车速系数需要校准。轨迹仅保留 GPS 有效（精度 ≤30 m）的点。母线放电电流按「功率 ÷ 电压」换算，展示峰值、谷值与实时曲线，放电为正、回收为负。「电量变化」只在骑行期间连接了保护板（BMS/计量模块）时显示，取保护板从骑行开始到结束的电量读数；没连保护板就不显示，不再用车辆上报或 App 估算值替代。删除记录只影响本机，不上传任何数据。")
                 .font(.caption2)
                 .foregroundStyle(DS.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)

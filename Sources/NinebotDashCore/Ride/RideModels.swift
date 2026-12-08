@@ -106,13 +106,44 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
         samples.last?.distanceKm ?? 0
     }
 
+    /// GPS 轨迹长度（km），用于和「速度积分」的车表里程交叉校验。
+    /// 逐点 haversine 累加，剔除漂移（<1.5 m 的抖动）和明显跳点（隐含速度 > 45 m/s）。
+    public var gpsDistanceKm: Double {
+        let pts = trackSamples.compactMap { s -> (lat: Double, lon: Double)? in
+            guard let la = s.latitude, let lo = s.longitude else { return nil }
+            return (la, lo)
+        }
+        guard pts.count > 1 else { return 0 }
+        var total: Double = 0
+        for i in 1..<pts.count {
+            let d = Self.haversineMeters(pts[i - 1], pts[i])
+            guard d >= 1.5, d <= 200 else { continue }
+            total += d
+        }
+        return total / 1000.0
+    }
+
+    static func haversineMeters(
+        _ a: (lat: Double, lon: Double),
+        _ b: (lat: Double, lon: Double)
+    ) -> Double {
+        let r = 6_371_000.0
+        let dLat = (b.lat - a.lat) * .pi / 180
+        let dLon = (b.lon - a.lon) * .pi / 180
+        let la1 = a.lat * .pi / 180
+        let la2 = b.lat * .pi / 180
+        let h = sin(dLat / 2) * sin(dLat / 2)
+            + cos(la1) * cos(la2) * sin(dLon / 2) * sin(dLon / 2)
+        return 2 * r * asin(min(1, sqrt(h)))
+    }
+
     /// Time actually moving (speed >= 1 km/h), used for the moving-average speed.
     public var movingDurationSec: Double {
         guard samples.count > 1 else { return 0 }
         var total: Double = 0
         for i in 1..<samples.count {
             let dt = samples[i].offsetSec - samples[i - 1].offsetSec
-            guard dt > 0, dt <= 5.0 else { continue }
+            guard dt > 0, dt <= 30.0 else { continue }
             if samples[i - 1].speedKmh >= 1.0 { total += dt }
         }
         return total

@@ -99,7 +99,7 @@ public final class DisplayTelemetryAnimator {
             speedVelocityKmhPerSec = (displayedSpeedKmh - prevDisplayed) / dt
 
             // Crisp zero snap on real-time BLE stop so display drops to 0 immediately.
-            if targetSpeed < 0.4 && displayedSpeedKmh < 1.5 {
+            if targetSpeed < 0.2 && displayedSpeedKmh < 1.5 {
                 displayedSpeedKmh = 0
                 speedVelocityKmhPerSec = 0
             }
@@ -137,7 +137,7 @@ public final class DisplayTelemetryAnimator {
             speedVelocityKmhPerSec = proposedVel
 
             // Crisp zero snap when stopped so display never lingers at 1 km/h
-            if targetSpeed < 0.6 && displayedSpeedKmh < 0.9 {
+            if targetSpeed < 0.2 && displayedSpeedKmh < 0.9 {
                 displayedSpeedKmh = 0
                 speedVelocityKmhPerSec = 0
             }
