@@ -36,6 +36,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
     case hajimiao = "hajimiao"
     case bigFish = "bigfish"
     case claudeNoble = "claudenoble"
+    case papaya720 = "papaya720"
 
     public var id: String { rawValue }
 
@@ -78,6 +79,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return .community
         case .bigFish: return .community
         case .claudeNoble: return .community
+        case .papaya720: return .community
         }
     }
 
@@ -116,40 +118,42 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return false
         case .bigFish: return false
         case .claudeNoble: return false
+        case .papaya720: return false
         }
     }
 
     /// Unified capability contract for host scheduling, native multi-screen layout, and dynamic widget mounting.
     public var capabilities: ThemeCapabilities {
         switch self {
-        case .cyberSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .trackPro: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .daylightClean: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .motoSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .hyperdrive: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .firefly: return ThemeCapabilities(isReactiveLayout: false, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .bladeSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .kinetikRace: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .virtualCockpit: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .navHud: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .warpTunnel: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .apexDial: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .auroraChord: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .pureMap: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: true, requiresNinebotBLE: false, usesGear: false)
-        case .gearShift: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: true, usesGear: true)
-        case .windline: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .orbitalPost: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .moon: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .lightDots: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .pocketArcade: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .coinOp: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .chromaFlux: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .studio4580012345: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .asuka: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .pinkWormhole: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .hajimiao: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .bigFish: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
-        case .claudeNoble: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false)
+        case .cyberSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .trackPro: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .daylightClean: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .motoSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .hyperdrive: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .firefly: return ThemeCapabilities(isReactiveLayout: false, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .bladeSport: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .kinetikRace: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .virtualCockpit: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .navHud: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .warpTunnel: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .apexDial: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .auroraChord: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .pureMap: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: true, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .gearShift: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: true, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .windline: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .orbitalPost: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .moon: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .lightDots: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .pocketArcade: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .coinOp: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .chromaFlux: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .studio4580012345: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .asuka: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .pinkWormhole: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .hajimiao: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .bigFish: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .claudeNoble: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: true, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: false, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
+        case .papaya720: return ThemeCapabilities(isReactiveLayout: true, supportsNavigation: true, usesMapBackdrop: true, isContinuousDynamic: false, usesFullScreenMap: false, requiresNinebotBLE: false, usesGear: true, hasCustomNitroEffect: false, nitroOpaqueTakeover: false)
         }
     }
 
@@ -184,6 +188,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .bigFish: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         case .claudeNoble: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
+        case .papaya720: return ThemeCompatibility(brands: [.ninebot, .zeeho], screens: [.fourThreeInch, .fiveInch, .sixTwoInch, .sevenInch], supportsAllBrands: true, supportsAllScreens: true)
         }
     }
 
@@ -218,6 +223,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return [.scifi, .racing]
         case .bigFish: return [.scifi, .minimal]
         case .claudeNoble: return [.racing, .minimal]
+        case .papaya720: return [.racing, .mechanical]
         }
     }
 
@@ -269,6 +275,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "哈吉喵"
         case .bigFish: return "蓝色大肥鱼"
         case .claudeNoble: return "傲娇大小姐"
+        case .papaya720: return "McLaren 720S"
         }
     }
 
@@ -302,6 +309,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "异色瞳猫娘"
         case .bigFish: return "深海鲸鱼娘"
         case .claudeNoble: return "暖橘贵族风"
+        case .papaya720: return "720S"
         }
     }
 
@@ -335,6 +343,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "三挡变阻器神圣进化 · 眨眼Wink摇尾 · 导航同屏"
         case .bigFish: return "三挡变阻器神圣进化 · 挥手摇尾扇耳 · 导航同屏"
         case .claudeNoble: return "三挡变阻器神圣进化 · 傲娇歪头圣女 · 导航同屏"
+        case .papaya720: return "Silver dial · papaya gear · split telemetry gauge"
         }
     }
 
@@ -344,7 +353,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .cyberSport: return "赛博霓虹车机风格：青紫双色霓虹速度环搭配高对比度大号车速，辅以无框遥测读数、紧凑胎压状态与功率/纵向 G 共用圆表，层次分明且不刺眼，非常适合夜间城市骑行。"
         case .trackPro: return "赛道遥测横条风格：顶部配备全宽分段式速度与红线负荷灯带，搭配大字号车速、双向功率/纵向 G 计量条与无框遥测分区，信息密度均衡，兼顾日常通勤与激烈驾驶读数。"
         case .daylightClean: return "白底黑字日间高反差风格：纯白底色配粗黑超大号车速、高对比度进度刻度条与深色紧凑胎压/电量读数，大幅抑制正午户外强光反射，烈日直视依然一眼可读。"
-        case .motoSport: return "机车全彩 TFT 座舱风格：高挑斜体超大车速搭配经典弧形拐角三色渐升速度带与 20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。"
+        case .motoSport: return "机车全彩 TFT 座舱风格：高挑斜体超大车速搭配经典弧形拐角三色渐升速度带、右上角斜切实车档位徽章（支持切档动效）与 20 段锥形功率/纵向 G 量程弧，左侧配备可随导航热插拔动态折叠的 9 阶斜切电量阶梯柱与紧凑胎压栏。"
         case .hyperdrive: return "超维环形反应堆风格：分段式圆形速度主环配合随里程旋转的装饰外环与功率/纵向 G 能量弧，发起高德导航时主环平滑平移让位，科技感与信息清晰度兼得。"
         case .firefly: return "崩坏星穹铁道流萤主题仪表：多层骨骼驱动伪 Live2D 呼吸眨眼立绘与随速飘动长发，叠加萨姆四型完全燃烧等离子光翼与萤火粒子特效。（非商业同人致敬二创，角色与游戏标识版权归米哈游《崩坏：星穹铁道》所有）"
         case .bladeSport: return "橙黑锋锐折线运动风格：超大斜体主车速搭配折线形功率/纵向 G 推进带与动能回收槽，右侧无框直显实时功率、峰值功率与骑行统计，支持导航视口动态让位。"
@@ -369,6 +378,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "二次元星梦猫娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由双手托腮卖萌猫娘丝滑蜕变为自信微笑站姿与星穹捧星祈愿神女，联动色温升温、丁达尔圣光束与三挡变阻器游标条。"
         case .bigFish: return "二次元深海鲸鱼娘三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由元气挥手小鲸女仆丝滑蜕变为金叶花冠蓝白精灵裙与金冠白纱执深海星辉权杖大圣女，联动色温升温与三挡变阻器游标条。"
         case .claudeNoble: return "二次元暖橘贵族大小姐三挡滑动变阻器动态座舱：随车速（0-25 / 25-50 / 50+ km/h 或峰值满把）由叉腰傲娇大小姐丝滑蜕变为手挽金纹圣典浅笑淑女与白金头纱执黄金太阳权杖大圣女，联动色温升温与三挡变阻器游标条。"
+        case .papaya720: return "A silver open dial frames speed and a papaya virtual gear. Live watts drive the needle in 1,000 W ranges. The side wings show trip and tyre telemetry and make room for navigation."
         }
     }
 
@@ -403,6 +413,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "@JZSTAR01"
         case .bigFish: return "@JZSTAR01"
         case .claudeNoble: return "@JZSTAR01"
+        case .papaya720: return "@chang797"
         }
     }
 
@@ -437,6 +448,7 @@ public enum DashboardTheme: String, CaseIterable, Codable, Sendable, Identifiabl
         case .hajimiao: return "https://github.com/JZSTAR01"
         case .bigFish: return "https://github.com/JZSTAR01"
         case .claudeNoble: return "https://github.com/JZSTAR01"
+        case .papaya720: return "https://github.com/chang797"
         }
     }
 }
@@ -478,5 +490,70 @@ public func dispatchRegisteredTheme(
     case .hajimiao: drawHajimiaoTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .bigFish: drawBigFishTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
     case .claudeNoble: drawClaudeNobleTheme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    case .papaya720: drawPapaya720Theme(canvas: canvas, powerFX: powerFX, reactiveFX: reactiveFX, s: snapshot)
+    }
+}
+
+/// Returns true when the active theme's Nitro effect renders a 100% opaque full-screen backdrop
+/// at this frame phase, allowing host renderers to skip drawing the underlying theme and weather banner.
+public func shouldSkipBaseThemeForNitro(
+    theme: DashboardTheme,
+    nitroFX: NitroOverlayFXState
+) -> Bool {
+    if !theme.capabilities.hasCustomNitroEffect {
+        return defaultNitroEffectIsFullyOpaque(nitroFX)
+    }
+    return theme.capabilities.nitroOpaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
+}
+
+/// Auto-generated Nitro effect dispatcher invoked by `DashboardRenderer`.
+/// Themes declaring `// nitroEntry: <func>` render their own Nitro effect; others use `drawDefaultNitroEffect`.
+public func dispatchRegisteredNitroEffect(
+    theme: DashboardTheme,
+    canvas: DashCanvas,
+    nitroFX: NitroOverlayFXState,
+    powerFX: PowerFXState,
+    reactiveFX: ReactiveThemeState,
+    snapshot: TelemetrySnapshot
+) {
+    guard isNitroOverlayFXVisible(nitroFX) else { return }
+    let ctx = makeNitroEffectContext(
+        canvas: canvas,
+        nitroFX: nitroFX,
+        powerFX: powerFX,
+        reactiveFX: reactiveFX,
+        s: snapshot,
+        isLightTheme: theme.isLightAppearance
+    )
+    switch theme {
+    case .cyberSport: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .trackPro: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .daylightClean: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .motoSport: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .hyperdrive: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .firefly: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .bladeSport: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .kinetikRace: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .virtualCockpit: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .navHud: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .warpTunnel: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .apexDial: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .auroraChord: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .pureMap: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .gearShift: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .windline: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .orbitalPost: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .moon: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .lightDots: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .pocketArcade: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .coinOp: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .chromaFlux: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .studio4580012345: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .asuka: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .pinkWormhole: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .hajimiao: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .bigFish: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .claudeNoble: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
+    case .papaya720: drawDefaultNitroEffect(canvas: canvas, ctx: ctx)
     }
 }

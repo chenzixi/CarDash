@@ -106,6 +106,7 @@ import com.zyfzsi.ninebotdash.http.AndroidHttpPreviewServer
 import com.zyfzsi.ninebotdash.http.PreviewStatusPayload
 import com.zyfzsi.ninebotdash.nav.AndroidDarkMapTileManager
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
+import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
 import com.zyfzsi.ninebotdash.renderer.screenProfile
 import com.zyfzsi.ninebotdash.sensor.AndroidLocationMotionProvider
 import com.zyfzsi.ninebotdash.stream.AndroidH264Encoder
@@ -190,6 +191,7 @@ data class DashboardUiState(
     val drawKeepoutGuides: Boolean = false,
     val demoNitroState: String = "auto",
     val isStreamingToNinebot: Boolean = false,
+    val isPhoneDashboardActive: Boolean = false,
     val isAutoConnectingP2p: Boolean = false,
     val httpPreviewEnabled: Boolean = false,
     val isPreviewServerRunning: Boolean = false,
@@ -436,6 +438,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
     @Volatile
     private var wasStreamerReady = false
     private var configuredRenderFps = 15
+    @Volatile
+    private var phoneDashboardProfile: DashScreenProfile? = null
     private var lastTickUptime = uptimeSec()
     private var lastNotifStatusText: String? = null
     private var lastNotifModelTitle: String? = null
@@ -1318,10 +1322,48 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         val clamped = fps.coerceIn(12, maxSelectableFps)
         prefs.edit().putInt("nd_fps", clamped).apply()
         _uiState.update { it.copy(targetFps = clamped) }
-        startRenderTimer(clamped)
+        startRenderTimer(effectiveRenderFps())
         if (_uiState.value.isStreamingToNinebot) {
             streamer.updateFps(clamped)
         }
+    }
+
+    private fun effectiveRenderFps(state: DashboardUiState = _uiState.value): Int =
+        if (state.isPhoneDashboardActive && !state.isStreamingToNinebot) {
+            maxOf(state.targetFps, 30)
+        } else {
+            state.targetFps
+        }
+
+    fun setPhoneDashboardActive(active: Boolean, profile: DashScreenProfile? = null) {
+        if (active) {
+            val resolved = profile ?: phoneDashboardProfile ?: DashScreenProfile.phoneFullScreen()
+            val wasActive = _uiState.value.isPhoneDashboardActive
+            phoneDashboardProfile = resolved
+            if (!wasActive) {
+                _uiState.update { it.copy(isPhoneDashboardActive = true) }
+                sensorProvider.start()
+                val fps = effectiveRenderFps()
+                startRenderTimer(fps)
+                appendLog(
+                    "进入手机全屏仪表（${resolved.width.toInt()}×${resolved.height.toInt()}，$fps FPS）",
+                    "SYS"
+                )
+            }
+        } else {
+            val wasActive = _uiState.value.isPhoneDashboardActive
+            phoneDashboardProfile = null
+            if (wasActive) {
+                _uiState.update { it.copy(isPhoneDashboardActive = false) }
+                startRenderTimer(effectiveRenderFps())
+                appendLog("退出手机全屏仪表", "SYS")
+            }
+        }
+    }
+
+    fun updatePhoneDashboardProfile(profile: DashScreenProfile) {
+        if (!_uiState.value.isPhoneDashboardActive || phoneDashboardProfile == profile) return
+        phoneDashboardProfile = profile
     }
 
     fun setImuFusionEnabled(enabled: Boolean) {
@@ -1677,6 +1719,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 fps = _uiState.value.targetFps,
                 sessionGeneration = startGen
             )
+            startRenderTimer(effectiveRenderFps())
         }
         if (fgsRejectedInBg) {
             appendLog("⚠️ 后台启动保活服务被系统拒绝，锁屏后系统可能休眠投屏，请先切回前台点一次开始投屏", "SYS")
@@ -1731,6 +1774,7 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             }
             activeStreamStartGen = streamStartGenCounter.incrementAndGet()
             _uiState.update { it.copy(isStreamingToNinebot = false) }
+            startRenderTimer(effectiveRenderFps())
             streamer.stop()
             DashboardForegroundService.stop(appContext)
             // Decision #1: Cancel any queued 0x23:0x71 start (even while tftProjectionState is still Idle)
@@ -3024,7 +3068,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                 uptime = now,
                 tileAlignment = tileAlign,
                 fixUptime = liveCoord?.fixUptimeSec,
-                simpleMode = effectiveSimpleNav
+                simpleMode = effectiveSimpleNav,
+                hasValidCourse = liveCoord?.bearingDegrees != null
             )
             if (navOut.hudState.status == NavigationStatus.ARRIVED) {
                 val arrivedDestination = navOut.hudState.destinationName
@@ -3042,7 +3087,8 @@ class DashboardRuntime private constructor(private val appContext: Context) {
                     uptime = now,
                     tileAlignment = if (fullScreenMap) tileAlign else null,
                     fixUptime = liveCoord?.fixUptimeSec,
-                    simpleMode = effectiveSimpleNav
+                    simpleMode = effectiveSimpleNav,
+                    hasValidCourse = liveCoord?.bearingDegrees != null
                 ).hudState
                 snap = snap.copy(navigation = if (fullScreenMap) idleHud else NavigationHUDState(travelMode = travelMode))
                 lastReportedNavStatus = NavigationStatus.IDLE
@@ -3151,11 +3197,14 @@ class DashboardRuntime private constructor(private val appContext: Context) {
         var jpegBytes: ByteArray? = null
         if (needRender) {
             synchronized(renderLock) {
+                val activePhoneProfile = if (!state.isStreamingToNinebot) phoneDashboardProfile else null
+                val renderProfile = activePhoneProfile ?: state.dashboardModel.screenProfile
+                val drawKeepouts = if (activePhoneProfile != null) false else state.drawKeepoutGuides
                 val bmp = renderer.renderFrame(
                     snap,
                     state.selectedTheme,
-                    state.dashboardModel.screenProfile,
-                    state.drawKeepoutGuides
+                    renderProfile,
+                    drawKeepouts
                 )
                 if (shouldSendNinebot) {
                     streamer.submitFrame(bmp)
@@ -4002,11 +4051,13 @@ class DashboardRuntime private constructor(private val appContext: Context) {
             val snap = resolveOnDemandSnapshot(state, streamer.stats)
             val theme = reqTheme ?: state.selectedTheme
             val local = AndroidDashboardRenderer(appContext)
+            val activePhoneProfile = if (!state.isStreamingToNinebot) phoneDashboardProfile else null
+            val renderProfile = activePhoneProfile ?: state.dashboardModel.screenProfile
             val bmp = local.renderStandaloneBitmap(
                 snap,
                 theme,
-                state.dashboardModel.screenProfile,
-                keepout
+                renderProfile,
+                if (activePhoneProfile != null) false else keepout
             )
             local.encodeJpeg(bmp, 88)
         }

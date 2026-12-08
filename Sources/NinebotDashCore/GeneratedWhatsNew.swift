@@ -11,12 +11,12 @@ public enum WhatsNewCatalog {
         version: "3.0.0",
         releaseKey: "3.0.0",
         title: "版本更新",
-        subtitle: "来看看这次社区创作者们带来的新主题和新功能",
+        subtitle: "一次小版本打磨，带来社区主题动效升级和几处实用优化",
         authorWorks: [
             WhatsNewAuthorWork(
                 author: "SilenceXSJ",
                 authorURL: "https://github.com/SilenceXSJ",
-                thanks: "非常感谢 SilenceXSJ 连投两套高完成度社区主题，细节和全尺寸适配都很到位！",
+                thanks: "非常感谢 SilenceXSJ 为「明日香 · 贰号机」补齐了整套座舱动态和光效，画面鲜活多了！",
                 works: [
                     WhatsNewWorkItem(title: "明日香 · 贰号机", summary: "纯矢量绘制的插入栓座舱与双层八角光框，发梢随风轻摆，小屏给转向指引、大屏能展开无框地图。", themeID: "asuka"),
                     WhatsNewWorkItem(title: "流光速域", summary: "透视光轨配 26 格渐变斜刻度与双侧功率弧，给油松油层次分明，巡航读数清爽利落。", themeID: "chromaflux")
@@ -35,23 +35,27 @@ public enum WhatsNewCatalog {
             WhatsNewAuthorWork(
                 author: "chang797",
                 authorURL: "https://github.com/chang797",
-                thanks: "非常感谢 chang797 贡献经典黄底机械功率表主题，指针回弹手感十足！",
+                thanks: "非常感谢 chang797 贡献经典黄底机械功率表主题与迈凯伦 720S 赛车仪表！",
                 works: [
-                    WhatsNewWorkItem(title: "Ferrari Giallo", summary: "金色机械大表盘搭配每 1000 W 进一虚拟挡与阻尼指针，无蓝牙时自动切为加减速 G 值表。", themeID: "studio4580012345")
+                    WhatsNewWorkItem(title: "Ferrari Giallo", summary: "金色机械大表盘搭配每 1000 W 进一虚拟挡与阻尼指针，无蓝牙时自动切为加减速 G 值表。", themeID: "studio4580012345"),
+                    WhatsNewWorkItem(title: "迈凯伦 720S", summary: "银盘配木瓜橙，中央分体遥测表，实时车速与骑行模式同步显示。", themeID: "papaya720")
                 ]
             )
         ],
         features: [
-            WhatsNewFeatureItem(icon: .bolt, title: "新增「脉冲档域」九号蓝牙换挡主题", summary: "九号连蓝牙后读取实车档位，每次切档都会居中弹出大字档位并全屏斜切变色。"),
-            WhatsNewFeatureItem(icon: .navigation, title: "导航支持多路线挑选、摩托车模式与长途规划", summary: "出发前可挑最多 3 条备选路线，并支持摩托车导航与跨城长距离骑行规划。"),
+            WhatsNewFeatureItem(icon: .navigation, title: "全屏地图留出更大地图视野", summary: "把全屏地图主题左侧信息栏和渐变边都收窄了些，地图能看得更宽更清爽。"),
+            WhatsNewFeatureItem(icon: .bolt, title: "Moto Sport 恢复右上角档位显示", summary: "右上角斜切档位徽章回归，九号连蓝牙或外接控制器切档时带流畅换挡动效。"),
             WhatsNewFeatureItem(icon: .sparkles, title: "氮气爆发支持延迟与实时灵敏度调节", summary: "可在设置里自由调整频闪延迟（0–3 秒）和触发灵敏度，大油门提速的视觉节奏更跟手。"),
             WhatsNewFeatureItem(icon: .bolt, title: "控制器温度上屏", summary: "外接 APT / 远驱控制器连上后，MotoSport 仪表底部多一格「控温」，手机主屏与投屏都能看。"),
             WhatsNewFeatureItem(icon: .navigation, title: "GPS 车速校准", summary: "骑 500 米直路（或 100 米快速标定），用手机 GPS 反推车速系数，表显和真车速度对齐。"),
             WhatsNewFeatureItem(icon: .bolt, title: "行程记录", summary: "新增「行程」页：投屏开始自动记录，里程、均速、极速、功率、电量一目了然，还有速度着色轨迹和车速曲线。"),
             WhatsNewFeatureItem(icon: .battery, title: "续航按电池容量自动换算", summary: "改装车车机不回续航时，用「标称电压 × 容量 ÷ 参考电耗 × 电量」直接算，不用再手填满电续航。"),
             WhatsNewFeatureItem(icon: .bluetooth, title: "保护板扫描更好用", summary: "蚂蚁等改了名的保护板不用再开「显示附近所有设备」也能搜到，扫描列表也不再卡顿。"),
-            WhatsNewFeatureItem(icon: .sparkles, title: "轮胎规格直接选", summary: "外接控制器设置里按 90/90-12 这类规格选轮胎，周长自动算好，不用拿尺子量。")
+            WhatsNewFeatureItem(icon: .sparkles, title: "轮胎规格直接选", summary: "外接控制器设置里按 90/90-12 这类规格选轮胎，周长自动算好，不用拿尺子量。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "氮气特效支持主题自定义", summary: "各个主题都可以自带专属氮气特效，没单独声明的主题继续用默认特效。"),
+            WhatsNewFeatureItem(icon: .palette, title: "新增「迈凯伦 720S」社区主题", summary: "仪表实时显示车速与骑行模式，胎温按摄氏度标注，橙黑配色很有赛车味。"),
+            WhatsNewFeatureItem(icon: .palette, title: "手机全屏横屏仪表", summary: "手机单独横屏全屏显示仪表，不投屏也能当副屏用，桌面更清爽。")
         ],
-        bugfixSummary: "同步上游 1.6.7：修复 APT 控制器连上后收不到数据反复重连、蚂蚁 BMS 多通道自动回退、后台省电模式等问题，并用更高效的设备合并刷新替换了自研扫描补丁。"
+        bugfixSummary: "同步上游 1.6.7.1：修复导航路线偶发横向偏移、小米机型投屏闪退、蓝牙 V2 短探测被拒后不重连、运动主题切换速度源残留惯性，以及轮速/胎温单位判定等若干问题。"
     )
 }

@@ -12,17 +12,31 @@ import android.graphics.Color
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
+import com.zyfzsi.ninebotdash.renderer.generated.NitroEffectContext
 import com.zyfzsi.ninebotdash.renderer.generated.NitroOverlayFXState
 import com.zyfzsi.ninebotdash.renderer.generated.PowerFXState
 import com.zyfzsi.ninebotdash.renderer.generated.ReactiveThemeState
+import com.zyfzsi.ninebotdash.renderer.generated.defaultNitroEffectIsFullyOpaque
+import com.zyfzsi.ninebotdash.renderer.generated.dispatchGeneratedNitroEffect
 import com.zyfzsi.ninebotdash.renderer.generated.dispatchGeneratedTheme
 import com.zyfzsi.ninebotdash.renderer.generated.drawKeepoutDebugOverlay
-import com.zyfzsi.ninebotdash.renderer.generated.drawNitroWarpOverlay
 import com.zyfzsi.ninebotdash.renderer.generated.drawWeatherAlertBanner
+import com.zyfzsi.ninebotdash.renderer.generated.isNitroOverlayFXVisible
+import com.zyfzsi.ninebotdash.renderer.generated.makeNitroEffectContext
+import com.zyfzsi.ninebotdash.renderer.generated.shouldSkipBaseThemeForNitro
 import com.zyfzsi.ninebotdash.renderer.generated.stepNitroOverlayFX
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Optional per-renderer Nitro effect override (defaults to `null`, which dispatches each theme's
+ * declared `// nitroEntry:` or falls back to the built-in default Nitro effect).
+ */
+data class NitroEffectOverride(
+    val opaqueTakeover: Boolean = false,
+    val draw: (DashCanvas, NitroEffectContext) -> Unit
+)
 
 /**
  * Multi-resolution ARGB_8888 renderer dispatching all 10 cross-platform themes synced
@@ -50,6 +64,7 @@ class AndroidDashboardRenderer(
     private val powerFX = PowerFXState()
     private val reactiveFX = ReactiveThemeState()
     private val nitroFX = NitroOverlayFXState()
+    var nitroEffectOverride: NitroEffectOverride? = null
     @Volatile
     private var dynamicMapBackdrop: Bitmap? = null
     private val spriteCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
@@ -176,7 +191,12 @@ class AndroidDashboardRenderer(
         dashCanvas.bind(rawCanvas, screenProfile)
 
         stepNitroOverlayFX(nitroFX, snapshot, theme.rawValue)
-        val nitroFullyOpaque = nitroFX.takeoverMix >= 0.645
+        val override = nitroEffectOverride
+        val nitroFullyOpaque = if (override != null) {
+            override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
+        } else {
+            shouldSkipBaseThemeForNitro(theme, nitroFX)
+        }
         if (!nitroFullyOpaque) {
             val needsZeehoViewport = screenProfile.id == DashScreenProfile.ZEEHO_SIX_TWO_INCH.id
             val needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != WIDTH || renderH != HEIGHT)
@@ -231,8 +251,22 @@ class AndroidDashboardRenderer(
             }
         }
 
-        // Full-bleed pure Nitro Boost takeover (when active) & smooth exit crossfade across all themes & screen profiles.
-        drawNitroWarpOverlay(dashCanvas, nitroFX, snapshot, theme.isLightAppearance)
+        // Full-bleed Nitro Boost dispatch: theme-declared `nitroEntry` (or explicit override) -> built-in default.
+        if (override != null) {
+            if (isNitroOverlayFXVisible(nitroFX)) {
+                val nitroCtx = makeNitroEffectContext(
+                    canvas = dashCanvas,
+                    nitroFX = nitroFX,
+                    powerFX = powerFX,
+                    reactiveFX = reactiveFX,
+                    s = snapshot,
+                    isLightTheme = theme.isLightAppearance
+                )
+                override.draw(dashCanvas, nitroCtx)
+            }
+        } else {
+            dispatchGeneratedNitroEffect(theme, dashCanvas, nitroFX, powerFX, reactiveFX, snapshot)
+        }
 
         if (drawKeepoutGuides) {
             drawKeepoutDebugOverlay(dashCanvas)
