@@ -119,6 +119,7 @@ public final class ANTBMSDriver: BMSDriver {
 
     public func matchConfidence(for device: BLEDiscoveredDevice) -> Int {
         var score = 0
+        let upper = device.name.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let hasANTService = device.advertisedServiceUUIDs.contains { uuid in
             Self.bleProfileStatic.allCandidateServiceUUIDs.contains { BMSChecksum.uuidMatches(uuid, expected: $0) }
         }
