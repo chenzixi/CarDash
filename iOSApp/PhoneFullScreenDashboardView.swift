@@ -15,6 +15,7 @@ import NinebotDashCore
 /// not casting to a scooter TFT).
 struct PhoneFullScreenDashboardView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.displayScale) private var displayScale
     @ObservedObject var controller: DashboardController
 
     @State private var showControls = true
@@ -103,6 +104,14 @@ struct PhoneFullScreenDashboardView: View {
                 let profile = makeProfile(size: geo.size, safeInsets: newInsets)
                 controller.updatePhoneDashboardProfile(profile)
             }
+            .onChange(of: controller.phoneDashboardHiDPIEnabled) { _ in
+                let profile = makeProfile(size: geo.size, safeInsets: geo.safeAreaInsets)
+                controller.updatePhoneDashboardProfile(profile)
+            }
+            .onChange(of: displayScale) { _ in
+                let profile = makeProfile(size: geo.size, safeInsets: geo.safeAreaInsets)
+                controller.updatePhoneDashboardProfile(profile)
+            }
             .onDisappear {
                 autoHideTask?.cancel()
                 lockHintTask?.cancel()
@@ -138,12 +147,16 @@ struct PhoneFullScreenDashboardView: View {
         let rightFrac = isLandscape ? Double(safeInsets.trailing) / landscapeW : 0.0
         let topFrac = isLandscape ? Double(safeInsets.top) / landscapeH : 0.0
         let bottomFrac = isLandscape ? Double(safeInsets.bottom) / landscapeH : 0.0
+        let targetPxH: Double? = controller.phoneDashboardHiDPIEnabled
+            ? (landscapeH * Double(max(1.0, displayScale)))
+            : nil
         return DashScreenProfile.phoneFullScreen(
             aspectRatio: aspect,
             leftSafeFraction: leftFrac,
             rightSafeFraction: rightFrac,
             topSafeFraction: topFrac,
-            bottomSafeFraction: bottomFrac
+            bottomSafeFraction: bottomFrac,
+            targetPixelHeight: targetPxH
         )
     }
 
@@ -240,6 +253,27 @@ struct PhoneFullScreenDashboardView: View {
                 .background(.black.opacity(0.58), in: Capsule())
 
                 Spacer()
+
+                if !controller.isStreamingToNinebot {
+                    Button {
+                        UISelectionFeedbackGenerator().selectionChanged()
+                        controller.phoneDashboardHiDPIEnabled.toggle()
+                        scheduleAutoHide()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: controller.phoneDashboardHiDPIEnabled ? "sparkles" : "leaf.fill")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(controller.phoneDashboardHiDPIEnabled ? "原生高清" : "1x 省电")
+                                .font(.system(size: 13, weight: .semibold))
+                        }
+                        .foregroundStyle(controller.phoneDashboardHiDPIEnabled ? DS.accent : .white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(.black.opacity(0.66), in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.8))
+                    }
+                    .buttonStyle(.plain)
+                }
 
                 Button {
                     autoHideTask?.cancel()

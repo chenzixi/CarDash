@@ -19,6 +19,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
+import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
 import java.util.EnumMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -34,20 +35,72 @@ import kotlin.math.roundToInt
 class AndroidDashCanvas(
     private var canvas: Canvas,
     override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH,
-    private val imageProvider: ((String) -> Bitmap?)? = null
+    private val imageProvider: ((String) -> Bitmap?)? = null,
+    private val typefaceProvider: ((DashFontDesign) -> Typeface?)? = null
 ) : DashCanvas {
 
-    fun bind(newCanvas: Canvas, newScreen: DashScreenProfile) {
+    private var customWallpaperBitmap: Bitmap? = null
+    private var customWallpaperConfig: CustomWallpaperConfig? = null
+
+    fun bind(
+        newCanvas: Canvas,
+        newScreen: DashScreenProfile,
+        wallpaperBitmap: Bitmap? = null,
+        wallpaperConfig: CustomWallpaperConfig? = null
+    ) {
         canvas = newCanvas
         screen = newScreen
+        customWallpaperBitmap = wallpaperBitmap
+        customWallpaperConfig = wallpaperConfig
         shadowStack.clear()
         currentShadow = null
+        fontDesignStack.clear()
+        currentFontDesign = DashFontDesign.STANDARD
+    }
+
+    override val hasCustomWallpaper: Boolean
+        get() {
+            val bmp = customWallpaperBitmap
+            return bmp != null && !bmp.isRecycled && customWallpaperConfig != null
+        }
+
+    override fun drawCustomWallpaper(rect: DashRect) {
+        val bmp = customWallpaperBitmap ?: return
+        val cfg = customWallpaperConfig ?: return
+        if (rect.width <= 0.0 || rect.height <= 0.0 || bmp.isRecycled) return
+        val dest = computeWallpaperDrawRect(
+            imageWidth = bmp.width.toDouble(),
+            imageHeight = bmp.height.toDouble(),
+            target = rect,
+            zoom = cfg.zoom,
+            offsetX = cfg.offsetX,
+            offsetY = cfg.offsetY
+        )
+        canvas.save()
+        canvas.clipRect(
+            rect.minX.toFloat(),
+            rect.minY.toFloat(),
+            rect.maxX.toFloat(),
+            rect.maxY.toFloat()
+        )
+        tempRectF.set(
+            dest.minX.toFloat(),
+            dest.minY.toFloat(),
+            dest.maxX.toFloat(),
+            dest.maxY.toFloat()
+        )
+        bitmapPaint.alpha = 255
+        bitmapPaint.xfermode = null
+        canvas.drawBitmap(bmp, null, tempRectF, bitmapPaint)
+        canvas.restore()
     }
 
     private data class ShadowState(val blur: Float, val colorInt: Int)
 
     private val shadowStack = ArrayDeque<ShadowState?>()
     private var currentShadow: ShadowState? = null
+    private val fontDesignStack = ArrayDeque<DashFontDesign>()
+    private var currentFontDesign: DashFontDesign = DashFontDesign.STANDARD
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -67,11 +120,17 @@ class AndroidDashCanvas(
     override fun save() {
         canvas.save()
         shadowStack.addLast(currentShadow)
+        fontDesignStack.addLast(currentFontDesign)
     }
 
     override fun restore() {
         canvas.restore()
         currentShadow = if (shadowStack.isNotEmpty()) shadowStack.removeLast() else null
+        currentFontDesign = if (fontDesignStack.isNotEmpty()) fontDesignStack.removeLast() else DashFontDesign.STANDARD
+    }
+
+    override fun setFontDesign(design: DashFontDesign) {
+        currentFontDesign = design
     }
 
     override fun translate(dx: Double, dy: Double) {
@@ -472,7 +531,11 @@ class AndroidDashCanvas(
     ) {
         paint.shader = null
         paint.style = Paint.Style.FILL
-        paint.typeface = typefaceFor(weight)
+        paint.typeface = when (currentFontDesign) {
+            DashFontDesign.MECHA -> typefaceProvider?.invoke(DashFontDesign.MECHA) ?: Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            DashFontDesign.SERIF_OS -> Typeface.create(Typeface.SERIF, Typeface.BOLD)
+            DashFontDesign.STANDARD -> typefaceFor(weight)
+        }
         paint.textSize = size.toFloat()
         paint.fontFeatureSettings = if (monoDigits) "tnum" else null
         // CoreGraphics positive skew leans top right; Android negative textSkewX leans top right.

@@ -131,6 +131,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.ThemeFavorites
 import com.zyfzsi.ninebotdash.core.update.AppReleaseInfo
 import com.zyfzsi.ninebotdash.core.update.AppUpdateChecker
 import com.zyfzsi.ninebotdash.core.whatsnew.WhatsNewCatalog
+import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
 import com.zyfzsi.ninebotdash.service.DashboardRuntime
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import com.zyfzsi.ninebotdash.stream.LinkMode
@@ -165,6 +166,10 @@ fun MainScreen(
     var showControllerSettings by remember { mutableStateOf(false) }
     var showBatterySettings by remember { mutableStateOf(false) }
     var showNavigationSheet by remember { mutableStateOf(false) }
+    var showWallpaperEditor by remember { mutableStateOf(false) }
+    var wallpaperEditorTheme by remember { mutableStateOf(DashboardTheme.CYBER_SPORT) }
+    var wallpaperEditorProfile by remember { mutableStateOf<DashScreenProfile?>(null) }
+    var wallpaperEditorAllowSwitch by remember { mutableStateOf(false) }
     var showP2pScanner by remember { mutableStateOf(false) }
     var showLogs by remember { mutableStateOf(false) }
     var confirmResetTrip by remember { mutableStateOf(false) }
@@ -230,9 +235,19 @@ fun MainScreen(
                 selectedTheme = state.selectedTheme,
                 favoriteThemes = state.favoriteThemes,
                 currentDashboardModel = state.dashboardModel,
+                wallpaperStore = runtime.wallpaperStore,
+                wallpaperThemesWithImage = state.wallpaperThemesWithImage,
+                wallpaperConfigs = state.wallpaperConfigs,
+                wallpaperChangeCounter = state.wallpaperChangeCounter,
                 isActiveTab = true,
                 onApplyTheme = { runtime.selectTheme(it) },
                 onToggleFavorite = { runtime.toggleFavoriteTheme(it) },
+                onEditWallpaper = { theme, profile ->
+                    wallpaperEditorTheme = theme
+                    wallpaperEditorProfile = profile
+                    wallpaperEditorAllowSwitch = false
+                    showWallpaperEditor = true
+                },
                 onOpenUrl = onOpenUrl,
                 modifier = Modifier
                     .fillMaxSize()
@@ -531,6 +546,13 @@ fun MainScreen(
                 runtime.clearNavigationMessages()
                 showNavigationSheet = true
             },
+            onOpenWallpaperSettings = {
+                showSettings = false
+                wallpaperEditorTheme = state.selectedTheme
+                wallpaperEditorProfile = null
+                wallpaperEditorAllowSwitch = true
+                showWallpaperEditor = true
+            },
             onManualTargetIpChange = { runtime.setManualTargetIp(it) },
             onDashboardModelChange = { runtime.setDashboardModel(it) },
             onTargetFpsChange = { runtime.setTargetFps(it) },
@@ -599,6 +621,7 @@ fun MainScreen(
             onMotorcycleAvoidHighwayChange = { runtime.setNavMotorcycleAvoidHighway(it) },
             onSimpleModeChange = { runtime.setNavSimpleModeEnabled(it) },
             onDarkMapBackdropChange = { runtime.setNavDarkMapBackdropEnabled(it) },
+            onNorthUpChange = { runtime.setNavNorthUpEnabled(it) },
             onDemoNavigationChange = { runtime.setDemoNavigationEnabled(it) },
             onSearchSuggestions = { runtime.searchNavigationSuggestions(it) },
             onSearchPlaces = { runtime.searchNavigationPlaces(it) },
@@ -619,6 +642,11 @@ fun MainScreen(
             },
             onStopNavigation = { runtime.stopNavigation() },
             onClearRecentDestinations = { runtime.clearRecentNavDestinations() },
+            onVoiceEnabledChange = { runtime.setNavVoiceEnabled(it) },
+            onVoiceVolumeChange = { runtime.setNavVoiceVolume(it) },
+            onVoiceRateChange = { runtime.setNavVoiceRate(it) },
+            onVoiceDensityChange = { runtime.setNavVoiceDensity(it) },
+            onPlayVoiceSample = { runtime.playNavVoiceSample() },
             onSwitchToNavTheme = { runtime.selectTheme(DashboardTheme.NAV_HUD) },
             onOpenAmapConsole = { onOpenUrl("https://console.amap.com/dev/key/app") }
         )
@@ -677,6 +705,16 @@ fun MainScreen(
             },
             onStopScan = { runtime.stopBleScan() },
             onGearDiagnosticProbeChange = { runtime.setBleGearDiagnosticProbeActive(it) }
+        )
+    }
+
+    if (showWallpaperEditor) {
+        CustomWallpaperEditorSheet(
+            runtime = runtime,
+            initialTheme = wallpaperEditorTheme,
+            initialScreenProfile = wallpaperEditorProfile,
+            allowThemeSwitching = wallpaperEditorAllowSwitch,
+            onDismiss = { showWallpaperEditor = false }
         )
     }
 

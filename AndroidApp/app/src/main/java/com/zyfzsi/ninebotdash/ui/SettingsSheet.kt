@@ -39,6 +39,7 @@ import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
@@ -107,6 +108,7 @@ fun SettingsSheet(
     onOpenControllerSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onOpenNavigationSettings: () -> Unit,
+    onOpenWallpaperSettings: () -> Unit,
     onManualTargetIpChange: (String) -> Unit,
     onDashboardModelChange: (NinebotDashboardModel) -> Unit,
     onTargetFpsChange: (Int) -> Unit,
@@ -432,6 +434,30 @@ fun SettingsSheet(
                     iconTint = DashColors.Cyan,
                     checked = state.weatherAlertEnabled,
                     onCheckedChange = onWeatherAlertChange
+                )
+                RowDivider(startInset = 16.dp)
+                val activeWallpaperCount = state.wallpaperThemesWithImage.count { t ->
+                    t.capabilities.supportsCustomWallpaper && (state.wallpaperConfigs[t]?.isEnabled != false)
+                }
+                val currentWallpaperActive = state.selectedTheme.capabilities.supportsCustomWallpaper &&
+                    state.selectedTheme in state.wallpaperThemesWithImage &&
+                    (state.wallpaperConfigs[state.selectedTheme]?.isEnabled != false)
+                val wallpaperSubtitle = when {
+                    state.selectedTheme.capabilities.supportsCustomWallpaper && currentWallpaperActive ->
+                        "当前「${state.selectedTheme.displayName}」已启用壁纸 · 共 $activeWallpaperCount 款主题生效"
+                    state.selectedTheme.capabilities.supportsCustomWallpaper ->
+                        "为「${state.selectedTheme.displayName}」等 9 款暗色主题分别设置静态照片壁纸"
+                    activeWallpaperCount > 0 ->
+                        "已为 $activeWallpaperCount 款暗色主题配置壁纸（当前主题使用专属背景）"
+                    else ->
+                        "支持为 9 款暗色主题独立配置静态壁纸，带避让框裁切与骑行护读遮罩"
+                }
+                ListRow(
+                    title = "主题自定义壁纸",
+                    subtitle = wallpaperSubtitle,
+                    icon = Icons.Default.Image,
+                    iconTint = if (activeWallpaperCount > 0) DashColors.Green else DashColors.Cyan,
+                    onClick = onOpenWallpaperSettings
                 )
                 RowDivider(startInset = 16.dp)
                 val nitroAccent = Color(state.nitroColorPreset.swatchArgb)

@@ -36,6 +36,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BatterySaver
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Navigation
@@ -159,7 +161,7 @@ fun PhoneFullScreenDashboard(
             navBarInsets.getBottom(density).toDouble() * 0.5
         )
 
-        LaunchedEffect(fullW, fullH, cutoutLeft, cutoutRight, cutoutTop, cutoutBottom) {
+        LaunchedEffect(fullW, fullH, cutoutLeft, cutoutRight, cutoutTop, cutoutBottom, state.phoneDashboardHiDPIEnabled) {
             val landscapeW = maxOf(fullW, fullH)
             val landscapeH = minOf(fullW, fullH)
             val isLandscape = fullW >= fullH
@@ -168,7 +170,8 @@ fun PhoneFullScreenDashboard(
                 leftSafeFraction = if (isLandscape) cutoutLeft / landscapeW else 0.0,
                 rightSafeFraction = if (isLandscape) cutoutRight / landscapeW else 0.0,
                 topSafeFraction = if (isLandscape) cutoutTop / landscapeH else 0.0,
-                bottomSafeFraction = if (isLandscape) cutoutBottom / landscapeH else 0.0
+                bottomSafeFraction = if (isLandscape) cutoutBottom / landscapeH else 0.0,
+                targetPixelHeight = if (state.phoneDashboardHiDPIEnabled) landscapeH else null
             )
             runtime.updatePhoneDashboardProfile(profile)
         }
@@ -280,6 +283,31 @@ fun PhoneFullScreenDashboard(
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
+
+                    if (!state.isStreamingToNinebot) {
+                        val hiDpi = state.phoneDashboardHiDPIEnabled
+                        HudPillButton(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                runtime.setPhoneDashboardHiDPIEnabled(!hiDpi)
+                                interactionTick++
+                            },
+                            content = {
+                                Icon(
+                                    if (hiDpi) Icons.Default.AutoAwesome else Icons.Default.BatterySaver,
+                                    contentDescription = if (hiDpi) "原生高清" else "1x 省电",
+                                    tint = if (hiDpi) DashColors.Cyan else Color.White,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    if (hiDpi) "原生高清" else "1x 省电",
+                                    color = if (hiDpi) DashColors.Cyan else Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        )
+                    }
 
                     HudPillButton(
                         onClick = {

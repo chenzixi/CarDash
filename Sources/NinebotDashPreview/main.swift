@@ -1281,14 +1281,14 @@ if CommandLine.arguments.contains("--self-test") {
                 let base = CVPixelBufferGetBaseAddress(navPB)!.assumingMemoryBound(to: UInt8.self)
                 let bpr = CVPixelBufferGetBytesPerRow(navPB)
                 var keepoutLeaks = 0
-                for y in 0..<48 {
+                for y in 0..<44 {
                     for x in 0..<848 {
                         let o = y * bpr + x * 4
                         if base[o] != 0 || base[o + 1] != 0 || base[o + 2] != 0 { keepoutLeaks += 1 }
                     }
                 }
-                for y in 48..<268 {
-                    for x in 616..<844 {
+                for y in 44..<260 {
+                    for x in 642..<844 {
                         let o = y * bpr + x * 4
                         if base[o] != 0 || base[o + 1] != 0 || base[o + 2] != 0 { keepoutLeaks += 1 }
                     }
@@ -1490,10 +1490,58 @@ if CommandLine.arguments.contains("--self-test") {
                 check(!gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.1), "Unchanged parked frame throttles")
                 parked.vehicleGear = VehicleGearReading.fromNinebotRaw(3)
                 check(gate.shouldSend(snapshot: parked, theme: .cyberSport, uptime: 10.15), "Parked gear change wakes frame gate immediately")
-                print("[PASS] 21/21 Vehicle Gear Data Source (DIS 0x01:0x09 + arbiter + parked frame gate)")
+                print("[PASS] 21/22 Vehicle Gear Data Source (DIS 0x01:0x09 + arbiter + parked frame gate)")
             }
 
-            print("ALL 21 SELF-TESTS PASSED!")
+            // 22. Per-theme static custom wallpaper (geometry, sanitization, riding scrim safety, 4.3" JPEG budget)
+            do {
+                let supported = DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper }
+                check(supported.count == 9, "Expected 9 official dark themes declaring customWallpaper: true (got \(supported.count))")
+                for t in supported {
+                    check(!t.isLightAppearance && !t.capabilities.usesFullScreenMap, "Wallpaper theme \(t.rawValue) must be dark non-fullMap")
+                }
+                let srgb = CGColorSpaceCreateDeviceRGB()
+                let bitmapInfo = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue
+                guard let whiteCtx = CGContext(
+                    data: nil, width: 640, height: 360, bitsPerComponent: 8, bytesPerRow: 640 * 4,
+                    space: srgb, bitmapInfo: bitmapInfo
+                ) else {
+                    check(false, "Failed to allocate synthetic white CGContext")
+                    exit(1)
+                }
+                whiteCtx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+                whiteCtx.fill(CGRect(x: 0, y: 0, width: 640, height: 360))
+                let tmpRenderer = DashboardRenderer()
+                guard let whiteCG = whiteCtx.makeImage(),
+                      let whiteJPEG = tmpRenderer.encodeJPEG(from: whiteCG, quality: 0.95) else {
+                    check(false, "Failed to encode synthetic white JPEG")
+                    exit(1)
+                }
+                let sanitized = try CustomWallpaperStore.sanitizeAndAnalyze(imageData: whiteJPEG)
+                check(sanitized.luminance > 0.95, "White image luminance should be ~1.0 (got \(sanitized.luminance))")
+
+                let cfg = CustomWallpaperConfig(
+                    isEnabled: true, zoom: 1.0, offsetX: 0.0, offsetY: 0.0,
+                    dimStrength: CustomWallpaperConfig.minDimStrength,
+                    dynamicRidingVeil: true, imageLuminance: sanitized.luminance, revision: 1
+                )
+                tmpRenderer.setCustomWallpaper(sanitized.cgImage, for: .cyberSport, config: cfg)
+                let ridingSnap = TelemetrySnapshot(
+                    speedKmh: 48.0,
+                    timestamp: Date(timeIntervalSinceReferenceDate: 100.0),
+                    wallpaper: cfg.toPresentation(hasImage: true)
+                )
+                guard let pb43 = tmpRenderer.renderPixelBuffer(snapshot: ridingSnap, theme: .cyberSport, screenProfile: .fourThreeInch),
+                      let cg43 = tmpRenderer.makeCGImage(from: pb43),
+                      let jpg43 = tmpRenderer.encodeJPEG(from: cg43, quality: 0.60) else {
+                    check(false, "4.3-inch wallpaper render/encode failed")
+                    exit(1)
+                }
+                check(jpg43.count > 2_000 && jpg43.count < 45_000, "4.3-inch q60 wallpaper JPEG budget out of bounds: \(jpg43.count) bytes")
+                print("[PASS] 22/22 Per-theme Custom Static Wallpaper (9 dark themes + safety scrim + 4.3\" q60 JPEG \(jpg43.count) bytes)")
+            }
+
+            print("ALL 22 SELF-TESTS PASSED!")
             exit(0)
         } catch {
             fputs("FAIL: \(error)\n", stderr)
@@ -1960,12 +2008,32 @@ if let screensDir = parseArg("--dump-screens") {
     let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "navhud") ?? .navHud
     let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
     let forceNitro = CommandLine.arguments.contains("--nitro")
+    let wallpaperPath = parseArg("--wallpaper")
+    var wpPresentation = WallpaperPresentation()
+    if let wpPath = wallpaperPath, !wpPath.isEmpty {
+        let wpData = try Data(contentsOf: URL(fileURLWithPath: wpPath))
+        let sanitized = try CustomWallpaperStore.sanitizeAndAnalyze(imageData: wpData)
+        let wpCfg = CustomWallpaperConfig(
+            isEnabled: true,
+            zoom: 1.0,
+            offsetX: 0.0,
+            offsetY: 0.0,
+            dimStrength: CustomWallpaperConfig.defaultDimStrength,
+            dynamicRidingVeil: true,
+            imageLuminance: sanitized.luminance,
+            revision: 1
+        )
+        renderer.setCustomWallpaper(sanitized.cgImage, for: theme, config: wpCfg)
+        wpPresentation = wpCfg.toPresentation(hasImage: true)
+        print("Loaded custom wallpaper \(wpPath) (\(sanitized.width)x\(sanitized.height), luma=\(String(format: "%.2f", sanitized.luminance)))")
+    }
     try FileManager.default.createDirectory(atPath: screensDir, withIntermediateDirectories: true)
 
     var navSnap = TelemetrySnapshot()
     for _ in 0..<140 {
         navSnap = simulator.advance(dt: 0.04, dashboardConnected: true, batteryLevel: 0.86, includeNavigation: true)
     }
+    navSnap.wallpaper = wpPresentation
     if forceNitro {
         navSnap.nitro = NitroReading(
             isEnabled: true, hasTank: true, isOpen: true, isActive: true,
@@ -1974,9 +2042,17 @@ if let screensDir = parseArg("--dump-screens") {
     }
     var cruiseSnap = navSnap
     cruiseSnap.navigation = nil
+    var parkedSnap = cruiseSnap
+    parkedSnap.speedKmh = 0.0
+    parkedSnap.vehiclePowerWatts = 0.0
+    parkedSnap.longitudinalG = 0.0
+
+    let dumpModes: [(String, TelemetrySnapshot)] = wallpaperPath != nil
+        ? [("parked", parkedSnap), ("cruise", cruiseSnap), ("nav", navSnap)]
+        : [("cruise", cruiseSnap), ("nav", navSnap)]
 
     for sp in DashScreenProfile.allPreviewProfiles {
-        for (modeTag, snap) in [("cruise", cruiseSnap), ("nav", navSnap)] {
+        for (modeTag, snap) in dumpModes {
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 theme: theme,

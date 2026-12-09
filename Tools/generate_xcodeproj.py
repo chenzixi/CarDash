@@ -35,7 +35,7 @@ def collect_resource_files(rel_root: str) -> list[str]:
     out = []
     for dirpath, _, filenames in os.walk(base):
         for f in filenames:
-            if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+            if f.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".ttf", ".otf")):
                 full = os.path.join(dirpath, f)
                 rel = os.path.relpath(full, ROOT).replace(os.sep, "/")
                 out.append(rel)
@@ -428,7 +428,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildSettings = {{
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 39;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -457,7 +457,7 @@ pbxproj = f"""// !$*UTF8*$!
 			buildSettings = {{
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 38;
+				CURRENT_PROJECT_VERSION = 39;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

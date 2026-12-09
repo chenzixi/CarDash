@@ -80,7 +80,7 @@ class DashCanvasMathTest {
 
     @Test
     fun allAutoRegisteredThemesDrawAcrossDeclaredScreenProfilesWithoutThrowing() {
-        assertEquals(15, DashboardTheme.officialThemes.size)
+        assertEquals(16, DashboardTheme.officialThemes.size)
         assertEquals(ThemeTier.COMMUNITY, DashboardTheme.HAJIMIAO.tier)
         assertEquals(ThemeTier.COMMUNITY, DashboardTheme.BIG_FISH.tier)
         assertEquals(ThemeTier.COMMUNITY, DashboardTheme.CLAUDE_NOBLE.tier)
@@ -110,7 +110,8 @@ class DashCanvasMathTest {
                         theme == DashboardTheme.FIREFLY ||
                         theme == DashboardTheme.AURORA_CHORD ||
                         theme == DashboardTheme.PURE_MAP ||
-                        theme == DashboardTheme.GEAR_SHIFT,
+                        theme == DashboardTheme.GEAR_SHIFT ||
+                        theme == DashboardTheme.FREEDOM,
                     theme.isContinuousDynamic
                 )
             }
@@ -139,6 +140,11 @@ class DashCanvasMathTest {
             supportsAllScreens = false
         )
         assertTrue(DashScreenProfile.FIVE_INCH.isCoveredBy(ninebot5Only))
+        assertEquals(44.0, DashScreenProfile.FIVE_INCH.topInset, 0.001)
+        assertEquals(DashRect(0.0, 0.0, 848.0, 44.0), NINEBOT_TOP_BAR)
+        assertEquals(DashRect(642.0, 44.0, 202.0, 216.0), NINEBOT_RIGHT_BOX)
+        assertEquals(DashRect(4.0, 44.0, 202.0, 216.0), NINEBOT_LEFT_NAV_BOX)
+        assertEquals(NINEBOT_RIGHT_BOX, DashScreenProfile.FIVE_INCH.floatingKeepout)
         assertFalse(DashScreenProfile.FOUR_THREE_INCH.isCoveredBy(ninebot5Only))
         assertFalse(DashScreenProfile.CLEAN_FULL_SCREEN.isCoveredBy(ninebot5Only))
         assertFalse(DashScreenProfile.ULTRA_WIDE_SIDE_BAR.isCoveredBy(ninebot5Only))
@@ -476,9 +482,15 @@ class DashCanvasMathTest {
 
     @Test
     fun pluggableNitroEffectDispatchAndActiveMixChannels() {
+        val customNitroThemes = setOf(DashboardTheme.FREEDOM, DashboardTheme.OUT_PROUD)
         for (theme in DashboardTheme.entries) {
-            assertFalse("${theme.rawValue} without nitroEntry must default to built-in Nitro", theme.capabilities.hasCustomNitroEffect)
-            assertFalse(theme.capabilities.nitroOpaqueTakeover)
+            if (theme in customNitroThemes) {
+                assertTrue("${theme.rawValue} declares custom nitroEntry", theme.capabilities.hasCustomNitroEffect)
+                assertEquals(theme.rawValue, theme == DashboardTheme.FREEDOM, theme.capabilities.nitroOpaqueTakeover)
+            } else {
+                assertFalse("${theme.rawValue} without nitroEntry must default to built-in Nitro", theme.capabilities.hasCustomNitroEffect)
+                assertFalse(theme.capabilities.nitroOpaqueTakeover)
+            }
         }
 
         val fx = NitroOverlayFXState()
@@ -523,6 +535,7 @@ class DashCanvasMathTest {
         assertEquals(1.0, fxStatic.activeMix, 1e-6)
         assertEquals(1.0, fxStatic.takeoverMix, 1e-6)
         assertTrue(shouldSkipBaseThemeForNitro(DashboardTheme.CYBER_SPORT, fxStatic))
+        assertTrue(shouldSkipBaseThemeForNitro(DashboardTheme.FREEDOM, fxStatic))
 
         // Verify dispatchGeneratedNitroEffect skips drawing when idle and draws default Nitro when active
         var drawOps = 0
@@ -866,5 +879,130 @@ class DashCanvasMathTest {
         assertEquals(540.0, pClamped.height, 0.001)
         assertEquals(12.0, pClamped.rightInset, 0.001)
         assertEquals(960.0, DashScreenProfile.phoneFullScreen(aspectRatio = Double.NaN).width, 0.001)
+
+        // Native HiDPI backing scale (Issue #117): preserves 540px logical layout while rasterizing up to 1440px
+        assertEquals(1.0, p169.backingScale, 0.0001)
+        assertEquals(960, p169.backingPixelWidth)
+        assertEquals(540, p169.backingPixelHeight)
+        for (castProfile in listOf(
+            DashScreenProfile.FOUR_THREE_INCH,
+            DashScreenProfile.FIVE_INCH,
+            DashScreenProfile.SEVEN_INCH,
+            DashScreenProfile.ZEEHO_SIX_TWO_INCH,
+            DashScreenProfile.ZEEHO_AE3_FIVE_INCH
+        )) {
+            assertEquals(1.0, castProfile.backingScale, 0.0001)
+            assertEquals(castProfile.width.toInt(), castProfile.backingPixelWidth)
+            assertEquals(castProfile.height.toInt(), castProfile.backingPixelHeight)
+        }
+
+        val p1080 = DashScreenProfile.phoneFullScreen(
+            aspectRatio = 2400.0 / 1080.0,
+            targetPixelHeight = 1080.0
+        )
+        assertEquals(1200.0, p1080.width, 0.001)
+        assertEquals(540.0, p1080.height, 0.001)
+        assertEquals(2.0, p1080.backingScale, 0.0001)
+        assertEquals(2400, p1080.backingPixelWidth)
+        assertEquals(1080, p1080.backingPixelHeight)
+
+        val pCapped4K = DashScreenProfile.phoneFullScreen(
+            aspectRatio = 16.0 / 9.0,
+            targetPixelHeight = 2400.0
+        )
+        assertEquals(1440, pCapped4K.backingPixelHeight)
+        assertEquals(2560, pCapped4K.backingPixelWidth)
+
+        assertEquals(1.0, DashScreenProfile.phoneFullScreen(targetPixelHeight = 320.0).backingScale, 0.0001)
+        assertEquals(1.0, DashScreenProfile.phoneFullScreen(targetPixelHeight = Double.NaN).backingScale, 0.0001)
+    }
+
+    @Test
+    fun testCustomWallpaperDrawRectAndGeneratedThemesBackdropContract() {
+        val imageDims = listOf(1600.0 to 900.0, 900.0 to 1600.0, 1000.0 to 1000.0, 480.0 to 272.0)
+        val profiles = listOf(
+            DashScreenProfile.FOUR_THREE_INCH,
+            DashScreenProfile.FIVE_INCH,
+            DashScreenProfile.SEVEN_INCH,
+            DashScreenProfile.ZEEHO_SIX_TWO_INCH,
+            DashScreenProfile.ZEEHO_AE3_FIVE_INCH,
+            DashScreenProfile.phoneFullScreen(aspectRatio = 21.0 / 9.0)
+        )
+        for ((iw, ih) in imageDims) {
+            for (sp in profiles) {
+                val target = DashRect(0.0, 0.0, sp.width, sp.height)
+                for (z in listOf(1.0, 1.75, 4.0)) {
+                    for (ox in listOf(-1.0, 0.0, 1.0)) {
+                        for (oy in listOf(-1.0, 0.0, 1.0)) {
+                            val r = computeWallpaperDrawRect(iw, ih, target, z, ox, oy)
+                            assertTrue(r.minX <= target.minX + 1e-6)
+                            assertTrue(r.minY <= target.minY + 1e-6)
+                            assertTrue(r.maxX >= target.maxX - 1e-6)
+                            assertTrue(r.maxY >= target.maxY - 1e-6)
+                            assertEquals(iw / ih, r.width / r.height, 1e-4)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Verify all 9 opted-in generated Kotlin themes invoke drawCustomWallpaper when hasCustomWallpaper == true
+        // and advance ReactiveThemeState.wallpaperRideMix smoothly between parked (0 km/h) and riding (48 km/h).
+        var customWallpaperCalls = 0
+        val probe = object : DashCanvas {
+            override var screen: DashScreenProfile = DashScreenProfile.FOUR_THREE_INCH
+            override val hasCustomWallpaper: Boolean = true
+            override fun drawCustomWallpaper(rect: DashRect) {
+                customWallpaperCalls += 1
+            }
+            override fun save() {}
+            override fun restore() {}
+            override fun translate(dx: Double, dy: Double) {}
+            override fun scale(sx: Double, sy: Double) {}
+            override fun clipRect(rect: DashRect) {}
+            override fun clipPath(path: DashPath, evenOdd: Boolean) {}
+            override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
+            override fun clipOutKeepouts() {}
+            override fun clipOutNinebotKeepouts() {}
+            override fun setShadow(blur: Double, color: DashColor) {}
+            override fun clearShadow() {}
+            override fun fillRect(rect: DashRect, color: DashColor) {}
+            override fun fillPath(path: DashPath, color: DashColor) {}
+            override fun strokePath(path: DashPath, color: DashColor, lineWidth: Double, cap: DashLineCap, join: DashLineJoin, dash: List<Double>?) {}
+            override fun fillCircle(cx: Double, cy: Double, radius: Double, color: DashColor) {}
+            override fun drawLine(x1: Double, y1: Double, x2: Double, y2: Double, color: DashColor, width: Double, cap: DashLineCap) {}
+            override fun drawArc(cx: Double, cy: Double, radius: Double, startDeg: Double, endDeg: Double, color: DashColor, lineWidth: Double, cap: DashLineCap) {}
+            override fun drawPill(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawSolidCard(rect: DashRect, fill: DashColor, stroke: DashColor, radius: Double) {}
+            override fun drawGlassCard(rect: DashRect) {}
+            override fun fillLinearGradient(rect: DashRect, x1: Double, y1: Double, x2: Double, y2: Double, colors: List<DashColor>, locations: List<Double>?) {}
+            override fun drawRadialGlow(cx: Double, cy: Double, radius: Double, innerColor: DashColor, outerColor: DashColor) {}
+            override fun drawRadialGradient(cx: Double, cy: Double, radius: Double, colors: List<DashColor>, locations: List<Double>) {}
+            override fun drawText(text: String, x: Double, y: Double, size: Double, weight: DashFontWeight, color: DashColor, align: DashTextAlign, monoDigits: Boolean, glowColor: DashColor?, skew: Double, kern: Double, strokeColor: DashColor?, strokeWidthPercent: Double) {}
+            override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {}
+            override fun drawImage(name: String, cx: Double, cy: Double, width: Double, height: Double, anchorX: Double, anchorY: Double, rotationDeg: Double, scaleX: Double, scaleY: Double, alpha: Double, additive: Boolean) {}
+        }
+
+        val optedIn = DashboardTheme.entries.filter { it.capabilities.supportsCustomWallpaper }
+        assertEquals(9, optedIn.size)
+        for (theme in optedIn) {
+            customWallpaperCalls = 0
+            val pfx = PowerFXState()
+            val rfx = ReactiveThemeState()
+            val parked = TelemetrySnapshot(
+                speedKmh = 0.0,
+                timestampMs = 1_760_000_000_000L,
+                wallpaper = com.zyfzsi.ninebotdash.core.telemetry.WallpaperPresentation(
+                    hasWallpaper = true, dimStrength = 0.55, dynamicRidingVeil = true, imageLuminance = 0.6, revision = 1
+                )
+            )
+            dispatchGeneratedTheme(theme, probe, pfx, rfx, parked)
+            assertEquals("Theme ${theme.rawValue} must invoke drawCustomWallpaper once", 1, customWallpaperCalls)
+            assertEquals(0.0, rfx.wallpaperRideMix, 1e-4)
+
+            val riding = parked.copy(speedKmh = 25.0, timestampMs = 1_760_000_000_500L)
+            dispatchGeneratedTheme(theme, probe, pfx, rfx, riding)
+            assertTrue("Riding must increase wallpaperRideMix smoothly", rfx.wallpaperRideMix > 0.5)
+        }
     }
 }

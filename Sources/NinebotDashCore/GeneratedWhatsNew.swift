@@ -11,7 +11,7 @@ public enum WhatsNewCatalog {
         version: "3.0.0",
         releaseKey: "3.0.0",
         title: "版本更新",
-        subtitle: "一次小版本打磨，带来社区主题动效升级和几处实用优化",
+        subtitle: "合并上游 v1.6.8：新增自由高达动态主题、导航语音播报与北向地图，本机里程与电量统计也更准了。",
         authorWorks: [
             WhatsNewAuthorWork(
                 author: "SilenceXSJ",
@@ -35,10 +35,27 @@ public enum WhatsNewCatalog {
             WhatsNewAuthorWork(
                 author: "chang797",
                 authorURL: "https://github.com/chang797",
-                thanks: "非常感谢 chang797 贡献经典黄底机械功率表主题与迈凯伦 720S 赛车仪表！",
+                thanks: "非常感谢 chang797 贡献经典黄底机械功率表与迈凯伦 720S 赛车仪表，还顺手打磨了实车档位显示！",
                 works: [
                     WhatsNewWorkItem(title: "Ferrari Giallo", summary: "金色机械大表盘搭配每 1000 W 进一虚拟挡与阻尼指针，无蓝牙时自动切为加减速 G 值表。", themeID: "studio4580012345"),
                     WhatsNewWorkItem(title: "迈凯伦 720S", summary: "银盘配木瓜橙，中央分体遥测表，实时车速与骑行模式同步显示。", themeID: "papaya720")
+                ]
+            ),
+            WhatsNewAuthorWork(
+                author: "NYK555",
+                authorURL: "https://github.com/NYK555",
+                thanks: "非常感谢 NYK555 为双端高德导航贡献语音播报和北向朝上地图切换，骑行听导航、看地图都顺手多了！",
+                works: [
+                    WhatsNewWorkItem(title: "双端高德导航语音播报", summary: "iOS 和 Android 同步支持高德骑行语音提醒，可调音量与语速，播报时自动压低背景音乐。", themeID: nil),
+                    WhatsNewWorkItem(title: "地图北向朝上 / 车头朝上切换", summary: "导航与巡航都能切到正北朝上，自车箭头随车头方向旋转。", themeID: nil)
+                ]
+            ),
+            WhatsNewAuthorWork(
+                author: "NaCIZil",
+                authorURL: "https://github.com/NaCIZil",
+                thanks: "感谢 NaCIZil 提出把手机直接横屏当大屏仪表的好思路！",
+                works: [
+                    WhatsNewWorkItem(title: "手机全屏横屏仪表模式", summary: "不投屏也能把手机横过来当全屏仪表用，装在车把支架上直接看大号车速、功率和导航。", themeID: nil)
                 ]
             )
         ],
@@ -54,8 +71,13 @@ public enum WhatsNewCatalog {
             WhatsNewFeatureItem(icon: .sparkles, title: "轮胎规格直接选", summary: "外接控制器设置里按 90/90-12 这类规格选轮胎，周长自动算好，不用拿尺子量。"),
             WhatsNewFeatureItem(icon: .sparkles, title: "氮气特效支持主题自定义", summary: "各个主题都可以自带专属氮气特效，没单独声明的主题继续用默认特效。"),
             WhatsNewFeatureItem(icon: .palette, title: "新增「迈凯伦 720S」社区主题", summary: "仪表实时显示车速与骑行模式，胎温按摄氏度标注，橙黑配色很有赛车味。"),
-            WhatsNewFeatureItem(icon: .palette, title: "手机全屏横屏仪表", summary: "手机单独横屏全屏显示仪表，不投屏也能当副屏用，桌面更清爽。")
+            WhatsNewFeatureItem(icon: .palette, title: "手机全屏横屏仪表", summary: "手机单独横屏全屏显示仪表，不投屏也能当副屏用，桌面更清爽。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "新增「自由高达 · X10A」动态主题", summary: "光之翼蓝粉火焰动态壁纸、随档位变色双目、投屏开机自检，配专属「虚空锁定 → 五彩大炮」氮气特效。"),
+            WhatsNewFeatureItem(icon: .sparkles, title: "新增「OUT & PROUD」社区主题", summary: "复古街头风格配色，顺带修了宽电池百分比溢出的排版问题。"),
+            WhatsNewFeatureItem(icon: .navigation, title: "导航语音播报（双端）", summary: "高德骑行导航支持语音提醒，可调音量语速，Android 与 iOS 表现一致。"),
+            WhatsNewFeatureItem(icon: .navigation, title: "地图北向朝上切换", summary: "导航与巡航都能切换北向朝上，习惯固定方向的看地图更直观。"),
+            WhatsNewFeatureItem(icon: .palette, title: "每套主题可设静态壁纸", summary: "给主题配一张自己的静态背景图，带骑行可读性遮罩，不会压住关键读数。")
         ],
-        bugfixSummary: "同步上游 1.6.7.1：修复导航路线偶发横向偏移、小米机型投屏闪退、蓝牙 V2 短探测被拒后不重连、运动主题切换速度源残留惯性，以及轮速/胎温单位判定等若干问题。"
+        bugfixSummary: "同步上游 v1.6.8：修复导航路线偶发横向偏移、小米机型投屏闪退、外部控制器让位导致 OEM 胎压掉线、Android 编码器卡死不自动回退、九号 SN 判定误伤蓝宝等 14 字符保护板名等问题。"
     )
 }

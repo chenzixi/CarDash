@@ -1886,6 +1886,7 @@ private struct SettingsSheet: View {
         case ble
         case bikeLaunchAutomation
         case externalController
+        case customWallpaper
     }
 
     @Environment(\.openURL) private var openURL
@@ -2092,6 +2093,27 @@ private struct SettingsSheet: View {
                     }
                     Toggle(isOn: $controller.weatherAlertEnabled) {
                         SettingsLabel(title: "下雨天气提醒", subtitle: "填了高德 Key 时，每 15 分钟用当前位置查一次高德天气，要下雨时仪表顶部弹提示", icon: "cloud.rain", tint: DS.accent)
+                    }
+                    let activeWallpaperCount = controller.wallpaperThemesWithImage.filter { controller.isCustomWallpaperActive(for: $0) }.count
+                    let wallpaperSubtitle: String = {
+                        if controller.selectedTheme.capabilities.supportsCustomWallpaper {
+                            if controller.isCustomWallpaperActive(for: controller.selectedTheme) {
+                                return "当前「\(controller.selectedTheme.displayName)」已启用壁纸 · 共 \(activeWallpaperCount) 款主题生效"
+                            }
+                            return "为「\(controller.selectedTheme.displayName)」等 9 款暗色主题分别设置静态照片壁纸"
+                        }
+                        if activeWallpaperCount > 0 {
+                            return "已为 \(activeWallpaperCount) 款暗色主题配置壁纸（当前主题使用专属背景）"
+                        }
+                        return "支持为 9 款暗色主题独立配置静态壁纸，带避让框裁切与骑行护读遮罩"
+                    }()
+                    SettingsNavRow(
+                        title: "主题自定义壁纸",
+                        subtitle: wallpaperSubtitle,
+                        icon: "photo.on.rectangle.angled",
+                        tint: activeWallpaperCount > 0 ? DS.green : DS.accent
+                    ) {
+                        navigationPath.append(.customWallpaper)
                     }
                     let nitroRGB = controller.nitroColorPreset.swatchRGB
                     let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
@@ -2396,6 +2418,15 @@ private struct SettingsSheet: View {
                     ExternalControllerSettingsView(
                         controller: controller,
                         embedsInNavigationStack: false,
+                        onDone: popSubpage
+                    )
+                case .customWallpaper:
+                    CustomWallpaperEditorView(
+                        controller: controller,
+                        theme: controller.selectedTheme,
+                        initialScreenProfile: controller.dashboardModel.screenProfile,
+                        embedsInNavigationStack: false,
+                        allowThemeSwitching: true,
                         onDone: popSubpage
                     )
                 }

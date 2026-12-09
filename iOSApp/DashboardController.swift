@@ -74,9 +74,12 @@ private final class RenderPipeline {
     /// Amap-only key used by the rain-alert weather probe, independent of the selected map provider.
     private var weatherKey: String = ""
     private var darkMapBackdropEnabled: Bool = true
+    private var navNorthUpEnabled: Bool = false
     private var navSimpleModeEnabled: Bool = false
     private var weatherAlertEnabled: Bool = true
     private var nitroConfig: NitroBoostConfig = .default
+    private var activeWallpaperTheme: DashboardTheme? = nil
+    private var activeWallpaperPresentation: WallpaperPresentation = WallpaperPresentation()
     private var wasNitroActive: Bool = false
     private var bleSpeedHistory: [Double] = []
     private var lastBLEHistoryAt: Double = 0
@@ -163,6 +166,7 @@ private final class RenderPipeline {
         amapKey: String? = nil,
         weatherAmapKey: String? = nil,
         darkMapBackdropEnabled: Bool? = nil,
+        navNorthUpEnabled: Bool? = nil,
         navSimpleModeEnabled: Bool? = nil,
         weatherAlertEnabled: Bool? = nil,
         nitroConfig: NitroBoostConfig? = nil,
@@ -202,6 +206,7 @@ private final class RenderPipeline {
             if let amapKey { self.amapKey = amapKey }
             if let weatherAmapKey { self.weatherKey = weatherAmapKey }
             if let darkMapBackdropEnabled { self.darkMapBackdropEnabled = darkMapBackdropEnabled }
+            if let navNorthUpEnabled { self.navNorthUpEnabled = navNorthUpEnabled }
             if let navSimpleModeEnabled { self.navSimpleModeEnabled = navSimpleModeEnabled }
             if let weatherAlertEnabled { self.weatherAlertEnabled = weatherAlertEnabled }
             if let nitroConfig { self.nitroConfig = nitroConfig }
@@ -229,6 +234,28 @@ private final class RenderPipeline {
     }
 
     func resetFrameGate() {
+        queue.async { [weak self] in
+            self?.frameGate.reset()
+        }
+    }
+
+    func releaseOversizedBuffers() {
+        queue.async { [weak self] in
+            self?.renderer.releaseOversizedPixelBufferPools()
+        }
+    }
+
+    func setCustomWallpaper(
+        _ image: CGImage?,
+        for theme: DashboardTheme?,
+        config: CustomWallpaperConfig
+    ) {
+        let presentation = config.toPresentation(hasImage: image != nil)
+        renderer.setCustomWallpaper(image, for: theme, config: config)
+        lock.withLock {
+            self.activeWallpaperTheme = (image != nil && theme?.capabilities.supportsCustomWallpaper == true) ? theme : nil
+            self.activeWallpaperPresentation = presentation
+        }
         queue.async { [weak self] in
             self?.frameGate.reset()
         }
@@ -291,11 +318,17 @@ private final class RenderPipeline {
         var curNitroCfg = NitroBoostConfig.default
         var curDemoNitroState = "auto"
         var curPhoneProfile: DashScreenProfile? = nil
+        var curNorthUp = false
+        var curWallpaperTheme: DashboardTheme? = nil
+        var curWallpaperPresentation = WallpaperPresentation()
         let (curTheme, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav, curReclaimSlot) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
             curPhoneProfile = phoneDashboardProfile
+            curNorthUp = navNorthUpEnabled
+            curWallpaperTheme = activeWallpaperTheme
+            curWallpaperPresentation = activeWallpaperPresentation
             return (theme, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled, reclaimOverlaySlot)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
@@ -638,7 +671,8 @@ private final class RenderPipeline {
                 tileAlignment: tileAlign,
                 fixUptime: liveCoord?.fixUptime,
                 simpleMode: effectiveSimpleNav,
-                hasValidCourse: liveCoord?.courseDegrees != nil
+                hasValidCourse: liveCoord?.courseDegrees != nil,
+                northUp: curNorthUp
             )
             if navOut.hudState.status == .arrived {
                 let arrivedDestination = navOut.hudState.destinationName
@@ -657,7 +691,8 @@ private final class RenderPipeline {
                     tileAlignment: fullScreenMap ? tileAlign : nil,
                     fixUptime: liveCoord?.fixUptime,
                     simpleMode: effectiveSimpleNav,
-                    hasValidCourse: liveCoord?.courseDegrees != nil
+                    hasValidCourse: liveCoord?.courseDegrees != nil,
+                    northUp: curNorthUp
                 ).hudState
                 snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
                 lastReportedNavStatus = .idle
@@ -758,6 +793,12 @@ private final class RenderPipeline {
                 hasFix: snap.hasGPSFix,
                 nowUptime: now
             )
+        }
+
+        if curTheme.capabilities.supportsCustomWallpaper && curWallpaperTheme == curTheme {
+            snap.wallpaper = curWallpaperPresentation
+        } else {
+            snap.wallpaper = WallpaperPresentation()
         }
 
         lastSnapshot = snap
@@ -888,9 +929,15 @@ private final class RenderPipeline {
     ) -> TelemetrySnapshot {
         var curTheme: DashboardTheme = .motoSport
         var curDarkMap = true
+        var curNorthUp = false
+        var curWallpaperTheme: DashboardTheme? = nil
+        var curWallpaperPresentation = WallpaperPresentation()
         let (curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curBat, curChg, curBatCfg, curXiaoha, curSimpleNav, curForeground, curStreaming, curWeatherAlert, curAmapKey) = lock.withLock {
             curTheme = theme
             curDarkMap = darkMapBackdropEnabled
+            curNorthUp = navNorthUpEnabled
+            curWallpaperTheme = activeWallpaperTheme
+            curWallpaperPresentation = activeWallpaperPresentation
             return (demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, batteryLevel, isCharging, batterySettings, xiaohaReading, navSimpleModeEnabled, appForeground, streaming, weatherAlertEnabled, amapKey)
         }
         var snap: TelemetrySnapshot
@@ -1033,7 +1080,8 @@ private final class RenderPipeline {
                     tileAlignment: tileAlign,
                     fixUptime: liveCoord?.fixUptime,
                     simpleMode: effectiveSimpleNav,
-                    hasValidCourse: liveCoord?.courseDegrees != nil
+                    hasValidCourse: liveCoord?.courseDegrees != nil,
+                    northUp: curNorthUp
                 )
                 if navOut.hudState.status == .arrived {
                     let arrivedDestination = navOut.hudState.destinationName
@@ -1052,7 +1100,8 @@ private final class RenderPipeline {
                         tileAlignment: fullScreenMap ? tileAlign : nil,
                         fixUptime: liveCoord?.fixUptime,
                         simpleMode: effectiveSimpleNav,
-                        hasValidCourse: liveCoord?.courseDegrees != nil
+                        hasValidCourse: liveCoord?.courseDegrees != nil,
+                        northUp: curNorthUp
                     ).hudState
                     snap.navigation = fullScreenMap ? idleHud : NavigationHUDState(travelMode: travelMode)
                     lastReportedNavStatus = .idle
@@ -1081,6 +1130,12 @@ private final class RenderPipeline {
                 alertSinceSec: demoWeatherSinceSec
             )
         }
+        if curTheme.capabilities.supportsCustomWallpaper && curWallpaperTheme == curTheme {
+            snap.wallpaper = curWallpaperPresentation
+        } else {
+            snap.wallpaper = WallpaperPresentation()
+        }
+
         lastSnapshot = snap
         return snap
     }
@@ -1198,8 +1253,136 @@ final class DashboardController: ObservableObject {
         didSet {
             UserDefaults.standard.set(selectedTheme.rawValue, forKey: "nd_theme")
             pipeline.update(theme: selectedTheme)
+            syncActiveThemeWallpaperToPipeline()
             syncGearPollingModeToBLEClient()
             syncTFTNaviThemeToBLEClient(forceSend: false)
+        }
+    }
+
+    /// Per-theme custom static wallpaper store & published metadata (only the active theme's
+    /// single decoded image is held in the live renderer; others stay on disk until needed).
+    let wallpaperStore = CustomWallpaperStore()
+    @Published private(set) var wallpaperThemesWithImage: Set<DashboardTheme> = []
+    @Published private(set) var wallpaperConfigs: [DashboardTheme: CustomWallpaperConfig] = [:]
+    @Published private(set) var wallpaperChangeCounter: Int = 0
+    private let wallpaperIOQueue = DispatchQueue(label: "NinebotDash.wallpaperIO", qos: .userInitiated)
+    private var wallpaperLoadGeneration: UInt64 = 0
+
+    func wallpaperConfig(for theme: DashboardTheme) -> CustomWallpaperConfig {
+        (wallpaperConfigs[theme] ?? wallpaperStore.config(for: theme)).clamped()
+    }
+
+    func hasCustomWallpaperImage(for theme: DashboardTheme) -> Bool {
+        theme.capabilities.supportsCustomWallpaper && wallpaperThemesWithImage.contains(theme)
+    }
+
+    func isCustomWallpaperActive(for theme: DashboardTheme) -> Bool {
+        hasCustomWallpaperImage(for: theme) && wallpaperConfig(for: theme).isEnabled
+    }
+
+    func loadCustomWallpaperImage(for theme: DashboardTheme) async -> CGImage? {
+        guard theme.capabilities.supportsCustomWallpaper else { return nil }
+        let store = wallpaperStore
+        return await withCheckedContinuation { cont in
+            wallpaperIOQueue.async {
+                cont.resume(returning: store.loadImage(for: theme))
+            }
+        }
+    }
+
+    func importCustomWallpaper(data: Data, for theme: DashboardTheme) async throws -> (CGImage, CustomWallpaperConfig) {
+        let store = wallpaperStore
+        let result: (image: CGImage, config: CustomWallpaperConfig) = try await withCheckedThrowingContinuation { cont in
+            wallpaperIOQueue.async {
+                do {
+                    cont.resume(returning: try store.saveImportedImage(data: data, for: theme))
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+        wallpaperThemesWithImage.insert(theme)
+        wallpaperConfigs[theme] = result.config
+        wallpaperChangeCounter &+= 1
+        if theme == selectedTheme {
+            wallpaperLoadGeneration &+= 1
+            pipeline.setCustomWallpaper(result.image, for: theme, config: result.config)
+        }
+        appendLog("已为「\(theme.displayName)」保存自定义静态壁纸（亮度 \(Int((result.config.imageLuminance * 100.0).rounded()))%）", category: "SYS")
+        return (result.image, result.config)
+    }
+
+    func updateCustomWallpaperConfig(
+        _ config: CustomWallpaperConfig,
+        for theme: DashboardTheme,
+        loadedImage: CGImage? = nil
+    ) {
+        guard theme.capabilities.supportsCustomWallpaper else { return }
+        let prevRev = wallpaperConfigs[theme]?.revision ?? 0
+        var next = config.clamped()
+        next.revision = max(prevRev + 1, next.revision)
+        wallpaperConfigs[theme] = next
+        wallpaperChangeCounter &+= 1
+
+        let store = wallpaperStore
+        wallpaperIOQueue.async {
+            store.updateConfig(next, for: theme)
+        }
+
+        if theme == selectedTheme {
+            if !next.isEnabled || !wallpaperThemesWithImage.contains(theme) {
+                wallpaperLoadGeneration &+= 1
+                pipeline.setCustomWallpaper(nil, for: nil, config: next)
+            } else if let img = loadedImage {
+                wallpaperLoadGeneration &+= 1
+                pipeline.setCustomWallpaper(img, for: theme, config: next)
+            } else {
+                syncActiveThemeWallpaperToPipeline()
+            }
+        }
+    }
+
+    func clearCustomWallpaper(for theme: DashboardTheme) {
+        wallpaperThemesWithImage.remove(theme)
+        wallpaperConfigs.removeValue(forKey: theme)
+        wallpaperChangeCounter &+= 1
+        let store = wallpaperStore
+        wallpaperIOQueue.async {
+            store.clearWallpaper(for: theme)
+        }
+        if theme == selectedTheme {
+            wallpaperLoadGeneration &+= 1
+            pipeline.setCustomWallpaper(nil, for: nil, config: CustomWallpaperConfig(isEnabled: false))
+        }
+        appendLog("已清除「\(theme.displayName)」自定义壁纸，恢复纯黑背景", category: "SYS")
+    }
+
+    private func syncActiveThemeWallpaperToPipeline() {
+        wallpaperLoadGeneration &+= 1
+        let gen = wallpaperLoadGeneration
+        let targetTheme = selectedTheme
+        guard targetTheme.capabilities.supportsCustomWallpaper,
+              wallpaperThemesWithImage.contains(targetTheme) else {
+            pipeline.setCustomWallpaper(nil, for: nil, config: CustomWallpaperConfig(isEnabled: false))
+            return
+        }
+        let cfg = wallpaperConfig(for: targetTheme)
+        guard cfg.isEnabled else {
+            pipeline.setCustomWallpaper(nil, for: nil, config: cfg)
+            return
+        }
+        let store = wallpaperStore
+        wallpaperIOQueue.async { [weak self] in
+            let decoded = store.loadImage(for: targetTheme)
+            Task { @MainActor [weak self] in
+                guard let self, self.wallpaperLoadGeneration == gen, self.selectedTheme == targetTheme else { return }
+                let latestCfg = self.wallpaperConfig(for: targetTheme)
+                if let decoded, latestCfg.isEnabled {
+                    self.pipeline.setCustomWallpaper(decoded, for: targetTheme, config: latestCfg)
+                } else {
+                    self.pipeline.setCustomWallpaper(nil, for: nil, config: latestCfg)
+                }
+            }
         }
     }
 
@@ -1342,6 +1525,16 @@ final class DashboardController: ObservableObject {
     }
 
     @Published private(set) var isPhoneDashboardActive: Bool = false
+    @Published var phoneDashboardHiDPIEnabled: Bool = true {
+        didSet {
+            guard oldValue != phoneDashboardHiDPIEnabled else { return }
+            UserDefaults.standard.set(phoneDashboardHiDPIEnabled, forKey: "nd_phone_dash_hidpi")
+            appendLog(
+                "手机全屏仪表画质切换为：\(phoneDashboardHiDPIEnabled ? "原生高清" : "1x 省电")",
+                category: "SYS"
+            )
+        }
+    }
     private var activePhoneDashboardProfile: DashScreenProfile? = nil
 
     private var effectiveRenderFps: Int {
@@ -1366,8 +1559,9 @@ final class DashboardController: ObservableObject {
                 sensorProvider.start()
                 pipeline.startTimer(fps: effectiveRenderFps)
                 syncIdleTimerDisabled()
+                let qualityTag = resolved.normalizedBackingScale > 1.01 ? "原生高清" : "1x 省电"
                 appendLog(
-                    "进入手机全屏仪表（\(Int(resolved.width))×\(Int(resolved.height))，\(effectiveRenderFps) FPS）",
+                    "进入手机全屏仪表（\(resolved.backingPixelWidth)×\(resolved.backingPixelHeight) · \(qualityTag)，\(effectiveRenderFps) FPS）",
                     category: "SYS"
                 )
             }
@@ -1376,6 +1570,7 @@ final class DashboardController: ObservableObject {
             isPhoneDashboardActive = false
             activePhoneDashboardProfile = nil
             pipeline.update(clearPhoneDashboardProfile: true)
+            pipeline.releaseOversizedBuffers()
             pipeline.startTimer(fps: effectiveRenderFps)
             syncIdleTimerDisabled()
             appendLog("退出手机全屏仪表", category: "SYS")
@@ -1384,8 +1579,20 @@ final class DashboardController: ObservableObject {
 
     func updatePhoneDashboardProfile(_ profile: DashScreenProfile) {
         guard isPhoneDashboardActive, activePhoneDashboardProfile != profile else { return }
+        let prev = activePhoneDashboardProfile
         activePhoneDashboardProfile = profile
         pipeline.update(phoneDashboardProfile: profile)
+        if profile.normalizedBackingScale <= 1.01 {
+            pipeline.releaseOversizedBuffers()
+        }
+        if let prev,
+           (prev.backingPixelWidth != profile.backingPixelWidth || prev.backingPixelHeight != profile.backingPixelHeight) {
+            let qualityTag = profile.normalizedBackingScale > 1.01 ? "原生高清" : "1x 省电"
+            appendLog(
+                "手机全屏仪表分辨率已更新：\(profile.backingPixelWidth)×\(profile.backingPixelHeight)（\(qualityTag)）",
+                category: "SYS"
+            )
+        }
     }
 
     /// Rain alert banner (Amap weather, Spec §5.2). Off = no weather requests at all.
@@ -1569,6 +1776,7 @@ final class DashboardController: ObservableObject {
                 evaluateDashboardWiFiAutoTrigger(reason: "开启自动联动开关")
             } else {
                 pendingAutoCastWiFiKey = nil
+                cancelPendingAutoCastDelay()
             }
         }
     }
@@ -1753,6 +1961,40 @@ final class DashboardController: ObservableObject {
             }
         }
     }
+    @Published var voiceNavEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(voiceNavEnabled, forKey: "nd_voice_nav")
+            voiceNav.isEnabled = voiceNavEnabled
+        }
+    }
+
+    @Published var voiceVolume: Double = 0.8 {
+        didSet {
+            let clamped = max(0.3, min(1.0, voiceVolume))
+            UserDefaults.standard.set(clamped, forKey: "nd_voice_volume")
+            voiceNav.volume = Float(clamped)
+        }
+    }
+
+    @Published var voiceSpeechRate: Double = 0.51 {
+        didSet {
+            let clamped = max(0.42, min(0.60, voiceSpeechRate))
+            UserDefaults.standard.set(clamped, forKey: "nd_voice_rate")
+            voiceNav.rate = Float(clamped)
+        }
+    }
+
+    @Published var voiceDensity: VoiceAnnounceDensity = .standard {
+        didSet {
+            UserDefaults.standard.set(voiceDensity.rawValue, forKey: "nd_voice_density")
+            voiceNav.density = voiceDensity
+        }
+    }
+
+    func playVoiceSample() {
+        voiceNav.playSample()
+    }
+
     @Published var navDarkMapBackdropEnabled: Bool = true {
         didSet {
             UserDefaults.standard.set(navDarkMapBackdropEnabled, forKey: "nd_nav_dark_map")
@@ -1760,6 +2002,14 @@ final class DashboardController: ObservableObject {
             if !navDarkMapBackdropEnabled {
                 tileProcessor.clearCache()
             }
+        }
+    }
+
+    @Published var navNorthUpEnabled: Bool = false {
+        didSet {
+            UserDefaults.standard.set(navNorthUpEnabled, forKey: "nd_nav_north_up")
+            navEngine.setNorthUp(navNorthUpEnabled)
+            pipeline.update(navNorthUpEnabled: navNorthUpEnabled)
         }
     }
     @Published var navSimpleModeEnabled: Bool = false {
@@ -1809,6 +2059,10 @@ final class DashboardController: ObservableObject {
     private let previewServer = HTTPPreviewServer()
     private let sensorProvider = LocationMotionProvider()
     private let keepAlive = BackgroundKeepAlive()
+    /// Turn-by-turn voice coach. Owns the synthesizer, bounded priority queue and the audio
+    /// session hand-off. Default off so navigation never interrupts the rider's music/calls
+    /// until they explicitly enable it.
+    private let voiceNav = VoiceNavigationManager()
     private let logStore = DiagnosticLogStore(maxEntries: 1500)
     private let credentialStore = KeychainCredentialStore()
     private let bleTransport = CoreBluetoothTransport()
@@ -1827,6 +2081,18 @@ final class DashboardController: ObservableObject {
             }
         }
     }
+    private var autoCastDelayTargetKey: String? {
+        didSet {
+            if oldValue != autoCastDelayTargetKey {
+                syncBackgroundPowerState()
+            }
+        }
+    }
+    private var autoCastDelayWorkItem: DispatchWorkItem?
+    private var autoCastDelayEpoch: UInt64 = 0
+    private var autoCastDelayTargetUptime: TimeInterval = -.infinity
+    private var vehicleBootGuard = NinebotVehicleBootGuard()
+    private var lastManualStreamStartUptime: TimeInterval = -.infinity
     private var lastBlockedAutoTriggerLogKey: String?
     private var lastObservedDisStatusRaw: UInt16?
     private var lastObservedVehiclePoweredOn: Bool?
@@ -1864,6 +2130,7 @@ final class DashboardController: ObservableObject {
     deinit {
         wifiMonitor.cancel()
         wifiPollTimer?.invalidate()
+        autoCastDelayWorkItem?.cancel()
         for token in lifecycleObservers {
             NotificationCenter.default.removeObserver(token)
         }
@@ -1939,6 +2206,9 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_weather_alert") != nil {
             weatherAlertEnabled = d.bool(forKey: "nd_weather_alert")
+        }
+        if d.object(forKey: "nd_phone_dash_hidpi") != nil {
+            phoneDashboardHiDPIEnabled = d.bool(forKey: "nd_phone_dash_hidpi")
         }
         if d.object(forKey: "nd_nitro_enabled") != nil {
             nitroEnabled = d.bool(forKey: "nd_nitro_enabled")
@@ -2030,7 +2300,11 @@ final class DashboardController: ObservableObject {
                 ),
                 category: "RIDE"
             )
+            )
         }
+
+        wallpaperThemesWithImage = wallpaperStore.themesWithImage()
+        wallpaperConfigs = wallpaperStore.allConfigs()
 
         let inBackground = UIApplication.shared.applicationState == .background
         isInBackgroundState = inBackground
@@ -2065,6 +2339,7 @@ final class DashboardController: ObservableObject {
         syncTFTNaviThemeToBLEClient(forceSend: false)
         bleClient.setNitroPollingEnabled(nitroEnabled && nitroMode != .algorithmOnly)
         syncGearPollingModeToBLEClient()
+        syncActiveThemeWallpaperToPipeline()
         applyXiaohaScannerConfig()
         startDashboardWiFiMonitor()
         logEnvironmentSnapshot(reason: "应用启动")
@@ -2211,7 +2486,7 @@ final class DashboardController: ObservableObject {
         }
     }
 
-    func startNinebotStreaming() {
+    func startNinebotStreaming(isAutoInitiated: Bool = false) {
         // CarDash 这边手动开始投屏 → 先停掉 CarWithin 那边的 CarPlay 会话（它会抢同一块仪表屏）。
         CarWithinModuleBridge.stopIfRunning()
         refreshLocalIP()
@@ -2220,6 +2495,8 @@ final class DashboardController: ObservableObject {
             appendLog("请先填写有效的仪表 IP 地址（默认 \(dashboardModel.defaultIP)）", category: "NINEBOT")
             return
         }
+        cancelPendingAutoCastDelay()
+        lastManualStreamStartUptime = isAutoInitiated ? -.infinity : ProcessInfo.processInfo.systemUptime
         userManuallyStoppedForWiFiKey = nil
         stoppedByDashboardExitForWiFiKey = nil
         confirmedPowerOffSinceDashboardExit = false
@@ -2269,6 +2546,8 @@ final class DashboardController: ObservableObject {
         }
         lastBlockedAutoTriggerLogKey = nil
         pendingAutoCastWiFiKey = nil
+        cancelPendingAutoCastDelay()
+        lastManualStreamStartUptime = -.infinity
         wasStreamHeartbeatConnected = false
         pipeline.update(streaming: false)
         isStreamingToNinebot = false
@@ -2531,6 +2810,7 @@ final class DashboardController: ObservableObject {
             return
         }
         advancePairingSessionEpoch()
+        cancelPendingAutoCastDelay()
         bleTransport.stopScan()
         bleClient.disconnect()
         bleTransportSwitch.setActiveMode(.pairing)
@@ -2551,6 +2831,7 @@ final class DashboardController: ObservableObject {
             return
         }
         advancePairingSessionEpoch()
+        cancelPendingAutoCastDelay()
         bleTransport.stopScan()
         bleClient.disconnect()
         bleTransportSwitch.setActiveMode(.pairing)
@@ -3263,8 +3544,9 @@ final class DashboardController: ObservableObject {
         smartBMSClient.setBackgroundStandbyMode(bleStandby)
         // Pause Xiaoha when backgrounded without HTTP viewers and without active streaming (or during cold-wait under Power Saving Mode).
         let pauseXiaoha = isInBackgroundState && !hasHTTPClients && (!isStreamingToNinebot || (powerSavingEnabled && !streamerReady))
-        // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi.
-        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil)
+        // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi
+        // or while waiting out the 3s vehicle boot settle window.
+        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil) || (autoCastDelayTargetKey != nil)
         bleTransport.setAppBackgroundState(
             inBackground: isInBackgroundState,
             pauseXiaoha: pauseXiaoha,
@@ -3328,14 +3610,17 @@ final class DashboardController: ObservableObject {
     /// For ambiguous `192.168.1.x` subnets (which can overlap with home routers), waits for BLE vehicle
     /// authentication before launching UDP streaming to avoid false triggers at home.
     func evaluateDashboardWiFiAutoTrigger(reason: String) {
+        let now = ProcessInfo.processInfo.systemUptime
         let detected = LocalNetworkAddress.detectDashboardWiFi(
             wifiIP: LocalNetworkAddress.wifiIPv4(),
             configuredTargetIP: targetIP
         )
         let prevKey = detectedDashboardWiFi?.sessionKey
         detectedDashboardWiFi = detected
+        vehicleBootGuard.observeDashboardLink(sessionKey: detected?.sessionKey, now: now, armSettleIfNew: true)
 
         guard let detected else {
+            cancelPendingAutoCastDelay()
             if let oldKey = prevKey {
                 userManuallyStoppedForWiFiKey = nil
                 stoppedByDashboardExitForWiFiKey = nil
@@ -3352,6 +3637,9 @@ final class DashboardController: ObservableObject {
         }
 
         let key = detected.sessionKey
+        if autoCastDelayTargetKey != nil && autoCastDelayTargetKey != key {
+            cancelPendingAutoCastDelay()
+        }
         if userManuallyStoppedForWiFiKey != nil && userManuallyStoppedForWiFiKey != key {
             userManuallyStoppedForWiFiKey = nil
         }
@@ -3373,6 +3661,7 @@ final class DashboardController: ObservableObject {
         guard hasEverConnectedBLE && autoConnectAndCastOnDashboardWiFi else { return }
         guard !isStreamingToNinebot else { return }
         if userManuallyStoppedForWiFiKey == key || stoppedByDashboardExitForWiFiKey == key {
+            cancelPendingAutoCastDelay()
             if reason == "回到前台" && lastBlockedAutoTriggerLogKey != key {
                 lastBlockedAutoTriggerLogKey = key
                 let blockWhy = userManuallyStoppedForWiFiKey == key
@@ -3388,24 +3677,50 @@ final class DashboardController: ObservableObject {
         guard hasValidBLECredentials else { return }
         if case .keyInvalid = bleState { return }
 
+        if vehicleBootGuard.isConfirmedPoweredOff || bleTelemetry.effectiveVehiclePoweredOn == false {
+            cancelPendingAutoCastDelay()
+            if lastBlockedAutoTriggerLogKey != key {
+                lastBlockedAutoTriggerLogKey = key
+                appendLog("[\(reason)] 检测到仪表 Wi-Fi（en0=\(detected.localIP)），但车辆当前处于关机/锁车状态，等待开机后再自动投屏", category: "NINEBOT")
+            }
+            return
+        }
+
         if NinebotDashboardModel.isKnownDefaultIP(targetIP) && targetIP != detected.gatewayIP {
             targetIP = detected.gatewayIP
             appendLog("检测到仪表 Wi-Fi（en0=\(detected.localIP)），已自动对齐目标 IP -> \(detected.gatewayIP)", category: "NINEBOT")
         }
 
-        if detected.isUnambiguousDashboardSubnet {
+        let bootWaitSec = vehicleBootGuard.remainingDelay(now: now)
+        if detected.isUnambiguousDashboardSubnet || bleState.isConnected {
+            if bootWaitSec > 0.05 {
+                bleClient.deferTFTWrites(for: bootWaitSec, reason: "车机启动缓冲")
+                if !isBLEActive && !bleState.isConnected {
+                    connectBLE(disableDemoImmediately: false)
+                }
+                scheduleDelayedAutoCast(
+                    forKey: key,
+                    targetUptime: vehicleBootGuard.bootReadyAtUptime,
+                    delaySec: bootWaitSec,
+                    reason: reason
+                )
+                return
+            }
+            cancelPendingAutoCastDelay()
             autoTriggeredForWiFiKey = key
             pendingAutoCastWiFiKey = nil
-            appendLog("[\(reason)] 检测到九号仪表专属 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)），自动连蓝牙并开启投屏", category: "NINEBOT")
-            startNinebotStreaming()
-        } else if bleState.isConnected {
-            autoTriggeredForWiFiKey = key
-            pendingAutoCastWiFiKey = nil
-            appendLog("[\(reason)] 检测到仪表 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)）且车辆蓝牙已在线，自动开启投屏", category: "NINEBOT")
-            startNinebotStreaming()
+            if detected.isUnambiguousDashboardSubnet {
+                appendLog("[\(reason)] 检测到九号仪表专属 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)），自动连蓝牙并开启投屏", category: "NINEBOT")
+            } else {
+                appendLog("[\(reason)] 检测到仪表 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)）且车辆蓝牙已在线，自动开启投屏", category: "NINEBOT")
+            }
+            startNinebotStreaming(isAutoInitiated: true)
         } else if pendingAutoCastWiFiKey != key {
             pendingAutoCastWiFiKey = key
             appendLog("[\(reason)] 检测到疑似仪表 Wi-Fi（en0=\(detected.localIP) -> \(detected.gatewayIP)），先自动连接蓝牙确认实车在线后再启动投屏（防家用路由器误触）", category: "NINEBOT")
+            if bootWaitSec > 0.05 {
+                bleClient.deferTFTWrites(for: bootWaitSec, reason: "车机启动缓冲")
+            }
             if !isBLEActive {
                 connectBLE(disableDemoImmediately: false)
             }
@@ -3505,6 +3820,12 @@ final class DashboardController: ObservableObject {
     }
 
     private func setupCallbacks() {
+        AudioSessionCoordinator.shared.onLog = { [weak self] msg in
+            Task { @MainActor in self?.appendLog(msg, category: "NAV") }
+        }
+        voiceNav.onLog = { [weak self] msg in
+            self?.appendLog(msg, category: "NAV")
+        }
         pipeline.onPreviewImage = { [weak self] cg in
             self?.previewStore.image = cg
         }
@@ -3536,9 +3857,17 @@ final class DashboardController: ObservableObject {
                    self.hasEverConnectedBLE,
                    self.bleProjectionTriggerEnabled,
                    self.bleState.isConnected,
+                   self.bleTelemetry.effectiveVehiclePoweredOn != false,
                    case .noAckFallback = self.tftProjectionState {
-                    self.appendLog("仪表 5013 心跳已上线，自动补发一次 0x23:0x71 开屏指令", category: "BLE")
-                    self.bleClient.requestTFTProjectionStart(mode: self.bleProjectionMode, resetDashboardExit: false)
+                    self.appendLog(String(
+                        format: "仪表 5013 心跳已上线，延迟 %.1fs 等待车机稳定后补发 0x23:0x71 开屏指令",
+                        NinebotVehicleBootGuard.defaultSettleDelaySec
+                    ), category: "BLE")
+                    self.bleClient.requestTFTProjectionStart(
+                        mode: self.bleProjectionMode,
+                        resetDashboardExit: false,
+                        delaySec: NinebotVehicleBootGuard.defaultSettleDelaySec
+                    )
                 }
             }
         }
@@ -3665,12 +3994,17 @@ final class DashboardController: ObservableObject {
                        self.userManuallyStoppedForWiFiKey != pendingKey,
                        self.stoppedByDashboardExitForWiFiKey != pendingKey,
                        self.detectedDashboardWiFi?.sessionKey == pendingKey {
-                        self.autoTriggeredForWiFiKey = pendingKey
-                        self.pendingAutoCastWiFiKey = nil
-                        self.appendLog("车辆蓝牙已确认在线，自动启动九号仪表投屏", category: "NINEBOT")
-                        self.startNinebotStreaming()
+                        self.evaluateDashboardWiFiAutoTrigger(reason: "车辆蓝牙已确认在线")
                     } else if self.dashboardModel.brand == .ninebot && self.isStreamingToNinebot && self.hasEverConnectedBLE && self.bleProjectionTriggerEnabled {
-                        self.bleClient.requestTFTProjectionStart(mode: self.bleProjectionMode, resetDashboardExit: false)
+                        if self.bleTelemetry.effectiveVehiclePoweredOn != false {
+                            let now = ProcessInfo.processInfo.systemUptime
+                            let delaySec = self.isRecentManualStreamStart(now: now) ? 0 : NinebotVehicleBootGuard.defaultSettleDelaySec
+                            self.bleClient.requestTFTProjectionStart(
+                                mode: self.bleProjectionMode,
+                                resetDashboardExit: false,
+                                delaySec: delaySec
+                            )
+                        }
                     }
                 } else if !newState.isConnected {
                     self.lastObservedDisStatusRaw = nil
@@ -3679,6 +4013,7 @@ final class DashboardController: ObservableObject {
                         // preserve across transient drops so subsequent OFF->ON auto-cast still triggers.
                         self.lastObservedVehiclePoweredOn = nil
                         self.lastObservedVehicleSN = nil
+                        self.vehicleBootGuard.resetPowerMemory()
                         self.disableDemoOnceBLEConnects = false
                     }
                 }
@@ -3686,6 +4021,7 @@ final class DashboardController: ObservableObject {
                     if let prevSN = self.lastObservedVehicleSN, prevSN != connectedSN {
                         self.lastObservedDisStatusRaw = nil
                         self.lastObservedVehiclePoweredOn = nil
+                        self.vehicleBootGuard.resetPowerMemory()
                     }
                     self.lastObservedVehicleSN = connectedSN
                 }
@@ -3976,6 +4312,7 @@ final class DashboardController: ObservableObject {
         pipeline.onNavigationHUDChanged = { [weak self] hud in
             Task { @MainActor in
                 self?.navHUDState = hud
+                self?.voiceNav.consumeHUD(hud)
             }
         }
         pipeline.onNavigationArrived = { [weak self] destinationName in
@@ -4140,6 +4477,21 @@ final class DashboardController: ObservableObject {
         }
         if d.object(forKey: "nd_nav_dark_map") != nil {
             navDarkMapBackdropEnabled = d.bool(forKey: "nd_nav_dark_map")
+        }
+        if d.object(forKey: "nd_nav_north_up") != nil {
+            navNorthUpEnabled = d.bool(forKey: "nd_nav_north_up")
+        }
+        if d.object(forKey: "nd_voice_nav") != nil {
+            voiceNavEnabled = d.bool(forKey: "nd_voice_nav")
+        }
+        if d.object(forKey: "nd_voice_volume") != nil {
+            voiceVolume = max(0.3, min(1.0, d.double(forKey: "nd_voice_volume")))
+        }
+        if d.object(forKey: "nd_voice_rate") != nil {
+            voiceSpeechRate = max(0.42, min(0.60, d.double(forKey: "nd_voice_rate")))
+        }
+        if let savedDensity = d.string(forKey: "nd_voice_density") {
+            voiceDensity = VoiceAnnounceDensity(rawValue: savedDensity) ?? voiceDensity
         }
         if d.object(forKey: "nd_nav_simple_mode") != nil {
             navSimpleModeEnabled = d.bool(forKey: "nd_nav_simple_mode")
@@ -4497,6 +4849,12 @@ final class DashboardController: ObservableObject {
         navErrorMessage = nil
 
         navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+        voiceNav.setSessionActive(true)
+        voiceNav.beginSession(
+            destination: route.destinationName,
+            totalMeters: route.totalDistanceMeters,
+            isReroute: false
+        )
         recordRecentDestination(poi)
         clearNavigationCandidates()
 
@@ -4585,6 +4943,12 @@ final class DashboardController: ObservableObject {
                       !self.storedAmapKey.isEmpty,
                       !self.isDemoMode else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: false)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(
+                    destination: route.destinationName,
+                    totalMeters: route.totalDistanceMeters,
+                    isReroute: false
+                )
                 recordRecentDestination(poi)
                 isPlanningNavRoute = false
                 navSearchResults = []
@@ -4625,6 +4989,8 @@ final class DashboardController: ObservableObject {
         activeRouteTask = nil
         activeDestinationPOI = nil
         navEngine.stopNavigation()
+        voiceNav.endSession()
+        voiceNav.setSessionActive(false)
         tileProcessor.clearCache()
         pipeline.resetFrameGate()
         navHUDState = NavigationHUDState(travelMode: navTravelMode)
@@ -4646,6 +5012,8 @@ final class DashboardController: ObservableObject {
         activeRouteTask?.cancel()
         activeRouteTask = nil
         activeDestinationPOI = nil
+        voiceNav.announceArrival(destination: destinationName)
+        voiceNav.endSession(keepSpeaking: true)
         tileProcessor.clearCache()
         pipeline.resetFrameGate()
         navHUDState = NavigationHUDState(travelMode: navTravelMode)
@@ -4694,6 +5062,10 @@ final class DashboardController: ObservableObject {
                       !self.isDemoMode,
                       self.navEngine.currentRoute != nil else { return }
                 navEngine.startRoute(route, at: ProcessInfo.processInfo.systemUptime, isReroute: true)
+                voiceNav.setSessionActive(true)
+                voiceNav.beginSession(destination: route.destinationName,
+                                      totalMeters: route.totalDistanceMeters,
+                                      isReroute: true)
                 isReroutingInFlight = false
                 appendLog(String(format: "偏航重算成功：新距离=%.0fm", route.totalDistanceMeters), category: "NAV")
             } catch is CancellationError {
@@ -4746,11 +5118,61 @@ final class DashboardController: ObservableObject {
         }
     }
 
+    private func isRecentManualStreamStart(now: TimeInterval) -> Bool {
+        lastManualStreamStartUptime.isFinite && now >= lastManualStreamStartUptime && (now - lastManualStreamStartUptime) <= 8.0
+    }
+
+    private func cancelPendingAutoCastDelay() {
+        autoCastDelayEpoch &+= 1
+        autoCastDelayWorkItem?.cancel()
+        autoCastDelayWorkItem = nil
+        autoCastDelayTargetKey = nil
+        autoCastDelayTargetUptime = -.infinity
+    }
+
+    private func scheduleDelayedAutoCast(
+        forKey key: String,
+        targetUptime: TimeInterval,
+        delaySec: TimeInterval,
+        reason: String
+    ) {
+        if autoCastDelayWorkItem != nil,
+           autoCastDelayTargetKey == key,
+           autoCastDelayTargetUptime >= targetUptime - 0.05 {
+            return
+        }
+        autoCastDelayEpoch &+= 1
+        let expectedEpoch = autoCastDelayEpoch
+        autoCastDelayWorkItem?.cancel()
+        autoCastDelayTargetKey = key
+        autoCastDelayTargetUptime = targetUptime
+        appendLog(
+            String(format: "[%@] 检测到仪表启动，将在 %.1fs 后自动开启投屏（等待车机完全开机）", reason, delaySec),
+            category: "NINEBOT"
+        )
+        let workItem = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.autoCastDelayEpoch == expectedEpoch, self.autoCastDelayTargetKey == key else { return }
+                self.autoCastDelayWorkItem = nil
+                self.autoCastDelayTargetKey = nil
+                self.autoCastDelayTargetUptime = -.infinity
+                self.evaluateDashboardWiFiAutoTrigger(reason: "车机启动缓冲完成")
+            }
+        }
+        autoCastDelayWorkItem = workItem
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.05, delaySec) + 0.02, execute: workItem)
+    }
+
     private func handleObservedVehiclePowerState(isOn: Bool, triggerReason: String) {
+        let now = ProcessInfo.processInfo.systemUptime
         let prevOn = lastObservedVehiclePoweredOn
         lastObservedVehiclePoweredOn = isOn
-        if !isOn && stoppedByDashboardExitForWiFiKey != nil {
-            confirmedPowerOffSinceDashboardExit = true
+        vehicleBootGuard.observeVehiclePowerState(isOn: isOn, now: now)
+        if !isOn {
+            cancelPendingAutoCastDelay()
+            if stoppedByDashboardExitForWiFiKey != nil {
+                confirmedPowerOffSinceDashboardExit = true
+            }
         }
         if prevOn == false && isOn {
             stoppedByDashboardExitForWiFiKey = nil
@@ -4861,6 +5283,7 @@ final class DashboardController: ObservableObject {
                         self.lastIdle5013Reachable = nil
                         self.autoTriggeredForWiFiKey = nil
                         self.lastBlockedAutoTriggerLogKey = nil
+                        self.vehicleBootGuard.armBootSettle(now: ProcessInfo.processInfo.systemUptime)
                         self.evaluateDashboardWiFiAutoTrigger(reason: "车机 5013 重启上线")
                     }
                 }

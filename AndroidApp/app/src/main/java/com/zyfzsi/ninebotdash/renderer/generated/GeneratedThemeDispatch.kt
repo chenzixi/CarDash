@@ -33,6 +33,7 @@ fun dispatchGeneratedTheme(
         DashboardTheme.AURORA_CHORD -> drawAuroraChordTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.PURE_MAP -> drawPureMapTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.GEAR_SHIFT -> drawGearShiftTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.FREEDOM -> drawFreedomGundamTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.WINDLINE -> drawWindlineTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.ORBITAL_POST -> drawOrbitalPostTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.MOON -> drawMoonTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
@@ -47,6 +48,7 @@ fun dispatchGeneratedTheme(
         DashboardTheme.BIG_FISH -> drawBigFishTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.CLAUDE_NOBLE -> drawClaudeNobleTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
         DashboardTheme.PAPAYA_720 -> drawPapaya720Theme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
+        DashboardTheme.OUT_PROUD -> drawOutProudTheme(canvas = canvas, powerFX = powerFX, reactiveFX = reactiveFX, s = s)
     }
 }
 
@@ -93,6 +95,7 @@ fun dispatchGeneratedNitroEffect(
         DashboardTheme.AURORA_CHORD -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.PURE_MAP -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.GEAR_SHIFT -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
+        DashboardTheme.FREEDOM -> drawFreedomNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.WINDLINE -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.ORBITAL_POST -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.MOON -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
@@ -107,5 +110,6 @@ fun dispatchGeneratedNitroEffect(
         DashboardTheme.BIG_FISH -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.CLAUDE_NOBLE -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
         DashboardTheme.PAPAYA_720 -> drawDefaultNitroEffect(canvas = canvas, ctx = ctx)
+        DashboardTheme.OUT_PROUD -> drawChromaticRush(canvas = canvas, ctx = ctx)
     }
 }

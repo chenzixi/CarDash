@@ -217,7 +217,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val weatherKey: String,
         val nitroActive: Boolean,
         val nitroBucket: Int,
-        val gearKey: String
+        val gearKey: String,
+        val wallpaperKey: String
     )
 
     private var lastSentState: VisualState? = null
@@ -228,6 +229,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
     private var lastNavTransitionUptime: Double = Double.NEGATIVE_INFINITY
     private var lastGearKey: String? = null
     private var lastGearTransitionUptime: Double = Double.NEGATIVE_INFINITY
+    private var lastWallpaperRidingActive: Boolean? = null
+    private var lastWallpaperVeilTransitionUptime: Double = Double.NEGATIVE_INFINITY
 
     fun reset() {
         lastSentState = null
@@ -238,6 +241,8 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         lastNavTransitionUptime = Double.NEGATIVE_INFINITY
         lastGearKey = null
         lastGearTransitionUptime = Double.NEGATIVE_INFINITY
+        lastWallpaperRidingActive = null
+        lastWallpaperVeilTransitionUptime = Double.NEGATIVE_INFINITY
     }
 
     fun shouldSend(
@@ -297,6 +302,31 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val gearHoldWindow = if (theme.capabilities.requiresNinebotBLE) 1.25 else 0.90
         val gearTransitionActive = (uptime - lastGearTransitionUptime) < gearHoldWindow
 
+        val wallpaperActive = theme.capabilities.supportsCustomWallpaper && snapshot.wallpaper.hasWallpaper
+        val currentWallpaperKey = if (wallpaperActive) {
+            val dimPct = (snapshot.wallpaper.dimStrength * 100.0).roundToInt()
+            "${snapshot.wallpaper.revision}|$dimPct|${if (snapshot.wallpaper.dynamicRidingVeil) 1 else 0}"
+        } else {
+            ""
+        }
+        if (wallpaperActive && snapshot.wallpaper.dynamicRidingVeil) {
+            val ridingNow = when {
+                speed >= 3.0 -> true
+                speed <= 1.2 -> false
+                else -> lastWallpaperRidingActive ?: false
+            }
+            val prevRiding = lastWallpaperRidingActive
+            if (prevRiding != null && prevRiding != ridingNow) {
+                lastWallpaperVeilTransitionUptime = uptime
+            }
+            lastWallpaperRidingActive = ridingNow
+        } else {
+            lastWallpaperRidingActive = null
+        }
+        val wallpaperVeilTransitionActive = wallpaperActive &&
+            snapshot.wallpaper.dynamicRidingVeil &&
+            (uptime - lastWallpaperVeilTransitionUptime) < 2.6
+
         val current = VisualState(
             theme = theme,
             isSimulated = snapshot.isSimulated,
@@ -321,13 +351,21 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             navTurnDistBucket = if (navSessionActive) ((snapshot.navigation?.nextTurnDistanceMeters ?: -1.0) / 5.0).roundToInt() else -1,
             navRemDistBucket = if (navSessionActive) ((snapshot.navigation?.remainingDistanceMeters ?: -1.0) / 10.0).roundToInt() else -1,
             navBackdropToken = if (navSessionActive) (snapshot.navigation?.mapBackdropToken ?: 0) else 0,
-            navHeadingBucket = if (navSessionActive) (((snapshot.navigation?.mapHeadingDeg ?: 0.0) / 3.0).roundToInt()) else 0,
+            navHeadingBucket = if (navSessionActive) {
+                val trackHeading = if (snapshot.navigation?.isNorthUp == true) {
+                    snapshot.navigation.riderHeadingDeg
+                } else {
+                    snapshot.navigation?.mapHeadingDeg ?: 0.0
+                }
+                (trackHeading / 3.0).roundToInt()
+            } else 0,
             navRoadKey = if (navSessionActive) "${snapshot.navigation?.nextRoadName.orEmpty()}|${snapshot.navigation?.destinationName.orEmpty()}" else "",
             navSimpleMode = if (navSessionActive) (snapshot.navigation?.simpleMode ?: false) else false,
             weatherKey = "${snapshot.weather.rainAlert}|${snapshot.weather.alertText}",
             nitroActive = nitroActiveNow,
             nitroBucket = if (snapshot.nitro.isEnabled) snapshot.nitro.levelPercent.roundToInt() else -1,
-            gearKey = currentGearKey
+            gearKey = currentGearKey,
+            wallpaperKey = currentWallpaperKey
         )
         // Rain banner fade-in / hold / fade-out must not be throttled to 2 FPS at a standstill.
         val weatherBannerActive = snapshot.weather.bannerActive(snapshot.timestampMs / 1000.0)
@@ -339,6 +377,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             nitroFXActive ||
             navTransitionActive ||
             gearTransitionActive ||
+            wallpaperVeilTransitionActive ||
             redlineActive ||
             maxPowerStrobe ||
             significantG ||

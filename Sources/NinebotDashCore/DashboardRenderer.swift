@@ -39,11 +39,11 @@ public final class DashboardRenderer {
     /// of the heaviest Live2D theme without thrashing, while evicting older themes on switch).
     public static let defaultSpriteCacheByteLimit = 28 * 1024 * 1024
 
-    /// Known Ninebot 5-inch native overlay regions measured on real hardware (848x480).
-    public static let ninebotTopStatusBarZone = CGRect(x: 0, y: 0, width: 848, height: 48)
-    public static let ninebotTopLeftZone = CGRect(x: 0, y: 0, width: 214, height: 48)
-    public static let ninebotTopRightBarZone = CGRect(x: 562, y: 0, width: 286, height: 48)
-    public static let ninebotRightFloatingBox = CGRect(x: 616, y: 48, width: 228, height: 220)
+    /// Known Ninebot 5-inch native overlay regions measured on real hardware (848x480 video centered in 854x480 panel).
+    public static let ninebotTopStatusBarZone = CGRect(x: 0, y: 0, width: 848, height: 44)
+    public static let ninebotTopLeftZone = CGRect(x: 0, y: 0, width: 244, height: 44)
+    public static let ninebotTopRightBarZone = CGRect(x: 590, y: 0, width: 258, height: 44)
+    public static let ninebotRightFloatingBox = CGRect(x: 642, y: 44, width: 202, height: 216)
 
     private struct PoolSizeKey: Hashable {
         let width: Int
@@ -62,6 +62,8 @@ public final class DashboardRenderer {
     private var pixelBufferPools: [PoolSizeKey: CVPixelBufferPool] = [:]
     private let fontCacheLock = NSLock()
     private var fontCache: [FontCacheKey: CTFont] = [:]
+    private var mechaCGFontLoaded: Bool = false
+    private var mechaCGFont: CGFont? = nil
     private let imageCacheLock = NSLock()
     private var imageCache: [String: CachedSprite] = [:]
     private var imageCacheBytes: Int = 0
@@ -69,6 +71,9 @@ public final class DashboardRenderer {
     private var spriteURLIndex: [String: URL]?
     private var missingImages: Set<String> = []
     private var dynamicMapBackdrop: CGImage?
+    private var customWallpaperThemeId: String?
+    private var customWallpaperImage: CGImage?
+    private var customWallpaperConfig: CustomWallpaperConfig = CustomWallpaperConfig()
     private let powerFX = PowerFXState()
     private let reactiveFX = ReactiveThemeState()
     private let nitroFX = NitroOverlayFXState()
@@ -108,8 +113,41 @@ public final class DashboardRenderer {
         }
     }
 
+    /// Thread-safely binds a single active static custom wallpaper for `theme`.
+    /// Only one decoded wallpaper image is retained in memory at a time; binding for a specific
+    /// theme prevents stale-frame flash during theme transitions.
+    public func setCustomWallpaper(
+        _ image: CGImage?,
+        for theme: DashboardTheme?,
+        config: CustomWallpaperConfig = CustomWallpaperConfig()
+    ) {
+        let safeConfig = config.clamped()
+        imageCacheLock.withLock {
+            if let image, let theme, theme.capabilities.supportsCustomWallpaper {
+                customWallpaperThemeId = theme.rawValue
+                customWallpaperImage = image
+                customWallpaperConfig = safeConfig
+            } else {
+                customWallpaperThemeId = nil
+                customWallpaperImage = nil
+                customWallpaperConfig = CustomWallpaperConfig(isEnabled: false)
+            }
+        }
+    }
+
+    /// Releases cached HiDPI pixel buffer pools above `maxPixels` (e.g. when leaving phone full-screen mode)
+    /// while preserving standard casting pools so scooter streaming stays zero-allocation.
+    public func releaseOversizedPixelBufferPools(maxPixels: Int = 1280 * 720) {
+        poolLock.withLock {
+            pixelBufferPools = pixelBufferPools.filter { key, _ in
+                (key.width * key.height) <= maxPixels
+            }
+        }
+    }
+
     /// Renders a telemetry frame into a newly leased 32BGRA CVPixelBuffer matching `screenProfile`.
-    /// Reactive themes draw natively at `screenProfile.width x screenProfile.height` with zero letterboxing;
+    /// Reactive themes draw natively at `screenProfile.width x screenProfile.height` (rasterized at
+    /// `screenProfile.backingPixelWidth x screenProfile.backingPixelHeight` when `backingScale > 1.0`);
     /// unmigrated legacy themes automatically receive a crisp vector AspectFit viewport transform.
     public func renderPixelBuffer(
         snapshot: TelemetrySnapshot,
@@ -117,8 +155,12 @@ public final class DashboardRenderer {
         screenProfile: DashScreenProfile = .fiveInch,
         drawKeepoutGuides: Bool = false
     ) -> CVPixelBuffer? {
-        let renderW = max(64, Int(screenProfile.width.rounded()))
-        let renderH = max(64, Int(screenProfile.height.rounded()))
+        let logicalW = max(64, Int(screenProfile.width.rounded()))
+        let logicalH = max(64, Int(screenProfile.height.rounded()))
+        let renderW = screenProfile.backingPixelWidth
+        let renderH = screenProfile.backingPixelHeight
+        let scaleX = Double(renderW) / max(1.0, screenProfile.width)
+        let scaleY = Double(renderH) / max(1.0, screenProfile.height)
         guard let buffer = leasePixelBuffer(width: renderW, height: renderH) else { return nil }
         CVPixelBufferLockBaseAddress(buffer, [])
         defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
@@ -137,24 +179,46 @@ public final class DashboardRenderer {
             bitmapInfo: bitmapInfo
         ) else { return nil }
 
-        // Flip to top-left origin (0,0 -> renderW,renderH)
+        // Flip to top-left origin and map logical coordinates (0..screenProfile.width x height) to HiDPI backing pixels.
         ctx.translateBy(x: 0, y: CGFloat(renderH))
-        ctx.scaleBy(x: 1, y: -1)
+        ctx.scaleBy(x: CGFloat(scaleX), y: -CGFloat(scaleY))
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldAntialias(true)
         ctx.setAllowsFontSmoothing(true)
         ctx.setShouldSmoothFonts(true)
         ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
-        ctx.fill(CGRect(x: 0, y: 0, width: renderW, height: renderH))
+        ctx.fill(CGRect(x: 0, y: 0, width: screenProfile.width, height: screenProfile.height))
+
+        let boundWallpaper: (image: CGImage, config: CustomWallpaperConfig)? = imageCacheLock.withLock {
+            guard theme.capabilities.supportsCustomWallpaper,
+                  customWallpaperThemeId == theme.rawValue,
+                  customWallpaperConfig.isEnabled,
+                  let img = customWallpaperImage else {
+                return nil
+            }
+            return (img, customWallpaperConfig)
+        }
+
+        var effectiveSnapshot = snapshot
+        if let wp = boundWallpaper {
+            if !effectiveSnapshot.wallpaper.hasWallpaper {
+                effectiveSnapshot.wallpaper = wp.config.toPresentation(hasImage: true)
+            }
+        } else if effectiveSnapshot.wallpaper.hasWallpaper {
+            effectiveSnapshot.wallpaper.hasWallpaper = false
+        }
 
         let canvas = CoreGraphicsDashCanvas(
             ctx: ctx,
             screen: screenProfile,
             colorSpace: colorSpace,
-            fontProvider: self
+            fontProvider: self,
+            shadowScale: CGFloat(min(scaleX, scaleY)),
+            customWallpaperImage: boundWallpaper?.image,
+            customWallpaperConfig: boundWallpaper?.config
         )
 
-        stepNitroOverlayFX(fx: nitroFX, s: snapshot, themeKey: theme.rawValue)
+        stepNitroOverlayFX(fx: nitroFX, s: effectiveSnapshot, themeKey: theme.rawValue)
         let nitroFullyOpaque: Bool
         if let override = nitroEffectOverride {
             nitroFullyOpaque = override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
@@ -163,7 +227,7 @@ public final class DashboardRenderer {
         }
         if !nitroFullyOpaque {
             let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
-            let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (renderW != Self.width || renderH != Self.height)
+            let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
             if needsZeehoViewport {
                 // Render themes in their native 16:9 reference coordinate space (848x480 with 48px top bar
                 // cropped away since ZEEHO 6.2" draws its own native top/bottom bars outside the 1024x480
@@ -173,11 +237,11 @@ public final class DashboardRenderer {
                 let srcH = Double(Self.height)
                 let cropTop = 48.0
                 let activeH = srcH - cropTop
-                let s = min(Double(renderW) / srcW, Double(renderH) / activeH)
+                let s = min(Double(logicalW) / srcW, Double(logicalH) / activeH)
                 let fitW = srcW * s
                 let fitH = activeH * s
-                let dx = (Double(renderW) - fitW) * 0.5
-                let dy = (Double(renderH) - fitH) * 0.5
+                let dx = (Double(logicalW) - fitW) * 0.5
+                let dy = (Double(logicalH) - fitH) * 0.5
                 let virtualProfile = DashScreenProfile(
                     id: screenProfile.id,
                     displayName: screenProfile.displayName,
@@ -199,8 +263,8 @@ public final class DashboardRenderer {
                 let fit = NinebotDashboardModel.aspectFitRect(
                     sourceWidth: Self.width,
                     sourceHeight: Self.height,
-                    targetWidth: renderW,
-                    targetHeight: renderH
+                    targetWidth: logicalW,
+                    targetHeight: logicalH
                 )
                 let s = fit.width / Double(Self.width)
                 canvas.save()
@@ -219,10 +283,10 @@ public final class DashboardRenderer {
                 canvas: canvas,
                 powerFX: powerFX,
                 reactiveFX: reactiveFX,
-                snapshot: snapshot
+                snapshot: effectiveSnapshot
             )
             // Shared rain alert strip on top of every theme (Spec §3.4).
-            drawWeatherAlertBanner(canvas: canvas, s: snapshot)
+            drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
             // Shared external-controller temperature badge (bottom-right, every theme & screen size).
             drawControllerTempBadge(canvas: canvas, s: snapshot, theme: theme)
 
@@ -305,8 +369,9 @@ public final class DashboardRenderer {
     // MARK: - Pool
 
     private static func createPool(width: Int, height: Int) -> CVPixelBufferPool? {
+        let minBuffers = (width * height) > (1280 * 720) ? 2 : 4
         let poolAttrs: [CFString: Any] = [
-            kCVPixelBufferPoolMinimumBufferCountKey: 4
+            kCVPixelBufferPoolMinimumBufferCountKey: minBuffers
         ]
         let bufAttrs: [CFString: Any] = [
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
@@ -364,44 +429,108 @@ public final class DashboardRenderer {
         let sizeTenths: Int
         let weight: DashFontWeight
         let monoDigits: Bool
+        let design: DashFontDesign
     }
 
-    fileprivate func makeFont(size: CGFloat, weight: DashFontWeight, monoDigits: Bool) -> CTFont {
-        let key = FontCacheKey(sizeTenths: Int((size * 10.0).rounded()), weight: weight, monoDigits: monoDigits)
+    private func loadMechaCGFontLocked() -> CGFont? {
+        if mechaCGFontLoaded {
+            return mechaCGFont
+        }
+        mechaCGFontLoaded = true
+        var candidateBundles: [Bundle] = []
+        #if SWIFT_PACKAGE
+        candidateBundles.append(Bundle.module)
+        #endif
+        candidateBundles.append(Bundle.main)
+        candidateBundles.append(Bundle(for: DashboardRenderer.self))
+
+        let fm = FileManager.default
+        var fontURL: URL? = nil
+        for bundle in candidateBundles {
+            if let resRoot = bundle.url(forResource: "Resources", withExtension: nil),
+               let enumerator = fm.enumerator(
+                   at: resRoot,
+                   includingPropertiesForKeys: [.isRegularFileKey],
+                   options: [.skipsHiddenFiles]
+               ) {
+                for case let url as URL in enumerator where url.lastPathComponent == "ChakraPetch-Bold.ttf" {
+                    fontURL = url
+                    break
+                }
+            }
+            if fontURL != nil { break }
+            if let direct = bundle.url(forResource: "ChakraPetch-Bold", withExtension: "ttf") {
+                fontURL = direct
+                break
+            }
+        }
+        if let url = fontURL,
+           let data = try? Data(contentsOf: url),
+           let provider = CGDataProvider(data: data as CFData),
+           let cgFont = CGFont(provider) {
+            mechaCGFont = cgFont
+        }
+        return mechaCGFont
+    }
+
+    fileprivate func makeFont(
+        size: CGFloat,
+        weight: DashFontWeight,
+        monoDigits: Bool,
+        design: DashFontDesign = .standard
+    ) -> CTFont {
+        let key = FontCacheKey(
+            sizeTenths: Int((size * 10.0).rounded()),
+            weight: weight,
+            monoDigits: monoDigits,
+            design: design
+        )
         if let cached = fontCacheLock.withLock({ fontCache[key] }) {
             return cached
         }
         let roundedSize = CGFloat(key.sizeTenths) / 10.0
         let created: CTFont
-        #if canImport(UIKit)
-        let uiWeight: UIFont.Weight
-        switch weight {
-        case .medium: uiWeight = .medium
-        case .semibold: uiWeight = .semibold
-        case .bold: uiWeight = .bold
-        case .heavy: uiWeight = .heavy
+        switch design {
+        case .mecha:
+            let cgFont = fontCacheLock.withLock { loadMechaCGFontLocked() }
+            if let cgFont {
+                created = CTFontCreateWithGraphicsFont(cgFont, roundedSize, nil, nil)
+            } else {
+                created = CTFontCreateWithName("DINCondensed-Bold" as CFString, roundedSize, nil)
+            }
+        case .serifOS:
+            created = CTFontCreateWithName("TimesNewRomanPS-BoldMT" as CFString, roundedSize, nil)
+        case .standard:
+            #if canImport(UIKit)
+            let uiWeight: UIFont.Weight
+            switch weight {
+            case .medium: uiWeight = .medium
+            case .semibold: uiWeight = .semibold
+            case .bold: uiWeight = .bold
+            case .heavy: uiWeight = .heavy
+            }
+            let font = monoDigits
+                ? UIFont.monospacedDigitSystemFont(ofSize: roundedSize, weight: uiWeight)
+                : UIFont.systemFont(ofSize: roundedSize, weight: uiWeight)
+            created = font as CTFont
+            #elseif canImport(AppKit)
+            let nsWeight: NSFont.Weight
+            switch weight {
+            case .medium: nsWeight = .medium
+            case .semibold: nsWeight = .semibold
+            case .bold: nsWeight = .bold
+            case .heavy: nsWeight = .heavy
+            }
+            let font = monoDigits
+                ? NSFont.monospacedDigitSystemFont(ofSize: roundedSize, weight: nsWeight)
+                : NSFont.systemFont(ofSize: roundedSize, weight: nsWeight)
+            created = font as CTFont
+            #else
+            created = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, roundedSize, nil)
+            #endif
         }
-        let font = monoDigits
-            ? UIFont.monospacedDigitSystemFont(ofSize: roundedSize, weight: uiWeight)
-            : UIFont.systemFont(ofSize: roundedSize, weight: uiWeight)
-        created = font as CTFont
-        #elseif canImport(AppKit)
-        let nsWeight: NSFont.Weight
-        switch weight {
-        case .medium: nsWeight = .medium
-        case .semibold: nsWeight = .semibold
-        case .bold: nsWeight = .bold
-        case .heavy: nsWeight = .heavy
-        }
-        let font = monoDigits
-            ? NSFont.monospacedDigitSystemFont(ofSize: roundedSize, weight: nsWeight)
-            : NSFont.systemFont(ofSize: roundedSize, weight: nsWeight)
-        created = font as CTFont
-        #else
-        created = CTFontCreateWithName("HelveticaNeue-Bold" as CFString, roundedSize, nil)
-        #endif
         fontCacheLock.withLock {
-            if fontCache.count > 256 { fontCache.removeAll(keepingCapacity: true) }
+            if fontCache.count > 384 { fontCache.removeAll(keepingCapacity: true) }
             fontCache[key] = created
         }
         return created
@@ -548,6 +677,11 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
     private let ctx: CGContext
     private let colorSpace: CGColorSpace
     private let fontProvider: DashboardRenderer
+    private let shadowScale: CGFloat
+    private let customWallpaperImage: CGImage?
+    private let customWallpaperConfig: CustomWallpaperConfig?
+    private var currentFontDesign: DashFontDesign = .standard
+    private var fontDesignStack: [DashFontDesign] = []
 
     /// 主题已画过的文字/卡片区域，控温徽标等浮层据此避让。
     private(set) var paintedContentRects: [DashRect] = []
@@ -578,15 +712,64 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         paintedContentRects.append(record)
     }
 
-    init(ctx: CGContext, screen: DashScreenProfile, colorSpace: CGColorSpace, fontProvider: DashboardRenderer) {
+    init(
+        ctx: CGContext,
+        screen: DashScreenProfile,
+        colorSpace: CGColorSpace,
+        fontProvider: DashboardRenderer,
+        shadowScale: CGFloat = 1.0,
+        customWallpaperImage: CGImage? = nil,
+        customWallpaperConfig: CustomWallpaperConfig? = nil
+    ) {
         self.ctx = ctx
         self.screen = screen
         self.colorSpace = colorSpace
         self.fontProvider = fontProvider
+        self.shadowScale = max(1.0, shadowScale)
+        self.customWallpaperImage = customWallpaperImage
+        self.customWallpaperConfig = customWallpaperConfig
     }
 
-    func save() { ctx.saveGState() }
-    func restore() { ctx.restoreGState() }
+    var hasCustomWallpaper: Bool {
+        customWallpaperImage != nil && customWallpaperConfig != nil
+    }
+
+    func drawCustomWallpaper(rect: DashRect) {
+        guard let img = customWallpaperImage, let cfg = customWallpaperConfig,
+              rect.width > 0.0, rect.height > 0.0 else { return }
+        let dest = computeWallpaperDrawRect(
+            imageWidth: Double(img.width),
+            imageHeight: Double(img.height),
+            target: rect,
+            zoom: cfg.zoom,
+            offsetX: cfg.offsetX,
+            offsetY: cfg.offsetY
+        )
+        ctx.saveGState()
+        ctx.clip(to: cgRect(rect))
+        ctx.interpolationQuality = .high
+        // Flip local Y inside the flipped top-left-origin CGContext so CGImage draws right-side-up.
+        ctx.translateBy(x: CGFloat(dest.x), y: CGFloat(dest.y + dest.height))
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: CGFloat(dest.width), height: CGFloat(dest.height)))
+        ctx.restoreGState()
+    }
+
+    func save() {
+        ctx.saveGState()
+        fontDesignStack.append(currentFontDesign)
+    }
+
+    func restore() {
+        ctx.restoreGState()
+        if let prev = fontDesignStack.popLast() {
+            currentFontDesign = prev
+        }
+    }
+
+    func setFontDesign(design: DashFontDesign) {
+        currentFontDesign = design
+    }
 
     func translate(dx: Double, dy: Double) {
         ctx.translateBy(x: CGFloat(dx), y: CGFloat(dy))
@@ -643,8 +826,12 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         clipOutKeepouts()
     }
 
+    private func scaledShadowBlur(_ logicalBlur: CGFloat) -> CGFloat {
+        min(42.0, logicalBlur * shadowScale)
+    }
+
     func setShadow(blur: Double, color: DashColor) {
-        ctx.setShadow(offset: .zero, blur: CGFloat(blur), color: cgColor(color))
+        ctx.setShadow(offset: .zero, blur: scaledShadowBlur(CGFloat(blur)), color: cgColor(color))
     }
 
     func clearShadow() {
@@ -800,7 +987,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         strokeColor: DashColor?,
         strokeWidthPercent: Double
     ) {
-        let font = fontProvider.makeFont(size: CGFloat(size), weight: weight, monoDigits: monoDigits)
+        let font = fontProvider.makeFont(size: CGFloat(size), weight: weight, monoDigits: monoDigits, design: currentFontDesign)
         var attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): cgColor(color)
@@ -838,7 +1025,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 
         ctx.saveGState()
         if let glowColor {
-            ctx.setShadow(offset: .zero, blur: kern != 0.0 ? 12 : 14, color: cgColor(glowColor))
+            ctx.setShadow(offset: .zero, blur: scaledShadowBlur(kern != 0.0 ? 12 : 14), color: cgColor(glowColor))
         }
         ctx.textMatrix = CGAffineTransform(a: 1, b: 0, c: CGFloat(skew), d: -1, tx: 0, ty: 0)
         ctx.textPosition = CGPoint(x: drawX, y: baselineY)
@@ -858,7 +1045,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         kern: Double,
         horizontal: Bool
     ) {
-        let font = fontProvider.makeFont(size: CGFloat(size), weight: .heavy, monoDigits: true)
+        let font = fontProvider.makeFont(size: CGFloat(size), weight: .heavy, monoDigits: true, design: currentFontDesign)
         let fallbackColor = colors.last ?? rgba(255.0, 255.0, 255.0)
         var attrs: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
@@ -884,7 +1071,7 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 
         // Glow pass
         ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: size > 60.0 ? 26 : 12, color: cgColor(glowColor))
+        ctx.setShadow(offset: .zero, blur: scaledShadowBlur(size > 60.0 ? 26 : 12), color: cgColor(glowColor))
         ctx.textMatrix = matrix
         ctx.textPosition = CGPoint(x: x0, y: baseline)
         CTLineDraw(line, ctx)

@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
@@ -112,6 +113,7 @@ import com.zyfzsi.ninebotdash.core.navigation.NavigationMapPoint
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.navigation.NavigationTravelMode
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
+import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.DemoRideSimulator
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -122,6 +124,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
+import com.zyfzsi.ninebotdash.storage.AndroidCustomWallpaperStore
 import java.util.Calendar
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -352,9 +355,14 @@ fun ThemeGalleryPage(
     selectedTheme: DashboardTheme,
     favoriteThemes: Set<DashboardTheme>,
     currentDashboardModel: NinebotDashboardModel,
+    wallpaperStore: AndroidCustomWallpaperStore,
+    wallpaperThemesWithImage: Set<DashboardTheme>,
+    wallpaperConfigs: Map<DashboardTheme, CustomWallpaperConfig>,
+    wallpaperChangeCounter: Int,
     isActiveTab: Boolean = true,
     onApplyTheme: (DashboardTheme) -> Unit,
     onToggleFavorite: (DashboardTheme) -> Unit,
+    onEditWallpaper: (DashboardTheme, DashScreenProfile) -> Unit,
     onOpenUrl: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -371,6 +379,37 @@ fun ThemeGalleryPage(
     val simulator = remember { DemoRideSimulator() }
     val thumbCache = SharedGalleryThumbCache
     var thumbCacheTick by remember { mutableIntStateOf(0) }
+    var lastThumbWallpaperCounter by remember { mutableIntStateOf(wallpaperChangeCounter) }
+    var boundLiveWallpaperKey by remember { mutableStateOf("") }
+
+    fun bindWallpaperLocked(
+        renderer: AndroidDashboardRenderer,
+        theme: DashboardTheme,
+        trackLiveCache: Boolean
+    ) {
+        if (!theme.capabilities.supportsCustomWallpaper || !wallpaperStore.hasImage(theme)) {
+            if (!trackLiveCache || boundLiveWallpaperKey.isNotEmpty()) {
+                renderer.setCustomWallpaper(null, null)
+                if (trackLiveCache) boundLiveWallpaperKey = ""
+            }
+            return
+        }
+        val cfg = wallpaperStore.configFor(theme)
+        if (!cfg.isEnabled) {
+            if (!trackLiveCache || boundLiveWallpaperKey.isNotEmpty()) {
+                renderer.setCustomWallpaper(null, null)
+                if (trackLiveCache) boundLiveWallpaperKey = ""
+            }
+            return
+        }
+        val key = "${theme.rawValue}|${cfg.revision}"
+        if (trackLiveCache && boundLiveWallpaperKey == key) return
+        val bmp = wallpaperStore.loadBitmap(theme)
+        renderer.setCustomWallpaper(bmp, theme, cfg)
+        if (trackLiveCache) {
+            boundLiveWallpaperKey = if (bmp != null) key else ""
+        }
+    }
 
     var inspectedTheme by remember { mutableStateOf(selectedTheme) }
     var selectedCategory by remember { mutableStateOf(GalleryCategory.ALL) }
@@ -404,9 +443,24 @@ fun ThemeGalleryPage(
         }
     }
 
+    // Invalidate thumbnails of wallpaper-capable themes whenever wallpaper config/image changes.
+    LaunchedEffect(wallpaperChangeCounter) {
+        if (wallpaperChangeCounter != lastThumbWallpaperCounter) {
+            lastThumbWallpaperCounter = wallpaperChangeCounter
+            val snapshot = thumbCache.snapshot()
+            for (k in snapshot.keys) {
+                if (k.theme.capabilities.supportsCustomWallpaper) {
+                    thumbCache.remove(k)
+                }
+            }
+            boundLiveWallpaperKey = ""
+            thumbCacheTick++
+        }
+    }
+
     // Live / static pinned preview renderer (strictly paused whenever tab is hidden or app paused).
     val shouldAnimate = isActiveTab && isSimulatingRide && isResumed
-    LaunchedEffect(inspectedTheme, previewScenario, previewScreen, showKeepoutGuides, shouldAnimate, isActiveTab) {
+    LaunchedEffect(inspectedTheme, previewScenario, previewScreen, showKeepoutGuides, shouldAnimate, isActiveTab, wallpaperChangeCounter) {
         if (!isActiveTab) return@LaunchedEffect
         if (shouldAnimate) {
             var lastNs = System.nanoTime()
@@ -416,6 +470,7 @@ fun ThemeGalleryPage(
                 lastNs = nowNs
                 val rendered = withContext(Dispatchers.Default) {
                     liveMutex.withLock {
+                        bindWallpaperLocked(liveRenderer, inspectedTheme, trackLiveCache = true)
                         val snap = previewScenario.makeSimulatedSnapshot(simulator, dt)
                         liveRenderer.renderStandaloneBitmap(
                             snapshot = snap,
@@ -432,6 +487,7 @@ fun ThemeGalleryPage(
             val snap = previewScenario.makeStaticSnapshot()
             val rendered = withContext(Dispatchers.Default) {
                 liveMutex.withLock {
+                    bindWallpaperLocked(liveRenderer, inspectedTheme, trackLiveCache = true)
                     liveRenderer.renderStandaloneBitmap(
                         snapshot = snap,
                         theme = inspectedTheme,
@@ -445,7 +501,7 @@ fun ThemeGalleryPage(
     }
 
     // Half-resolution RGB_565 static thumbnail warmer (~200 KB/theme, never re-runs during ride simulation).
-    LaunchedEffect(previewScreen, previewScenario, isActiveTab) {
+    LaunchedEffect(previewScreen, previewScenario, isActiveTab, wallpaperChangeCounter) {
         if (!isActiveTab) return@LaunchedEffect
         val screen = previewScreen
         val scenario = previewScenario
@@ -464,12 +520,14 @@ fun ThemeGalleryPage(
             if (thumbCache.get(key) != null) continue
             val bmp = withContext(Dispatchers.Default) {
                 thumbMutex.withLock {
+                    bindWallpaperLocked(thumbRenderer, theme, trackLiveCache = false)
                     val full = thumbRenderer.renderFrame(
                         snapshot = refSnap,
                         theme = theme,
                         screenProfile = profile,
                         drawKeepoutGuides = false
                     )
+                    thumbRenderer.setCustomWallpaper(null, null)
                     val scaled = Bitmap.createScaledBitmap(full, thumbW, thumbH, true)
                     val compact = scaled.copy(Bitmap.Config.RGB_565, false)
                     if (scaled !== full && scaled !== compact) {
@@ -554,6 +612,9 @@ fun ThemeGalleryPage(
             val isWide = maxWidth >= 600.dp && maxWidth > maxHeight
             val availableHeight = maxHeight
 
+            val inspectedHasWallpaper = inspectedTheme.capabilities.supportsCustomWallpaper && inspectedTheme in wallpaperThemesWithImage
+            val inspectedWallpaperActive = inspectedHasWallpaper && (wallpaperConfigs[inspectedTheme]?.isEnabled != false)
+
             val previewStage: @Composable (Dp) -> Unit = { maxPreviewHeight ->
                 GalleryPreviewStage(
                     bitmap = previewBitmap,
@@ -562,6 +623,9 @@ fun ThemeGalleryPage(
                     theme = inspectedTheme,
                     isActive = inspectedTheme == selectedTheme,
                     isFavorite = inspectedTheme in favoriteThemes,
+                    hasCustomWallpaper = inspectedHasWallpaper,
+                    isCustomWallpaperActive = inspectedWallpaperActive,
+                    onEditWallpaper = { onEditWallpaper(inspectedTheme, previewScreen.profile) },
                     onToggleFavorite = { toggleFavorite(inspectedTheme) },
                     onShowDetails = { showDetailSheet = true },
                     isSimulatingRide = isSimulatingRide,
@@ -726,6 +790,9 @@ private fun GalleryPreviewStage(
     theme: DashboardTheme,
     isActive: Boolean,
     isFavorite: Boolean,
+    hasCustomWallpaper: Boolean,
+    isCustomWallpaperActive: Boolean,
+    onEditWallpaper: () -> Unit,
     onToggleFavorite: () -> Unit,
     onShowDetails: () -> Unit,
     isSimulatingRide: Boolean,
@@ -941,6 +1008,54 @@ private fun GalleryPreviewStage(
                     isCovered = isScreenCovered,
                     onSelect = onSelectScreen
                 )
+            }
+
+            if (theme.capabilities.supportsCustomWallpaper) {
+                val accent = if (isCustomWallpaperActive) DashColors.Green else DashColors.Cyan
+                val label = when {
+                    isCustomWallpaperActive -> "已设置专属壁纸 · 调整构图与护读"
+                    hasCustomWallpaper -> "专属壁纸已暂停 · 点击管理"
+                    else -> "自定义「${theme.displayName}」静态壁纸"
+                }
+                Surface(
+                    color = accent.copy(alpha = 0.13f),
+                    shape = DashShapes.Small,
+                    border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(DashShapes.Small)
+                        .clickable(onClick = onEditWallpaper)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.Image,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            label,
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = accent.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -1394,6 +1509,9 @@ private fun ThemeDetailBottomSheet(
                     }
                     if (theme.isContinuousDynamic) {
                         Pill("常驻动效", DashColors.Purple)
+                    }
+                    if (theme.capabilities.supportsCustomWallpaper) {
+                        Pill("支持自定义壁纸", DashColors.Green)
                     }
                     if (theme.capabilities.hasCustomNitroEffect) {
                         Pill("专属氮气特效", DashColors.Purple)
