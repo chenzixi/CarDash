@@ -2300,7 +2300,6 @@ final class DashboardController: ObservableObject {
                 ),
                 category: "RIDE"
             )
-            )
         }
 
         wallpaperThemesWithImage = wallpaperStore.themesWithImage()
