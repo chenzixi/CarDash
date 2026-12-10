@@ -336,8 +336,8 @@ private final class RenderPipeline {
         var curNorthUp = false
         var curWallpaperThemeId: String? = nil
         var curWallpaperPresentation = WallpaperPresentation()
-        var curSelection: ThemeSelection = .builtin(.cyberSport)
-        let (curThemeDesc, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav, curReclaimSlot) = lock.withLock {
+        var curSelection: ThemeSelection = .builtin(.cyberSport)
+        let (curThemeDesc, curModel, curDemo, curDemoNav, curDemoTire, curRangeMode, curPreferBLE, curCtrlCfg, curBmsCfg, curMaxScale, curStreaming, curAntiPreempt, curForeground, curTarget, curBat, curChg, curBatCfg, curXiaoha, curAmapKey, curDarkMap, curSimpleNav, curReclaimSlot) = lock.withLock {
             curWeatherAlert = weatherAlertEnabled
             curNitroCfg = nitroConfig
             curDemoNitroState = demoNitroState
@@ -345,8 +345,8 @@ private final class RenderPipeline {
             curNorthUp = navNorthUpEnabled
             curWallpaperThemeId = activeWallpaperThemeId
             curWallpaperPresentation = activeWallpaperPresentation
-            curSelection = themeSelection
-            return (themeDescriptor, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled, reclaimOverlaySlot)
+            curSelection = themeSelection
+            return (themeDescriptor, dashboardModel, demoMode, demoNavigationEnabled, demoTirePressureEnabled, ninebotRangeMode, preferBLE, controllerConfig, bmsConfig, maxScaleKmh, streaming, antiPreemptKeepalive, appForeground, targetIP, batteryLevel, isCharging, batterySettings, xiaohaReading, amapKey, darkMapBackdropEnabled, navSimpleModeEnabled, reclaimOverlaySlot)
         }
         let hasHTTPStream = previewServer.hasActiveStreamClients
         let streamerReady = curStreaming && streamer.acceptsVideoFrames
@@ -795,24 +795,24 @@ private final class RenderPipeline {
             }
         }
 
-        // 单次骑行记录 + GPS 速度校准：1 Hz 采样，全部在渲染队列完成，不碰 UI。
-        if !curDemo, let rideService, now - lastRideIngestUptime >= 0.95 {
-            lastRideIngestUptime = now
-            let coord = sensorProvider.latestCoordinate
-            let lead = sensorProvider.controllerLeadDiagnostics(windowSec: 0.35, nowUptime: now)
-            rideService.ingest(
-                snapshot: rawSnap,
-                bms: freshBMSForRide(config: curBmsCfg, now: now),
-                gpsKmh: max(0, lead.rawGpsSpeedKmh),
-                gpsAccuracy: coord?.accuracyMeters ?? -1,
-                latitude: coord?.latitude,
-                longitude: coord?.longitude,
-                hasFix: snap.hasGPSFix,
-                nowUptime: now
-            )
-        }
-
-        if curThemeDesc.capabilities.supportsCustomWallpaper && curWallpaperThemeId == curThemeDesc.id {
+        // 单次骑行记录 + GPS 速度校准：1 Hz 采样，全部在渲染队列完成，不碰 UI。
+        if !curDemo, let rideService, now - lastRideIngestUptime >= 0.95 {
+            lastRideIngestUptime = now
+            let coord = sensorProvider.latestCoordinate
+            let lead = sensorProvider.controllerLeadDiagnostics(windowSec: 0.35, nowUptime: now)
+            rideService.ingest(
+                snapshot: rawSnap,
+                bms: freshBMSForRide(config: curBmsCfg, now: now),
+                gpsKmh: max(0, lead.rawGpsSpeedKmh),
+                gpsAccuracy: coord?.accuracyMeters ?? -1,
+                latitude: coord?.latitude,
+                longitude: coord?.longitude,
+                hasFix: snap.hasGPSFix,
+                nowUptime: now
+            )
+        }
+
+        if curThemeDesc.capabilities.supportsCustomWallpaper && curWallpaperThemeId == curThemeDesc.id {
             snap.wallpaper = curWallpaperPresentation
         } else {
             snap.wallpaper = WallpaperPresentation()
@@ -844,8 +844,8 @@ private final class RenderPipeline {
                 : curModel.screenProfile
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
-                selection: curSelection,
-                screenProfile: activeProfile.reclaimingNativeOverlaySlot(curReclaimSlot)
+                selection: curSelection,
+                screenProfile: activeProfile.reclaimingNativeOverlaySlot(curReclaimSlot)
             ) else { return }
             if shouldSendNinebot {
                 streamer.submitFrame(pb)
@@ -887,8 +887,10 @@ private final class RenderPipeline {
     func renderOnDemandJPEG() -> Data? {
         queue.sync {
             let now = ProcessInfo.processInfo.systemUptime
-            let (curSelection, curModel, curStreaming, curPhoneProfile) = lock.withLock {
-                (themeSelection, dashboardModel, streaming, phoneDashboardProfile)
+            var curSelection: ThemeSelection = .builtin(.cyberSport)
+            let (curModel, curStreaming, curPhoneProfile, curReclaimSlot) = lock.withLock {
+                curSelection = themeSelection
+                return (dashboardModel, streaming, phoneDashboardProfile, reclaimOverlaySlot)
             }
             let stats = streamer.stats
             let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
@@ -897,8 +899,8 @@ private final class RenderPipeline {
                 : curModel.screenProfile
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
-                selection: curSelection,
-                screenProfile: activeProfile.reclaimingNativeOverlaySlot(curReclaimSlot)
+                selection: curSelection,
+                screenProfile: activeProfile.reclaimingNativeOverlaySlot(curReclaimSlot)
             ),
                   let cg = renderer.makeCGImage(from: pb),
                   let jpg = renderer.encodeJPEG(from: cg, quality: 0.78) else {
@@ -4211,9 +4213,9 @@ final class DashboardController: ObservableObject {
             ("外接控制器", ctrlMeta),
             ("蓝牙 BMS / 计量模块", bmsMeta),
             ("BLE 0x23:0x71 开屏", "开关=\(bleProjectionTriggerEnabled ? "开(\(bleProjectionMode.shortName))" : "关") | 状态=\(tftProjectionState.statusText) | 探活应答=\(bleClient.tftProjectionStats.keepaliveRepliesSent) 次 | 退屏ACK=\(bleClient.tftProjectionStats.exitAcksSent) 次 | 仪表WiFi自动联动=\(autoConnectAndCastOnDashboardWiFi ? "开" : "关")"),
-            ("TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
-            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah | 满电续航=\(String(format: "%.0f", bmsConfig.fullRangeKm))km | BMS能量积分=\(batterySettings.preferIntegratedSOC ? "开" : "关")"),
-            ("主题与模式", "\(activeThemeDescriptor.displayName) (\(activeThemeDescriptor.id)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
+            ("TFT字体颜色", "模式=\(bleTFTNaviThemeMode.shortName) | 当前目标=\(effectiveTFTNaviThemeAppearance?.displayName ?? "不控制") | 已提交=\(bleClient.tftNaviThemeStats.sentCount) 次 | 最近=\(bleClient.tftNaviThemeStats.lastEventSummary ?? "无")"),
+            ("电量来源与电压", "\(resolvedBattery.summaryText) | 电压寄存器=\(bleTelemetry.activeVoltageSourceDesc ?? String(format: "0x%02X:0x%02X", vehicleProfile.voltageReg.board, vehicleProfile.voltageReg.register)) | 小哈=\(batterySettings.xiaohaEnabled ? "开" : "关") | 容量=\(Int(batterySettings.batteryCapacityAh))Ah | 满电续航=\(String(format: "%.0f", bmsConfig.fullRangeKm))km | BMS能量积分=\(batterySettings.preferIntegratedSOC ? "开" : "关")"),
+            ("主题与模式", "\(activeThemeDescriptor.displayName) (\(activeThemeDescriptor.id)) · 模拟骑行=\(isDemoMode) · BLE优先=\(preferBLETelemetry) · IMU融合=\(imuFusionEnabled) · 省电模式=\(powerSavingEnabled ? "开" : "关") · 帧率=\(targetFps) FPS"),
             ("HTTP 预览", isPreviewServerRunning ? "http://\(localIP):\(activeHttpPort)" : "已关闭")
         ]
     }

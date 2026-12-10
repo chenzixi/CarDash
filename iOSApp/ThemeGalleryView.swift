@@ -444,8 +444,8 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
             let snap = cfg.scenario.makeSimulatedSnapshot(using: self.simulator, dt: dt)
             guard let pb = self.liveRenderer.renderPixelBuffer(
                 snapshot: snap,
-                selection: cfg.selection,
-                screenProfile: cfg.screen.profile.reclaimingNativeOverlaySlot(Self.reclaimsOverlaySlot),
+                selection: cfg.selection,
+                screenProfile: cfg.screen.profile.reclaimingNativeOverlaySlot(Self.reclaimsOverlaySlot),
                 drawKeepoutGuides: cfg.keepout
             ), let cg = self.liveRenderer.makeCGImage(from: pb) else {
                 return
