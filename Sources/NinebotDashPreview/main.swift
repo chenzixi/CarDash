@@ -13,10 +13,10 @@ import VideoToolbox
 
 /// macOS CLI preview, self-test, icon generator, and direct-stream utility for NinebotDash.
 /// Usage:
-///   NinebotDashPreview [--port 9888] [--theme cyber|track|daylight|motosport|hyper|blade|kinetik|cockpit|navhud|warp|apex] [--fps 25] [--target 192.168.1.1]
+///   NinebotDashPreview [--port 9888] [--theme cyber|...] [--hot-theme /path/to/dir_or_zip] [--fps 25] [--target 192.168.1.1]
 ///   NinebotDashPreview --self-test
 ///   NinebotDashPreview --dump-dir /path/to/dir [--keepout-overlay]
-///   NinebotDashPreview --dump-states /path/to/dir [--theme motosport] [--keepout-overlay]
+///   NinebotDashPreview --dump-states /path/to/dir [--theme motosport | --hot-theme /path/to/dir_or_zip] [--keepout-overlay]
 ///   NinebotDashPreview --dump-screens /path/to/dir [--theme navhud] [--keepout-overlay]
 ///   NinebotDashPreview --dump-review /path/to/dir [--theme motosport|all|id1,id2]
 ///   NinebotDashPreview --make-icon /path/to/AppIcon.png
@@ -143,8 +143,49 @@ private func generateAppIconPNG(to path: String) throws {
     }
 }
 
+private func loadHotThemeForCLI(path: String, store: HotThemeStore) throws -> InstalledHotTheme {
+    let expanded = (path as NSString).expandingTildeInPath
+    let url = URL(fileURLWithPath: expanded)
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+        throw NSError(domain: "NinebotDashPreview", code: 404, userInfo: [NSLocalizedDescriptionKey: "找不到热加载主题路径：\(expanded)"])
+    }
+    if isDir.boolValue {
+        return try store.installFromDirectory(url, ownerSlug: "local")
+    } else {
+        let data = try Data(contentsOf: url)
+        return try store.installFromZipData(data, sourceKind: .zip, sourceURL: url.lastPathComponent, ownerSlug: "local")
+    }
+}
+
+private func computeRecursiveMaxMtime(path: String) -> TimeInterval {
+    let expanded = (path as NSString).expandingTildeInPath
+    let fm = FileManager.default
+    var isDir: ObjCBool = false
+    guard fm.fileExists(atPath: expanded, isDirectory: &isDir) else { return 0 }
+    if !isDir.boolValue {
+        let attrs = try? fm.attributesOfItem(atPath: expanded)
+        return (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+    }
+    var maxT: TimeInterval = 0
+    if let enumerator = fm.enumerator(atPath: expanded) {
+        while let rel = enumerator.nextObject() as? String {
+            if rel.hasPrefix(".git") || rel.contains("/.git") { continue }
+            let full = (expanded as NSString).appendingPathComponent(rel)
+            if let attrs = try? fm.attributesOfItem(atPath: full),
+               let m = (attrs[.modificationDate] as? Date)?.timeIntervalSince1970,
+               m > maxT {
+                maxT = m
+            }
+        }
+    }
+    return maxT
+}
+
 final class PreviewRunner {
-    let renderer = DashboardRenderer()
+    let renderer: DashboardRenderer
+    let hotThemeStore: HotThemeStore?
+    let hotThemeWatchPath: String?
     let simulator = DemoRideSimulator()
     let displayAnimator = DisplayTelemetryAnimator()
     let nitroEngine = NitroBoostEngine()
@@ -158,7 +199,7 @@ final class PreviewRunner {
     let dashboardModel: NinebotDashboardModel
 
     private let lock = NSLock()
-    private var activeTheme: DashboardTheme
+    private var activeSelection: ThemeSelection
     private var activeScreen: DashScreenProfile
     private var demoEnabled = true
     private var demoNavEnabled = false
@@ -172,12 +213,15 @@ final class PreviewRunner {
     private var frozenSnapshot: TelemetrySnapshot
     private let renderQueue = DispatchQueue(label: "NinebotDashPreview.render")
     private var timer: DispatchSourceTimer?
+    private var hotReloadTimer: DispatchSourceTimer?
+    private var lastHotMtime: TimeInterval = 0
 
     init(
         httpPort: UInt16,
         fps: Int,
         targetIP: String?,
         initialTheme: DashboardTheme,
+        hotThemePath: String? = nil,
         dashboardModel: NinebotDashboardModel = .fiveInch,
         screenOverride: DashScreenProfile? = nil,
         forceNitro: Bool = false
@@ -185,11 +229,33 @@ final class PreviewRunner {
         self.httpPort = httpPort
         self.fps = fps
         self.targetIP = targetIP
-        self.activeTheme = initialTheme
         self.dashboardModel = dashboardModel
         self.activeScreen = screenOverride ?? dashboardModel.screenProfile
         self.demoNitroState = forceNitro ? "force" : "auto"
         self.frozenSnapshot = simulator.advance(dt: 0.04, dashboardConnected: false, includeNavigation: false)
+
+        if let hotPath = hotThemePath {
+            let tmpStoreDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("nd_cli_hot_\(UUID().uuidString)", isDirectory: true)
+            let store = HotThemeStore(baseDirectory: tmpStoreDir)
+            self.hotThemeStore = store
+            self.hotThemeWatchPath = hotPath
+            self.renderer = DashboardRenderer(hotThemeStore: store)
+            do {
+                let installed = try loadHotThemeForCLI(path: hotPath, store: store)
+                self.activeSelection = .hot(installed.installId)
+                self.lastHotMtime = computeRecursiveMaxMtime(path: hotPath)
+                print("[HOT] 已加载热加载主题「\(installed.manifest.name)」(\(installed.installId) v\(installed.manifest.version))，监听自动热重载：\(hotPath)")
+            } catch {
+                fputs("[HOT] 加载热加载主题失败：\(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+        } else {
+            self.hotThemeStore = nil
+            self.hotThemeWatchPath = nil
+            self.renderer = DashboardRenderer()
+            self.activeSelection = .builtin(initialTheme)
+        }
     }
 
     private func recordLog(_ msg: String, category: String) {
@@ -202,7 +268,7 @@ final class PreviewRunner {
 
         previewServer.onLog = { [weak self] in self?.recordLog($0, category: "HTTP") }
         previewServer.onSelectTheme = { [weak self] theme in
-            self?.lock.withLock { self?.activeTheme = theme }
+            self?.lock.withLock { self?.activeSelection = .builtin(theme) }
             self?.recordLog("切换主题 -> \(theme.displayName)", category: "UI")
         }
         previewServer.onSetDemoMode = { [weak self] enabled in
@@ -306,6 +372,29 @@ final class PreviewRunner {
         self.timer = t
         t.resume()
 
+        if let watchPath = hotThemeWatchPath, let store = hotThemeStore {
+            let watcher = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
+            watcher.schedule(deadline: .now() + 0.5, repeating: .milliseconds(500))
+            watcher.setEventHandler { [weak self] in
+                guard let self else { return }
+                let m = computeRecursiveMaxMtime(path: watchPath)
+                guard m > self.lastHotMtime else { return }
+                self.lastHotMtime = m
+                do {
+                    let installed = try loadHotThemeForCLI(path: watchPath, store: store)
+                    self.renderQueue.async {
+                        self.renderer.evictHotThemeSprites(installId: installed.installId)
+                    }
+                    self.lock.withLock { self.activeSelection = .hot(installed.installId) }
+                    self.recordLog("热重载成功：「\(installed.manifest.name)」v\(installed.manifest.version)", category: "HOT")
+                } catch {
+                    self.recordLog("热重载编译/校验失败（保留旧版本继续运行）：\(error.localizedDescription)", category: "HOT")
+                }
+            }
+            self.hotReloadTimer = watcher
+            watcher.resume()
+        }
+
         print("==========================================")
         print("NinebotDash 预览服务运行中")
         print("本机打开：http://127.0.0.1:\(httpPort)")
@@ -322,8 +411,8 @@ final class PreviewRunner {
         let dt = now - lastTick
         lastTick = now
 
-        let (theme, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil, gearOverride) = lock.withLock {
-            (activeTheme, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime, demoGearOverrideRaw)
+        let (selection, screen, demo, demoNav, demoTpms, nitroPreview, nitroColor, clearUntil, burstUntil, gearOverride) = lock.withLock {
+            (activeSelection, activeScreen, demoEnabled, demoNavEnabled, demoTpmsEnabled, demoNitroState, nitroColorPreset, scriptedBurstClearUntilUptime, scriptedBurstEndUptime, demoGearOverrideRaw)
         }
         let stats = streamer.stats
 
@@ -407,14 +496,14 @@ final class PreviewRunner {
             snapWithNitro.nitro = autoNitro
         }
         let animatedSnap = displayAnimator.step(target: snapWithNitro, dt: dt)
-        guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, theme: theme, screenProfile: screen) else { return }
+        guard let pb = renderer.renderPixelBuffer(snapshot: animatedSnap, selection: selection, screenProfile: screen) else { return }
         if targetIP != nil {
             streamer.submitFrame(pb)
         }
         if let cg = renderer.makeCGImage(from: pb),
            let jpg = renderer.encodeJPEG(from: cg, quality: 0.82) {
             let payload = PreviewStatusPayload(
-                theme: theme.rawValue,
+                theme: selection.storageKey,
                 demoMode: demo,
                 demoNavEnabled: demoNav,
                 demoTirePressureEnabled: demoTpms,
@@ -1432,7 +1521,7 @@ if CommandLine.arguments.contains("--self-test") {
                 print("[PASS] 20/21 Nitro Boost (pluggable custom Nitro, 0..3s strobe delay, immediate entry, realtime sensitivity & urban algorithm)")
             }
 
-            // 21. Vehicle gear data source (`DIS 0x01:0x09` + External Controller priority + parked frame gate)
+            // 21. Vehicle gear data source (`DIS 0x01:0x09` Ninebot-only + parked frame gate)
             do {
                 check(NinebotVehicleProfile.defaultTwoWheeler.gearReg == NinebotRegisterSpec(board: 0x01, register: 0x09, length: 2), "Default gearReg is DIS 0x01:0x09")
                 var gTel = VehicleBLETelemetry()
@@ -1467,7 +1556,7 @@ if CommandLine.arguments.contains("--self-test") {
 
                 var extTel = ExternalControllerTelemetry()
                 extTel.gear = 3
-                let extWins = TelemetrySourceArbiter.merge(
+                let nbPreserved = TelemetrySourceArbiter.merge(
                     baseGpsSnapshot: TelemetrySnapshot(),
                     nowUptime: 31.0,
                     preferNinebotBLE: true,
@@ -1482,7 +1571,25 @@ if CommandLine.arguments.contains("--self-test") {
                     speedHistory: &hist,
                     lastHistoryUptime: &lastHist
                 )
-                check(extWins.snapshot.vehicleGear.label == "3" && extWins.snapshot.vehicleGear.source == .externalController, "Arbiter prefers external controller gear when connected")
+                check(nbPreserved.snapshot.vehicleGear.label == "S" && nbPreserved.snapshot.vehicleGear.source == .ninebotBLE, "Arbiter keeps Ninebot DIS:0x09 gear even when external controller reports gear")
+
+                let extAlone = TelemetrySourceArbiter.merge(
+                    baseGpsSnapshot: TelemetrySnapshot(),
+                    nowUptime: 31.0,
+                    preferNinebotBLE: true,
+                    ninebotConnected: false,
+                    ninebotTelemetry: VehicleBLETelemetry(),
+                    ninebotSpeedHz: 0,
+                    controllerEnabled: true,
+                    useControllerSpeed: true,
+                    controllerConnected: true,
+                    controllerTelemetry: extTel,
+                    controllerSpeedHz: 10.0,
+                    speedHistory: &hist,
+                    lastHistoryUptime: &lastHist
+                )
+                // CarDash: without Ninebot vehicle BLE the external controller is the only gear source.
+                check(extAlone.snapshot.vehicleGear.hasData && extAlone.snapshot.vehicleGear.rawValue == 3 && extAlone.snapshot.vehicleGear.source == .externalController, "Arbiter falls back to external controller gear when Ninebot BLE is absent")
 
                 let gate = DashboardFrameGate(idleKeepaliveInterval: 0.5)
                 var parked = TelemetrySnapshot(speedKmh: 0, vehicleGear: VehicleGearReading.fromNinebotRaw(2))
@@ -2074,15 +2181,37 @@ if let screensDir = parseArg("--dump-screens") {
 }
 
 if let statesDir = parseArg("--dump-states") {
-    let renderer = DashboardRenderer()
-    let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "motosport") ?? .motoSport
+    let hotThemeArg = parseArg("--hot-theme")
+    let tmpHotDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("nd_cli_dump_\(UUID().uuidString)", isDirectory: true)
+    let hotStore = hotThemeArg != nil ? HotThemeStore(baseDirectory: tmpHotDir) : nil
+    defer {
+        if hotThemeArg != nil {
+            try? FileManager.default.removeItem(at: tmpHotDir)
+        }
+    }
+    let renderer = DashboardRenderer(hotThemeStore: hotStore)
+    let dumpSelection: ThemeSelection
+    let dumpDescriptor: AnyThemeDescriptor
+    let dumpPrefix: String
+    if let hotPath = hotThemeArg, let store = hotStore {
+        let installed = try loadHotThemeForCLI(path: hotPath, store: store)
+        dumpSelection = .hot(installed.installId)
+        dumpDescriptor = AnyThemeDescriptor(hot: installed)
+        dumpPrefix = installed.manifest.id
+    } else {
+        let theme = DashboardTheme.fromSaved(parseArg("--theme") ?? "motosport") ?? .motoSport
+        dumpSelection = .builtin(theme)
+        dumpDescriptor = AnyThemeDescriptor(builtin: theme)
+        dumpPrefix = theme.rawValue
+    }
     let screen = DashScreenProfile.fromKey(parseArg("--screen")) ?? .fiveInch
     let showKeepout = CommandLine.arguments.contains("--keepout-overlay")
     let amapKeyArg = parseArg("--amap-key") ?? ProcessInfo.processInfo.environment["AMAP_WEB_KEY"]
     try FileManager.default.createDirectory(atPath: statesDir, withIntermediateDirectories: true)
 
     // Optional live Amap dark street map + real cycling route preview when user supplies an ephemeral key
-    if theme.capabilities.usesMapBackdrop, let liveKey = amapKeyArg, !liveKey.isEmpty {
+    if dumpDescriptor.capabilities.usesMapBackdrop, let liveKey = amapKeyArg, !liveKey.isEmpty {
         final class LiveDumpResultBox: @unchecked Sendable {
             private let lock = NSLock()
             private var hud: NavigationHUDState?
@@ -2123,12 +2252,12 @@ if let statesDir = parseArg("--dump-states") {
                 let sampleGcj = route.steps.dropFirst().first?.polyline.first ?? route.origin
                 let nextGcj = route.steps.dropFirst().first?.polyline.dropFirst().first ?? route.destination
                 let bearing = GeoCoordMath.initialBearingDeg(from: sampleGcj, to: nextGcj)
-                let isFullMap = theme.capabilities.usesFullScreenMap
+                let isFullMap = dumpDescriptor.capabilities.usesFullScreenMap
                 let reqGrid = isFullMap ? DarkMapTileProcessor.fullScreenGridStepPx : DarkMapTileProcessor.gridStepPx
                 let reqSize = isFullMap ? DarkMapTileProcessor.fullScreenTileSizePx : DarkMapTileProcessor.tileSizePx
                 let cell = GeoCoordMath.quantizedTileCell(for: sampleGcj, zoom: DarkMapTileProcessor.tileZoom, gridStepPx: reqGrid)
                 let png = try await client.fetchStaticMapPNG(key: liveKey, centerGcj02: cell.center, zoom: cell.zoom, sizePx: reqSize)
-                let styledImg = (isFullMap && theme.isLightAppearance)
+                let styledImg = (isFullMap && dumpDescriptor.isLightAppearance)
                     ? DarkMapTileProcessor.decodeOriginalDaylight(pngData: png)
                     : DarkMapTileProcessor.decodeAndDarkStyle(pngData: png)
                 guard let darkImg = styledImg else {
@@ -2176,10 +2305,10 @@ if let statesDir = parseArg("--dump-states") {
                     timestamp: Date(), isSimulated: false, dashboardConnected: true, maxScaleKmh: 80,
                     navigation: hud
                 )
-                if let pb = renderer.renderPixelBuffer(snapshot: liveSnap, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
+                if let pb = renderer.renderPixelBuffer(snapshot: liveSnap, selection: dumpSelection, screenProfile: screen, drawKeepoutGuides: showKeepout),
                    let cg = renderer.makeCGImage(from: pb),
                    let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) {
-                    let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(theme.rawValue)_live_amap_darkmap.jpg")
+                    let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(dumpPrefix)_live_amap_darkmap.jpg")
                     try jpg.write(to: outURL)
                     print("Wrote LIVE Amap dark street map render to \(outURL.path) (\(jpg.count) bytes)")
                 }
@@ -2316,17 +2445,17 @@ if let statesDir = parseArg("--dump-states") {
     ]
 
     for (name, snap) in cases {
-        guard let pb = renderer.renderPixelBuffer(snapshot: snap, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
+        guard let pb = renderer.renderPixelBuffer(snapshot: snap, selection: dumpSelection, screenProfile: screen, drawKeepoutGuides: showKeepout),
               let cg = renderer.makeCGImage(from: pb),
               let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) else {
             fputs("Failed to render state \(name)\n", stderr)
             exit(1)
         }
-        let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(theme.rawValue)_\(name).jpg")
+        let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(dumpPrefix)_\(name).jpg")
         try jpg.write(to: outURL)
         print("Wrote \(outURL.path) (\(jpg.count) bytes, keepout=\(showKeepout))")
     }
-    if theme.capabilities.supportsNavigation {
+    if dumpDescriptor.capabilities.supportsNavigation {
         let extraNavCases: [(String, NavigationHUDState)] = [
             ("map_nav_large_font", NavigationHUDState(
                 status: .navigating,
@@ -2389,13 +2518,13 @@ if let statesDir = parseArg("--dump-states") {
             s.headingDegrees = 311
             s.navigation = navState
             renderer.setDynamicMapBackdrop(nil)
-            guard let pb = renderer.renderPixelBuffer(snapshot: s, theme: theme, screenProfile: screen, drawKeepoutGuides: showKeepout),
+            guard let pb = renderer.renderPixelBuffer(snapshot: s, selection: dumpSelection, screenProfile: screen, drawKeepoutGuides: showKeepout),
                   let cg = renderer.makeCGImage(from: pb),
                   let jpg = renderer.encodeJPEG(from: cg, quality: 0.94) else {
                 fputs("Failed to render nav state \(extraName)\n", stderr)
                 exit(1)
             }
-            let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(theme.rawValue)_\(extraName).jpg")
+            let outURL = URL(fileURLWithPath: statesDir).appendingPathComponent("\(dumpPrefix)_\(extraName).jpg")
             try jpg.write(to: outURL)
             print("Wrote \(outURL.path) (\(jpg.count) bytes, keepout=\(showKeepout))")
         }
@@ -2443,6 +2572,7 @@ let httpPort = UInt16(parseArg("--port") ?? "9888") ?? 9888
 let fps = max(10, min(30, Int(parseArg("--fps") ?? "25") ?? 25))
 let targetIP = parseArg("--target")
 let activeTheme = DashboardTheme.fromSaved(parseArg("--theme") ?? "cyber") ?? .cyberSport
+let hotThemePath = parseArg("--hot-theme")
 let activeModel = NinebotDashboardModel(rawValue: parseArg("--model") ?? "5inch") ?? .fiveInch
 let screenOverride = DashScreenProfile.fromKey(parseArg("--screen"))
 
@@ -2451,6 +2581,7 @@ let runner = PreviewRunner(
     fps: fps,
     targetIP: targetIP,
     initialTheme: activeTheme,
+    hotThemePath: hotThemePath,
     dashboardModel: activeModel,
     screenOverride: screenOverride,
     forceNitro: CommandLine.arguments.contains("--nitro")

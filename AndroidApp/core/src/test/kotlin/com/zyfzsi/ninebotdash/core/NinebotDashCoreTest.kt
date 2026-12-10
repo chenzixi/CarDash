@@ -5456,7 +5456,7 @@ class NinebotDashCoreTest {
         assertTrue(demoSnap.vehicleGear.hasData)
         assertEquals(VehicleGearSource.DEMO, demoSnap.vehicleGear.source)
 
-        // 4. Arbiter priority: External Controller > Ninebot BLE > empty
+        // 4. Arbiter gear policy: strictly Ninebot BLE `DIS 0x01:0x09` only (never overridden by external controller)
         val nb = VehicleBLETelemetry().applyDecodedPayload(byteArrayOf(0x02, 0x00), NinebotTelemetryField.GEAR, uptimeSec = 50.0).second
         val hist = mutableListOf<Double>()
         val nbOnly = TelemetrySourceArbiter.merge(
@@ -5477,7 +5477,7 @@ class NinebotDashCoreTest {
         assertEquals("D", nbOnly.snapshot.vehicleGear.label)
         assertEquals(VehicleGearSource.NINEBOT_BLE, nbOnly.snapshot.vehicleGear.source)
 
-        val ctrlWins = TelemetrySourceArbiter.merge(
+        val nbStillWins = TelemetrySourceArbiter.merge(
             baseGpsSnapshot = TelemetrySnapshot(),
             nowUptimeSec = 51.0,
             preferNinebotBLE = true,
@@ -5492,8 +5492,26 @@ class NinebotDashCoreTest {
             speedHistory = hist,
             lastHistoryUptimeSec = 0.0
         )
-        assertEquals("4", ctrlWins.snapshot.vehicleGear.label)
-        assertEquals(VehicleGearSource.EXTERNAL_CONTROLLER, ctrlWins.snapshot.vehicleGear.source)
+        assertEquals("D", nbStillWins.snapshot.vehicleGear.label)
+        assertEquals(VehicleGearSource.NINEBOT_BLE, nbStillWins.snapshot.vehicleGear.source)
+
+        val ctrlAloneNoGear = TelemetrySourceArbiter.merge(
+            baseGpsSnapshot = TelemetrySnapshot(),
+            nowUptimeSec = 51.0,
+            preferNinebotBLE = true,
+            ninebotConnected = false,
+            ninebotTelemetry = VehicleBLETelemetry(),
+            ninebotSpeedHz = 0.0,
+            controllerEnabled = true,
+            useControllerSpeed = true,
+            controllerConnected = true,
+            controllerTelemetry = ExternalControllerTelemetry(gear = 4),
+            controllerSpeedHz = 10.0,
+            speedHistory = hist,
+            lastHistoryUptimeSec = 0.0
+        )
+        assertFalse(ctrlAloneNoGear.snapshot.vehicleGear.hasData)
+        assertEquals(VehicleGearSource.NONE, ctrlAloneNoGear.snapshot.vehicleGear.source)
 
         // 5. Frame gate wakes immediately and holds full FPS for 0.90s on a parked gear transition
         val gate = DashboardFrameGate(0.5)
@@ -5597,7 +5615,7 @@ class NinebotDashCoreTest {
         assertTrue(DashboardTheme.GEAR_SHIFT.capabilities.requiresNinebotBLE)
         assertTrue(DashboardTheme.MOTO_SPORT.capabilities.usesGear)
         assertFalse(DashboardTheme.MOTO_SPORT.capabilities.requiresNinebotBLE)
-        val gearAwareThemes = setOf(DashboardTheme.GEAR_SHIFT, DashboardTheme.MOTO_SPORT, DashboardTheme.FREEDOM, DashboardTheme.STUDIO_4580012345, DashboardTheme.PAPAYA_720, DashboardTheme.OUT_PROUD)
+        val gearAwareThemes = setOf(DashboardTheme.GEAR_SHIFT, DashboardTheme.MOTO_SPORT, DashboardTheme.FREEDOM, DashboardTheme.STUDIO_4580012345, DashboardTheme.PAPAYA_720, DashboardTheme.OUT_PROUD, DashboardTheme.SIX_STARS)
         for (theme in DashboardTheme.entries) {
             if (theme !in gearAwareThemes) {
                 assertFalse("${theme.rawValue} does not render gear and must stay usesGear=false", theme.capabilities.usesGear)
@@ -5609,13 +5627,12 @@ class NinebotDashCoreTest {
         val gearBadgeCaps = DashboardTheme.MOTO_SPORT.capabilities
         val gearCinemaCaps = DashboardTheme.GEAR_SHIFT.capabilities
 
-        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, false, false))
-        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, true, false))
-        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearBadgeCaps, false, false))
-        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false, false))
-        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false, true))
-        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true, true))
-        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true, false))
+        assertEquals(NinebotGearPollingMode.OFF, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, false))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(nonGearCaps, true))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearBadgeCaps, false))
+        assertEquals(NinebotGearPollingMode.STANDARD, NinebotBLETelemetryClient.resolveGearPollingMode(gearBadgeCaps, true))
+        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, false))
+        assertEquals(NinebotGearPollingMode.FAST, NinebotBLETelemetryClient.resolveGearPollingMode(gearCinemaCaps, true))
 
         // 3. Default OFF mode MUST send ZERO `0x01:0x09` reads even on a scooter that supports gear
         val transport = MockBLETransport()

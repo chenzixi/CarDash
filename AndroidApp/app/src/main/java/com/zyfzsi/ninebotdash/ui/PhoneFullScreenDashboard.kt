@@ -69,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
+import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
@@ -100,12 +101,12 @@ fun PhoneFullScreenDashboard(
     var showLockHint by remember { mutableStateOf(false) }
     var interactionTick by remember { mutableIntStateOf(0) }
 
-    val orderedThemes: List<DashboardTheme> = remember(state.favoriteThemes) {
-        val favList = state.favoriteThemes.toList()
-        val favSet = favList.toSet()
-        favList + DashboardTheme.entries.filterNot { it in favSet }
+    val orderedThemes: List<AnyThemeDescriptor> = remember(state.allThemeDescriptors, state.favoriteThemeIds) {
+        val favs = state.allThemeDescriptors.filter { it.id in state.favoriteThemeIds }
+        val rest = state.allThemeDescriptors.filterNot { it.id in state.favoriteThemeIds }
+        favs + rest
     }
-    val favoriteSet = remember(state.favoriteThemes) { state.favoriteThemes.toSet() }
+    val favoriteIdSet = state.favoriteThemeIds
 
     val isNavigating = state.navHudState.status == NavigationStatus.PLANNING ||
         state.navHudState.status == NavigationStatus.NAVIGATING ||
@@ -357,7 +358,8 @@ fun PhoneFullScreenDashboard(
 
                 // Bottom quick theme switcher bar
                 val listState = rememberLazyListState()
-                val selectedIndex = orderedThemes.indexOf(state.selectedTheme).coerceAtLeast(0)
+                val activeId = state.activeThemeDescriptor.id
+                val selectedIndex = orderedThemes.indexOfFirst { it.id == activeId }.coerceAtLeast(0)
                 LaunchedEffect(selectedIndex) {
                     listState.animateScrollToItem(selectedIndex)
                 }
@@ -366,7 +368,7 @@ fun PhoneFullScreenDashboard(
                     if (orderedThemes.isEmpty()) return
                     val nextIdx = (selectedIndex + delta + orderedThemes.size) % orderedThemes.size
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    runtime.selectTheme(orderedThemes[nextIdx])
+                    runtime.selectThemeSelection(orderedThemes[nextIdx].selection)
                     interactionTick++
                 }
 
@@ -402,9 +404,9 @@ fun PhoneFullScreenDashboard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        items(orderedThemes, key = { it.rawValue }) { theme ->
-                            val selected = theme == state.selectedTheme
-                            val isFav = theme in favoriteSet
+                        items(orderedThemes, key = { it.id }) { item ->
+                            val selected = item.id == activeId
+                            val isFav = item.id in favoriteIdSet
                             Row(
                                 modifier = Modifier
                                     .clip(DashShapes.Pill)
@@ -416,7 +418,7 @@ fun PhoneFullScreenDashboard(
                                     )
                                     .clickable {
                                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        runtime.selectTheme(theme)
+                                        runtime.selectThemeSelection(item.selection)
                                         interactionTick++
                                     }
                                     .padding(horizontal = 11.dp, vertical = 7.dp),
@@ -432,7 +434,7 @@ fun PhoneFullScreenDashboard(
                                     )
                                 }
                                 Text(
-                                    theme.displayName,
+                                    item.displayName,
                                     color = if (selected) Color.Black else Color.White.copy(alpha = 0.92f),
                                     fontSize = 12.5.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,

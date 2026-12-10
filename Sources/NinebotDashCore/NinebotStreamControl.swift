@@ -201,7 +201,7 @@ public final class DashboardFrameGate {
     public let idleKeepaliveInterval: Double
 
     private struct VisualState: Equatable {
-        var theme: DashboardTheme
+        var themeId: String
         var isSimulated: Bool
         var telemetrySource: TelemetrySource
         var bleConnected: Bool
@@ -273,6 +273,24 @@ public final class DashboardFrameGate {
         antiPreempt: Bool = false,
         antiPreemptInterval: Double = 0.2
     ) -> Bool {
+        shouldSend(
+            snapshot: s,
+            themeId: theme.rawValue,
+            capabilities: theme.capabilities,
+            uptime: now,
+            antiPreempt: antiPreempt,
+            antiPreemptInterval: antiPreemptInterval
+        )
+    }
+
+    public func shouldSend(
+        snapshot s: TelemetrySnapshot,
+        themeId: String,
+        capabilities: ThemeCapabilities,
+        uptime now: Double,
+        antiPreempt: Bool = false,
+        antiPreemptInterval: Double = 0.2
+    ) -> Bool {
         let speed = max(0.0, s.speedKmh)
         let watts = s.vehiclePowerWatts ?? 0.0
         let absWatts = abs(watts)
@@ -293,7 +311,7 @@ public final class DashboardFrameGate {
         let nitroFXActive = nitroActiveNow || (now - lastNitroActiveUptime) < 0.85
         let significantG = abs(s.longitudinalG) >= 0.08
 
-        let supportsNav = theme.capabilities.supportsNavigation
+        let supportsNav = capabilities.supportsNavigation
         let navSessionActive: Bool = {
             guard supportsNav, let nav = s.navigation else { return false }
             return nav.status == .planning || nav.status == .navigating || nav.status == .rerouting || nav.status == .arrived
@@ -309,10 +327,10 @@ public final class DashboardFrameGate {
             lastGearTransitionUptime = now
         }
         lastGearKey = currentGearKey
-        let gearHoldWindow = theme.capabilities.requiresNinebotBLE ? 1.25 : 0.90
+        let gearHoldWindow = capabilities.requiresNinebotBLE ? 1.25 : 0.90
         let gearTransitionActive = (now - lastGearTransitionUptime) < gearHoldWindow
 
-        let wallpaperActive = theme.capabilities.supportsCustomWallpaper && s.wallpaper.hasWallpaper
+        let wallpaperActive = capabilities.supportsCustomWallpaper && s.wallpaper.hasWallpaper
         let currentWallpaperKey: String
         if wallpaperActive {
             let dimPct = Int((s.wallpaper.dimStrength * 100.0).rounded())
@@ -341,7 +359,7 @@ public final class DashboardFrameGate {
             && (now - lastWallpaperVeilTransitionUptime) < 2.6
 
         let current = VisualState(
-            theme: theme,
+            themeId: themeId,
             isSimulated: s.isSimulated,
             telemetrySource: s.telemetrySource,
             bleConnected: s.bleConnected,
@@ -391,7 +409,7 @@ public final class DashboardFrameGate {
             || weatherBannerActive
 
         var effectiveIdleInterval = idleKeepaliveInterval
-        if theme.isContinuousDynamic {
+        if capabilities.isContinuousDynamic {
             effectiveIdleInterval = min(effectiveIdleInterval, 0.08)
         }
         if antiPreempt {

@@ -25,10 +25,10 @@ struct PhoneFullScreenDashboardView: View {
     @State private var autoHideTask: Task<Void, Never>?
     @State private var lockHintTask: Task<Void, Never>?
 
-    private var orderedThemes: [DashboardTheme] {
-        let favs = controller.favoriteThemes
-        let favSet = Set(favs)
-        let rest = DashboardTheme.allCases.filter { !favSet.contains($0) }
+    private var orderedThemes: [AnyThemeDescriptor] {
+        let all = controller.allThemeDescriptors
+        let favs = all.filter { controller.isFavorite(id: $0.id) }
+        let rest = all.filter { !controller.isFavorite(id: $0.id) }
         return favs + rest
     }
 
@@ -208,10 +208,11 @@ struct PhoneFullScreenDashboardView: View {
     private func stepTheme(by delta: Int) {
         let list = orderedThemes
         guard !list.isEmpty else { return }
-        let idx = list.firstIndex(of: controller.selectedTheme) ?? 0
+        let curId = controller.activeThemeDescriptor.id
+        let idx = list.firstIndex(where: { $0.id == curId }) ?? 0
         let next = (idx + delta + list.count) % list.count
         UISelectionFeedbackGenerator().selectionChanged()
-        controller.selectedTheme = list[next]
+        controller.selectThemeSelection(list[next].selection)
         scheduleAutoHide()
     }
 
@@ -329,8 +330,9 @@ struct PhoneFullScreenDashboardView: View {
     }
 
     private var themeSwitcherBar: some View {
-        let favSet = Set(controller.favoriteThemes)
+        let favIds = controller.favoriteThemeIds
         let themes = orderedThemes
+        let activeId = controller.activeThemeDescriptor.id
         return HStack(spacing: 8) {
             Button {
                 stepTheme(by: -1)
@@ -347,20 +349,20 @@ struct PhoneFullScreenDashboardView: View {
             ScrollViewReader { proxy in
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ForEach(themes, id: \.self) { theme in
-                            let selected = theme == controller.selectedTheme
+                        ForEach(themes) { item in
+                            let selected = item.id == activeId
                             Button {
                                 UISelectionFeedbackGenerator().selectionChanged()
-                                controller.selectedTheme = theme
+                                controller.selectThemeSelection(item.selection)
                                 scheduleAutoHide()
                             } label: {
                                 HStack(spacing: 4) {
-                                    if favSet.contains(theme) {
+                                    if favIds.contains(item.id) {
                                         Image(systemName: "star.fill")
                                             .font(.system(size: 9))
                                             .foregroundStyle(selected ? .black : DS.amber)
                                     }
-                                    Text(theme.displayName)
+                                    Text(item.displayName)
                                         .font(.system(size: 12.5, weight: selected ? .bold : .medium))
                                         .lineLimit(1)
                                 }
@@ -379,17 +381,17 @@ struct PhoneFullScreenDashboardView: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            .id(theme)
+                            .id(item.id)
                         }
                     }
                     .padding(.vertical, 2)
                 }
                 .onAppear {
-                    proxy.scrollTo(controller.selectedTheme, anchor: .center)
+                    proxy.scrollTo(activeId, anchor: .center)
                 }
-                .onChange(of: controller.selectedTheme) { current in
+                .onChange(of: controller.activeThemeSelection) { _ in
                     withAnimation(.easeInOut(duration: 0.2)) {
-                        proxy.scrollTo(current, anchor: .center)
+                        proxy.scrollTo(controller.activeThemeDescriptor.id, anchor: .center)
                     }
                 }
             }

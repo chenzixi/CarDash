@@ -83,6 +83,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
+import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
+import com.zyfzsi.ninebotdash.core.hottheme.ThemeSelection
 import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
@@ -113,7 +115,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun CustomWallpaperEditorSheet(
     runtime: DashboardRuntime,
-    initialTheme: DashboardTheme,
+    initialSelection: ThemeSelection,
     initialScreenProfile: DashScreenProfile? = null,
     allowThemeSwitching: Boolean = false,
     onDismiss: () -> Unit
@@ -123,20 +125,25 @@ fun CustomWallpaperEditorSheet(
     val state by runtime.uiState.collectAsState()
     val bounds = rememberModalDialogBounds()
 
-    val supportedThemes = remember {
-        DashboardTheme.entries.filter { it.capabilities.supportsCustomWallpaper }
+    val supportedDescriptors = remember(state.allThemeDescriptors) {
+        state.allThemeDescriptors.filter { it.capabilities.supportsCustomWallpaper }
     }
-    var targetTheme by remember {
+    var targetSelection by remember {
         mutableStateOf(
-            if (initialTheme.capabilities.supportsCustomWallpaper) initialTheme
-            else supportedThemes.firstOrNull() ?: DashboardTheme.CYBER_SPORT
+            if (supportedDescriptors.any { it.selection == initialSelection }) initialSelection
+            else supportedDescriptors.firstOrNull()?.selection ?: ThemeSelection.Builtin(DashboardTheme.CYBER_SPORT)
         )
+    }
+    val targetDescriptor = remember(supportedDescriptors, targetSelection) {
+        supportedDescriptors.firstOrNull { it.selection == targetSelection }
+            ?: supportedDescriptors.firstOrNull()
+            ?: AnyThemeDescriptor.fromBuiltin(DashboardTheme.CYBER_SPORT)
     }
     val screenProfile = initialScreenProfile ?: state.dashboardModel.screenProfile
     val previewAspect = (screenProfile.width / max(1.0, screenProfile.height)).toFloat()
 
     var loadedBitmap by remember { mutableStateOf<Bitmap?>(null) }
-    var draftConfig by remember { mutableStateOf(runtime.wallpaperConfigFor(targetTheme)) }
+    var draftConfig by remember { mutableStateOf(runtime.wallpaperConfigFor(targetDescriptor)) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var showKeepoutGuides by remember {
         mutableStateOf(screenProfile.topInset > 0.0 || screenProfile.floatingKeepout != null)
@@ -147,8 +154,12 @@ fun CustomWallpaperEditorSheet(
     var renderTrigger by remember { mutableIntStateOf(0) }
     var canvasPxSize by remember { mutableStateOf(IntSize.Zero) }
 
-    val editorRenderer = remember(context) {
-        AndroidDashboardRenderer(context.applicationContext, spriteCacheByteLimit = 4 * 1024 * 1024)
+    val editorRenderer = remember(context, runtime) {
+        AndroidDashboardRenderer(
+            context.applicationContext,
+            spriteCacheByteLimit = 4 * 1024 * 1024,
+            hotThemeStore = runtime.hotThemeStore
+        )
     }
     val renderMutex = remember { Mutex() }
 
@@ -159,11 +170,11 @@ fun CustomWallpaperEditorSheet(
 
     val latestConfig by rememberUpdatedState(draftConfig)
     val latestBitmap by rememberUpdatedState(loadedBitmap)
-    val latestTheme by rememberUpdatedState(targetTheme)
+    val latestDescriptor by rememberUpdatedState(targetDescriptor)
 
     fun commitDraft(cfg: CustomWallpaperConfig = draftConfig) {
         draftConfig = cfg.clamped()
-        runtime.updateCustomWallpaperConfig(draftConfig, targetTheme, loadedBitmap)
+        runtime.updateCustomWallpaperConfig(draftConfig, targetDescriptor, loadedBitmap)
         renderTrigger++
     }
 
@@ -174,7 +185,7 @@ fun CustomWallpaperEditorSheet(
         scope.launch {
             isImporting = true
             errorMessage = null
-            val res = runtime.importCustomWallpaper(uri, targetTheme)
+            val res = runtime.importCustomWallpaper(uri, targetDescriptor)
             res.onSuccess { (bmp, cfg) ->
                 loadedBitmap = bmp
                 draftConfig = cfg
@@ -192,17 +203,17 @@ fun CustomWallpaperEditorSheet(
         )
     }
 
-    // Load persisted per-theme bitmap & config when switching targetTheme
-    LaunchedEffect(targetTheme) {
+    // Load persisted per-theme bitmap & config when switching targetDescriptor
+    LaunchedEffect(targetDescriptor.id) {
         errorMessage = null
-        draftConfig = runtime.wallpaperConfigFor(targetTheme)
-        loadedBitmap = runtime.loadCustomWallpaperBitmap(targetTheme)
+        draftConfig = runtime.wallpaperConfigFor(targetDescriptor)
+        loadedBitmap = runtime.loadCustomWallpaperBitmap(targetDescriptor)
         renderTrigger++
     }
 
     // Re-render WYSIWYG preview on background thread whenever state changes
-    LaunchedEffect(targetTheme, loadedBitmap, draftConfig, showKeepoutGuides, previewRiding, renderTrigger) {
-        val themeNow = targetTheme
+    LaunchedEffect(targetDescriptor.id, loadedBitmap, draftConfig, showKeepoutGuides, previewRiding, renderTrigger) {
+        val descNow = targetDescriptor
         val bmpNow = loadedBitmap
         val cfgNow = draftConfig.clamped()
         val keepoutNow = showKeepoutGuides
@@ -242,10 +253,10 @@ fun CustomWallpaperEditorSheet(
         )
         val rendered = withContext(Dispatchers.Default) {
             renderMutex.withLock {
-                editorRenderer.setCustomWallpaper(bmpNow, themeNow, cfgNow)
+                editorRenderer.setCustomWallpaper(bmpNow, descNow.id, descNow.capabilities.supportsCustomWallpaper, cfgNow)
                 editorRenderer.renderStandaloneBitmap(
                     snapshot = snap,
-                    theme = themeNow,
+                    selection = descNow.selection,
                     screenProfile = screenProfile,
                     drawKeepoutGuides = keepoutNow
                 )
@@ -288,7 +299,7 @@ fun CustomWallpaperEditorSheet(
                             fontSize = 18.sp
                         )
                         Text(
-                            "${targetTheme.displayName} · ${screenProfile.displayName}",
+                            "${targetDescriptor.displayName} · ${screenProfile.displayName}",
                             color = DashColors.TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -319,10 +330,10 @@ fun CustomWallpaperEditorSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(bottom = 8.dp)
                     ) {
-                        items(supportedThemes, key = { it.rawValue }) { theme ->
-                            val isSel = theme == targetTheme
-                            val hasImg = theme in state.wallpaperThemesWithImage
-                            val isAct = hasImg && (state.wallpaperConfigs[theme]?.isEnabled != false)
+                        items(supportedDescriptors, key = { it.id }) { desc ->
+                            val isSel = desc.selection == targetDescriptor.selection
+                            val hasImg = desc.id in state.wallpaperThemeIdsWithImage
+                            val isAct = hasImg && (state.wallpaperConfigsById[desc.id]?.isEnabled != false)
                             Surface(
                                 color = if (isSel) DashColors.Cyan else DashColors.CardSurface,
                                 shape = DashShapes.Pill,
@@ -330,7 +341,7 @@ fun CustomWallpaperEditorSheet(
                                     1.dp,
                                     if (isSel) Color.Transparent else DashColors.CardBorder
                                 ),
-                                modifier = Modifier.clickable { targetTheme = theme }
+                                modifier = Modifier.clickable { targetSelection = desc.selection }
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
@@ -346,7 +357,7 @@ fun CustomWallpaperEditorSheet(
                                         )
                                     }
                                     Text(
-                                        theme.displayName,
+                                        desc.displayName,
                                         color = if (isSel) DashColors.OnCyan else DashColors.TextPrimary,
                                         fontSize = 12.sp,
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
@@ -378,7 +389,7 @@ fun CustomWallpaperEditorSheet(
                                 .clip(DashShapes.Inner)
                                 .background(Color.Black)
                                 .onSizeChanged { canvasPxSize = it }
-                                .pointerInput(targetTheme) {
+                                .pointerInput(targetDescriptor.id) {
                                     detectTapGestures(
                                         onDoubleTap = {
                                             if (latestBitmap != null && latestConfig.isEnabled) {
@@ -389,7 +400,7 @@ fun CustomWallpaperEditorSheet(
                                         }
                                     )
                                 }
-                                .pointerInput(targetTheme) {
+                                .pointerInput(targetDescriptor.id) {
                                     detectTransformGestures { _, pan, zoomChange, _ ->
                                         val bmp = latestBitmap ?: return@detectTransformGestures
                                         val cfg = latestConfig
@@ -426,7 +437,7 @@ fun CustomWallpaperEditorSheet(
                                             offsetY = nextOy
                                         ).clamped()
                                         draftConfig = updated
-                                        runtime.updateCustomWallpaperConfig(updated, latestTheme, bmp)
+                                        runtime.updateCustomWallpaperConfig(updated, latestDescriptor, bmp)
                                     }
                                 },
                             contentAlignment = Alignment.Center
@@ -466,7 +477,7 @@ fun CustomWallpaperEditorSheet(
                                             modifier = Modifier.size(24.dp)
                                         )
                                         Text(
-                                            "选择「${targetTheme.displayName}」专属照片",
+                                            "选择「${targetDescriptor.displayName}」专属照片",
                                             color = Color.White,
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -613,7 +624,7 @@ fun CustomWallpaperEditorSheet(
                                     .clickable {
                                         loadedBitmap = null
                                         draftConfig = CustomWallpaperConfig()
-                                        runtime.clearCustomWallpaper(targetTheme)
+                                        runtime.clearCustomWallpaper(targetDescriptor)
                                         renderTrigger++
                                     }
                             ) {
@@ -676,7 +687,7 @@ fun CustomWallpaperEditorSheet(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            "启用「${targetTheme.displayName}」自定义壁纸",
+                                            "启用「${targetDescriptor.displayName}」自定义壁纸",
                                             color = DashColors.TextPrimary,
                                             fontWeight = FontWeight.SemiBold,
                                             fontSize = 14.sp

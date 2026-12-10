@@ -213,16 +213,28 @@ class DashCanvasMathTest {
         val texts = mutableListOf<String>()
         val unclippedTexts = mutableListOf<String>()
         val clipStack = mutableListOf(false)
+        val scaleYStack = mutableListOf(1.0)
+        var measureScaledTPMS = false
         var solidCardCount = 0
         var glassCardCount = 0
         var borderedPillCount = 0
         val tpmsSizes = mutableListOf<Double>()
         val recordingCanvas = object : DashCanvas {
             override var screen: DashScreenProfile = DashScreenProfile.FIVE_INCH
-            override fun save() { clipStack.add(clipStack.last()) }
-            override fun restore() { if (clipStack.size > 1) clipStack.removeAt(clipStack.lastIndex) }
+            override fun save() {
+                clipStack.add(clipStack.last())
+                scaleYStack.add(scaleYStack.last())
+            }
+            override fun restore() {
+                if (clipStack.size > 1) {
+                    clipStack.removeAt(clipStack.lastIndex)
+                    scaleYStack.removeAt(scaleYStack.lastIndex)
+                }
+            }
             override fun translate(dx: Double, dy: Double) {}
-            override fun scale(sx: Double, sy: Double) {}
+            override fun scale(sx: Double, sy: Double) {
+                scaleYStack[scaleYStack.lastIndex] *= sy
+            }
             override fun clipRect(rect: DashRect) {}
             override fun clipPath(path: DashPath, evenOdd: Boolean) {}
             override fun clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin) {}
@@ -251,7 +263,7 @@ class DashCanvasMathTest {
                 texts.add(text)
                 if (!clipStack.last()) unclippedTexts.add(text)
                 if (text == "2.4" || text == "2.6") {
-                    tpmsSizes.add(size)
+                    tpmsSizes.add(if (measureScaledTPMS) size * scaleYStack.last() else size)
                 }
             }
             override fun drawGradientText(text: String, x: Double, y: Double, size: Double, colors: List<DashColor>, glowColor: DashColor, skew: Double, align: DashTextAlign, kern: Double, horizontal: Boolean) {
@@ -356,10 +368,14 @@ class DashCanvasMathTest {
             unclippedTexts.clear()
             clipStack.clear()
             clipStack.add(false)
+            scaleYStack.clear()
+            scaleYStack.add(1.0)
             solidCardCount = 0
             glassCardCount = 0
             borderedPillCount = 0
             tpmsSizes.clear()
+            // SIX STARS authors text in a 1024×600 grid and scales it to the physical 5-inch canvas.
+            measureScaledTPMS = theme == DashboardTheme.SIX_STARS
             dispatchGeneratedTheme(theme, recordingCanvas, fx, ReactiveThemeState(), tpmsSnap)
             assertTrue("$name did not prioritize Front 2.4 TPMS! texts=$texts", texts.any { it.contains("2.4") })
             assertTrue("$name did not prioritize Rear 2.6 TPMS! texts=$texts", texts.any { it.contains("2.6") })
@@ -482,7 +498,7 @@ class DashCanvasMathTest {
 
     @Test
     fun pluggableNitroEffectDispatchAndActiveMixChannels() {
-        val customNitroThemes = setOf(DashboardTheme.FREEDOM, DashboardTheme.OUT_PROUD)
+        val customNitroThemes = setOf(DashboardTheme.FREEDOM, DashboardTheme.OUT_PROUD, DashboardTheme.SIX_STARS)
         for (theme in DashboardTheme.entries) {
             if (theme in customNitroThemes) {
                 assertTrue("${theme.rawValue} declares custom nitroEntry", theme.capabilities.hasCustomNitroEffect)

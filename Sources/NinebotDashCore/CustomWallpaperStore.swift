@@ -73,14 +73,30 @@ public final class CustomWallpaperStore: @unchecked Sendable {
         self.cachedConfigs = Self.readConfigsFile(at: baseDirectory.appendingPathComponent("configs.json"))
     }
 
+    private static func safeFileStem(for themeId: String) -> String {
+        themeId.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "..", with: "_")
+    }
+
+    public func imageURL(forThemeId themeId: String) -> URL {
+        baseDirectory.appendingPathComponent("\(Self.safeFileStem(for: themeId)).jpg")
+    }
+
     public func imageURL(for theme: DashboardTheme) -> URL {
-        baseDirectory.appendingPathComponent("\(theme.rawValue).jpg")
+        imageURL(forThemeId: theme.rawValue)
+    }
+
+    public func config(forThemeId themeId: String) -> CustomWallpaperConfig {
+        lock.withLock {
+            (cachedConfigs[themeId] ?? CustomWallpaperConfig()).clamped()
+        }
     }
 
     public func config(for theme: DashboardTheme) -> CustomWallpaperConfig {
-        lock.withLock {
-            (cachedConfigs[theme.rawValue] ?? CustomWallpaperConfig()).clamped()
-        }
+        config(forThemeId: theme.rawValue)
+    }
+
+    public func allConfigsById() -> [String: CustomWallpaperConfig] {
+        lock.withLock { cachedConfigs.mapValues { $0.clamped() } }
     }
 
     public func allConfigs() -> [DashboardTheme: CustomWallpaperConfig] {
@@ -94,9 +110,13 @@ public final class CustomWallpaperStore: @unchecked Sendable {
         return result
     }
 
+    public func hasImage(forThemeId themeId: String, supportsCustomWallpaper: Bool) -> Bool {
+        guard supportsCustomWallpaper else { return false }
+        return FileManager.default.fileExists(atPath: imageURL(forThemeId: themeId).path)
+    }
+
     public func hasImage(for theme: DashboardTheme) -> Bool {
-        guard theme.capabilities.supportsCustomWallpaper else { return false }
-        return FileManager.default.fileExists(atPath: imageURL(for: theme).path)
+        hasImage(forThemeId: theme.rawValue, supportsCustomWallpaper: theme.capabilities.supportsCustomWallpaper)
     }
 
     public func themesWithImage() -> Set<DashboardTheme> {
@@ -107,10 +127,9 @@ public final class CustomWallpaperStore: @unchecked Sendable {
         return set
     }
 
-    /// Decodes the persisted sanitized JPEG for `theme` from disk (call off main & render threads).
-    public func loadImage(for theme: DashboardTheme) -> CGImage? {
-        guard theme.capabilities.supportsCustomWallpaper else { return nil }
-        let url = imageURL(for: theme)
+    public func loadImage(forThemeId themeId: String, supportsCustomWallpaper: Bool) -> CGImage? {
+        guard supportsCustomWallpaper else { return nil }
+        let url = imageURL(forThemeId: themeId)
         guard FileManager.default.fileExists(atPath: url.path),
               let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else {
@@ -119,18 +138,22 @@ public final class CustomWallpaperStore: @unchecked Sendable {
         return cg
     }
 
-    /// Sanitizes raw picked photo bytes, saves `<theme_id>.jpg` atomically, updates `configs.json`,
-    /// and returns the ready-to-render `CGImage` and new `CustomWallpaperConfig`.
+    /// Decodes the persisted sanitized JPEG for `theme` from disk (call off main & render threads).
+    public func loadImage(for theme: DashboardTheme) -> CGImage? {
+        loadImage(forThemeId: theme.rawValue, supportsCustomWallpaper: theme.capabilities.supportsCustomWallpaper)
+    }
+
     public func saveImportedImage(
         data: Data,
-        for theme: DashboardTheme
+        forThemeId themeId: String,
+        supportsCustomWallpaper: Bool
     ) throws -> (image: CGImage, config: CustomWallpaperConfig) {
-        guard theme.capabilities.supportsCustomWallpaper else {
+        guard supportsCustomWallpaper else {
             throw CustomWallpaperError.unsupportedTheme
         }
         let sanitized = try Self.sanitizeAndAnalyze(imageData: data)
         ensureDirectoryExists()
-        let dst = imageURL(for: theme)
+        let dst = imageURL(forThemeId: themeId)
         do {
             try sanitized.jpegData.write(to: dst, options: .atomic)
             var resValues = URLResourceValues()
@@ -142,7 +165,7 @@ public final class CustomWallpaperStore: @unchecked Sendable {
         }
 
         let updatedConfig: CustomWallpaperConfig = lock.withLock {
-            let prev = cachedConfigs[theme.rawValue] ?? CustomWallpaperConfig()
+            let prev = cachedConfigs[themeId] ?? CustomWallpaperConfig()
             let next = CustomWallpaperConfig(
                 isEnabled: true,
                 zoom: 1.0,
@@ -153,11 +176,40 @@ public final class CustomWallpaperStore: @unchecked Sendable {
                 imageLuminance: sanitized.luminance,
                 revision: prev.revision + 1
             ).clamped()
-            cachedConfigs[theme.rawValue] = next
+            cachedConfigs[themeId] = next
             Self.writeConfigsFile(cachedConfigs, to: baseDirectory.appendingPathComponent("configs.json"))
             return next
         }
         return (sanitized.cgImage, updatedConfig)
+    }
+
+    /// Sanitizes raw picked photo bytes, saves `<theme_id>.jpg` atomically, updates `configs.json`,
+    /// and returns the ready-to-render `CGImage` and new `CustomWallpaperConfig`.
+    public func saveImportedImage(
+        data: Data,
+        for theme: DashboardTheme
+    ) throws -> (image: CGImage, config: CustomWallpaperConfig) {
+        try saveImportedImage(data: data, forThemeId: theme.rawValue, supportsCustomWallpaper: theme.capabilities.supportsCustomWallpaper)
+    }
+
+    @discardableResult
+    public func updateConfig(
+        _ config: CustomWallpaperConfig,
+        forThemeId themeId: String,
+        supportsCustomWallpaper: Bool
+    ) -> CustomWallpaperConfig {
+        guard supportsCustomWallpaper else {
+            return CustomWallpaperConfig(isEnabled: false)
+        }
+        ensureDirectoryExists()
+        return lock.withLock {
+            let prevRev = cachedConfigs[themeId]?.revision ?? 0
+            var next = config.clamped()
+            next.revision = max(prevRev + 1, next.revision)
+            cachedConfigs[themeId] = next
+            Self.writeConfigsFile(cachedConfigs, to: baseDirectory.appendingPathComponent("configs.json"))
+            return next
+        }
     }
 
     /// Updates framing/scrim parameters for `theme`, clamps to safety bounds, bumps revision, and persists.
@@ -166,28 +218,21 @@ public final class CustomWallpaperStore: @unchecked Sendable {
         _ config: CustomWallpaperConfig,
         for theme: DashboardTheme
     ) -> CustomWallpaperConfig {
-        guard theme.capabilities.supportsCustomWallpaper else {
-            return CustomWallpaperConfig(isEnabled: false)
-        }
-        ensureDirectoryExists()
-        return lock.withLock {
-            let prevRev = cachedConfigs[theme.rawValue]?.revision ?? 0
-            var next = config.clamped()
-            next.revision = max(prevRev + 1, next.revision)
-            cachedConfigs[theme.rawValue] = next
+        updateConfig(config, forThemeId: theme.rawValue, supportsCustomWallpaper: theme.capabilities.supportsCustomWallpaper)
+    }
+
+    public func clearWallpaper(forThemeId themeId: String) {
+        let url = imageURL(forThemeId: themeId)
+        try? FileManager.default.removeItem(at: url)
+        lock.withLock {
+            cachedConfigs.removeValue(forKey: themeId)
             Self.writeConfigsFile(cachedConfigs, to: baseDirectory.appendingPathComponent("configs.json"))
-            return next
         }
     }
 
     /// Removes the saved wallpaper image and resets config for `theme`.
     public func clearWallpaper(for theme: DashboardTheme) {
-        let url = imageURL(for: theme)
-        try? FileManager.default.removeItem(at: url)
-        lock.withLock {
-            cachedConfigs.removeValue(forKey: theme.rawValue)
-            Self.writeConfigsFile(cachedConfigs, to: baseDirectory.appendingPathComponent("configs.json"))
-        }
+        clearWallpaper(forThemeId: theme.rawValue)
     }
 
     // MARK: - Pure Image Sanitization & Luminance Analysis

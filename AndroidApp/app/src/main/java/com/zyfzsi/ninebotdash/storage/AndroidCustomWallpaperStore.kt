@@ -58,10 +58,20 @@ class AndroidCustomWallpaperStore private constructor(
         cachedConfigs.putAll(readConfigsFile(configsFile))
     }
 
-    fun imageFile(theme: DashboardTheme): File = File(baseDir, "${theme.rawValue}.jpg")
+    private fun safeStem(themeId: String): String = themeId.replace('/', '_').replace("..", "_")
 
-    fun configFor(theme: DashboardTheme): CustomWallpaperConfig = synchronized(lock) {
-        (cachedConfigs[theme.rawValue] ?: CustomWallpaperConfig()).clamped()
+    fun imageFile(themeId: String): File = File(baseDir, "${safeStem(themeId)}.jpg")
+
+    fun imageFile(theme: DashboardTheme): File = imageFile(theme.rawValue)
+
+    fun configFor(themeId: String): CustomWallpaperConfig = synchronized(lock) {
+        (cachedConfigs[themeId] ?: CustomWallpaperConfig()).clamped()
+    }
+
+    fun configFor(theme: DashboardTheme): CustomWallpaperConfig = configFor(theme.rawValue)
+
+    fun allConfigsById(): Map<String, CustomWallpaperConfig> = synchronized(lock) {
+        cachedConfigs.mapValues { it.value.clamped() }
     }
 
     fun allConfigs(): Map<DashboardTheme, CustomWallpaperConfig> {
@@ -75,11 +85,14 @@ class AndroidCustomWallpaperStore private constructor(
         return result
     }
 
-    fun hasImage(theme: DashboardTheme): Boolean {
-        if (!theme.capabilities.supportsCustomWallpaper) return false
-        val f = imageFile(theme)
+    fun hasImage(themeId: String, supportsCustomWallpaper: Boolean): Boolean {
+        if (!supportsCustomWallpaper) return false
+        val f = imageFile(themeId)
         return f.isFile && f.length() > 0L
     }
+
+    fun hasImage(theme: DashboardTheme): Boolean =
+        hasImage(theme.rawValue, theme.capabilities.supportsCustomWallpaper)
 
     fun themesWithImage(): Set<DashboardTheme> {
         val out = LinkedHashSet<DashboardTheme>()
@@ -89,10 +102,9 @@ class AndroidCustomWallpaperStore private constructor(
         return out
     }
 
-    /** Decodes the saved sanitized JPEG for [theme] from private storage (call off main & render threads). */
-    fun loadBitmap(theme: DashboardTheme): Bitmap? {
-        if (!theme.capabilities.supportsCustomWallpaper) return null
-        val file = imageFile(theme)
+    fun loadBitmap(themeId: String, supportsCustomWallpaper: Boolean): Bitmap? {
+        if (!supportsCustomWallpaper) return null
+        val file = imageFile(themeId)
         if (!file.isFile || file.length() <= 0L) return null
         return runCatching {
             val opts = BitmapFactory.Options().apply {
@@ -102,17 +114,17 @@ class AndroidCustomWallpaperStore private constructor(
         }.getOrNull()
     }
 
-    /**
-     * Reads [uri] via [context.contentResolver], sanitizes the static image (EXIF orientation,
-     * max edge `1600 px`, opaque black alpha flattening, Rec.709 luminance analysis, EXIF strip),
-     * saves atomically for [theme], and returns `(bitmap, updatedConfig)`.
-     */
+    /** Decodes the saved sanitized JPEG for [theme] from private storage (call off main & render threads). */
+    fun loadBitmap(theme: DashboardTheme): Bitmap? =
+        loadBitmap(theme.rawValue, theme.capabilities.supportsCustomWallpaper)
+
     fun saveImportedUri(
         context: Context,
         uri: Uri,
-        theme: DashboardTheme
+        themeId: String,
+        supportsCustomWallpaper: Boolean
     ): Result<Pair<Bitmap, CustomWallpaperConfig>> {
-        if (!theme.capabilities.supportsCustomWallpaper) {
+        if (!supportsCustomWallpaper) {
             return Result.failure(IllegalArgumentException("当前主题未声明支持自定义静态壁纸"))
         }
         val rawBytes = runCatching {
@@ -120,20 +132,28 @@ class AndroidCustomWallpaperStore private constructor(
         }.getOrElse { err ->
             return Result.failure(IllegalArgumentException(err.message ?: "无法读取所选图片"))
         }
-        return saveImportedBytes(rawBytes, theme)
+        return saveImportedBytes(rawBytes, themeId, supportsCustomWallpaper)
     }
+
+    fun saveImportedUri(
+        context: Context,
+        uri: Uri,
+        theme: DashboardTheme
+    ): Result<Pair<Bitmap, CustomWallpaperConfig>> =
+        saveImportedUri(context, uri, theme.rawValue, theme.capabilities.supportsCustomWallpaper)
 
     fun saveImportedBytes(
         rawBytes: ByteArray,
-        theme: DashboardTheme
+        themeId: String,
+        supportsCustomWallpaper: Boolean
     ): Result<Pair<Bitmap, CustomWallpaperConfig>> {
-        if (!theme.capabilities.supportsCustomWallpaper) {
+        if (!supportsCustomWallpaper) {
             return Result.failure(IllegalArgumentException("当前主题未声明支持自定义静态壁纸"))
         }
         val sanitized = sanitizeAndAnalyze(rawBytes).getOrElse { return Result.failure(it) }
         baseDir.mkdirs()
-        val dst = imageFile(theme)
-        val tmp = File(baseDir, "${theme.rawValue}.jpg.tmp")
+        val dst = imageFile(themeId)
+        val tmp = File(baseDir, "${safeStem(themeId)}.jpg.tmp")
         val writeOk = runCatching {
             tmp.writeBytes(sanitized.jpegBytes)
             if (dst.exists()) dst.delete()
@@ -148,7 +168,7 @@ class AndroidCustomWallpaperStore private constructor(
         }
 
         val updatedConfig = synchronized(lock) {
-            val prev = cachedConfigs[theme.rawValue] ?: CustomWallpaperConfig()
+            val prev = cachedConfigs[themeId] ?: CustomWallpaperConfig()
             val next = CustomWallpaperConfig(
                 isEnabled = true,
                 zoom = 1.0,
@@ -159,35 +179,46 @@ class AndroidCustomWallpaperStore private constructor(
                 imageLuminance = sanitized.luminance,
                 revision = prev.revision + 1
             ).clamped()
-            cachedConfigs[theme.rawValue] = next
+            cachedConfigs[themeId] = next
             writeConfigsFile(cachedConfigs, configsFile)
             next
         }
         return Result.success(sanitized.bitmap to updatedConfig)
     }
 
-    fun updateConfig(config: CustomWallpaperConfig, theme: DashboardTheme): CustomWallpaperConfig {
-        if (!theme.capabilities.supportsCustomWallpaper) {
+    fun saveImportedBytes(
+        rawBytes: ByteArray,
+        theme: DashboardTheme
+    ): Result<Pair<Bitmap, CustomWallpaperConfig>> =
+        saveImportedBytes(rawBytes, theme.rawValue, theme.capabilities.supportsCustomWallpaper)
+
+    fun updateConfig(config: CustomWallpaperConfig, themeId: String, supportsCustomWallpaper: Boolean): CustomWallpaperConfig {
+        if (!supportsCustomWallpaper) {
             return CustomWallpaperConfig(isEnabled = false)
         }
         baseDir.mkdirs()
         return synchronized(lock) {
-            val prevRev = cachedConfigs[theme.rawValue]?.revision ?: 0
+            val prevRev = cachedConfigs[themeId]?.revision ?: 0
             val clamped = config.clamped()
             val next = clamped.copy(revision = max(prevRev + 1, clamped.revision))
-            cachedConfigs[theme.rawValue] = next
+            cachedConfigs[themeId] = next
             writeConfigsFile(cachedConfigs, configsFile)
             next
         }
     }
 
-    fun clearWallpaper(theme: DashboardTheme) {
-        runCatching { imageFile(theme).delete() }
+    fun updateConfig(config: CustomWallpaperConfig, theme: DashboardTheme): CustomWallpaperConfig =
+        updateConfig(config, theme.rawValue, theme.capabilities.supportsCustomWallpaper)
+
+    fun clearWallpaper(themeId: String) {
+        runCatching { imageFile(themeId).delete() }
         synchronized(lock) {
-            cachedConfigs.remove(theme.rawValue)
+            cachedConfigs.remove(themeId)
             writeConfigsFile(cachedConfigs, configsFile)
         }
     }
+
+    fun clearWallpaper(theme: DashboardTheme) = clearWallpaper(theme.rawValue)
 
     companion object {
         const val MAX_PIXEL_DIMENSION = 1600

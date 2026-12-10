@@ -8,6 +8,7 @@ import com.zyfzsi.ninebotdash.core.battery.BatterySourceKind
 import com.zyfzsi.ninebotdash.core.navigation.NavigationManeuver
 import com.zyfzsi.ninebotdash.core.navigation.NavigationStatus
 import com.zyfzsi.ninebotdash.core.telemetry.DashboardTheme
+import com.zyfzsi.ninebotdash.core.telemetry.ThemeCapabilities
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import java.util.Locale
@@ -188,7 +189,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
     val idleKeepaliveInterval: Double = max(0.2, idleKeepaliveInterval)
 
     private data class VisualState(
-        val theme: DashboardTheme,
+        val themeId: String,
         val isSimulated: Boolean,
         val telemetrySource: TelemetrySource,
         val bleConnected: Boolean,
@@ -251,6 +252,22 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         uptime: Double,
         antiPreempt: Boolean = false,
         antiPreemptInterval: Double = 0.2
+    ): Boolean = shouldSend(
+        snapshot = snapshot,
+        themeId = theme.rawValue,
+        capabilities = theme.capabilities,
+        uptime = uptime,
+        antiPreempt = antiPreempt,
+        antiPreemptInterval = antiPreemptInterval
+    )
+
+    fun shouldSend(
+        snapshot: TelemetrySnapshot,
+        themeId: String,
+        capabilities: ThemeCapabilities,
+        uptime: Double,
+        antiPreempt: Boolean = false,
+        antiPreemptInterval: Double = 0.2
     ): Boolean {
         val speed = max(0.0, snapshot.speedKmh)
         val watts = snapshot.vehiclePowerWatts ?: 0.0
@@ -278,7 +295,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
         val nitroFXActive = nitroActiveNow || (uptime - lastNitroActiveUptime) < 0.85
         val significantG = abs(snapshot.longitudinalG) >= 0.08
 
-        val supportsNav = theme.capabilities.supportsNavigation
+        val supportsNav = capabilities.supportsNavigation
         val navStatusVal = snapshot.navigation?.status
         val navSessionActive = supportsNav && (
             navStatusVal == NavigationStatus.PLANNING ||
@@ -299,10 +316,10 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             lastGearTransitionUptime = uptime
         }
         lastGearKey = currentGearKey
-        val gearHoldWindow = if (theme.capabilities.requiresNinebotBLE) 1.25 else 0.90
+        val gearHoldWindow = if (capabilities.requiresNinebotBLE) 1.25 else 0.90
         val gearTransitionActive = (uptime - lastGearTransitionUptime) < gearHoldWindow
 
-        val wallpaperActive = theme.capabilities.supportsCustomWallpaper && snapshot.wallpaper.hasWallpaper
+        val wallpaperActive = capabilities.supportsCustomWallpaper && snapshot.wallpaper.hasWallpaper
         val currentWallpaperKey = if (wallpaperActive) {
             val dimPct = (snapshot.wallpaper.dimStrength * 100.0).roundToInt()
             "${snapshot.wallpaper.revision}|$dimPct|${if (snapshot.wallpaper.dynamicRidingVeil) 1 else 0}"
@@ -328,7 +345,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             (uptime - lastWallpaperVeilTransitionUptime) < 2.6
 
         val current = VisualState(
-            theme = theme,
+            themeId = themeId,
             isSimulated = snapshot.isSimulated,
             telemetrySource = snapshot.telemetrySource,
             bleConnected = snapshot.bleConnected,
@@ -384,7 +401,7 @@ class DashboardFrameGate(idleKeepaliveInterval: Double = 0.5) {
             weatherBannerActive
 
         var effectiveIdleInterval = idleKeepaliveInterval
-        if (theme.isContinuousDynamic) {
+        if (capabilities.isContinuousDynamic) {
             effectiveIdleInterval = min(effectiveIdleInterval, 0.08)
         }
         if (antiPreempt) {

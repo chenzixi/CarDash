@@ -69,14 +69,15 @@ public enum TelemetrySourceArbiter {
             }
         }
 
-        // Gear priority: External Controller (when online and reporting a valid gear) > Ninebot BLE `DIS 0x01:0x09`.
-        let ctrlGear = activeControllerConnected
-            ? controllerTelemetry.gear.map { VehicleGearReading.fromExternalControllerRaw($0) }
-            : nil
-        if let ctrlGear, ctrlGear.hasData {
-            snap.vehicleGear = ctrlGear
-        } else if ninebotConnected, let nbGearRaw = freshNinebot.gearRaw {
+        // Gear: Ninebot vehicle BLE `DIS 0x01:0x09` wins when it is connected and reporting.
+        // Non-Ninebot hardware (no vehicle BLE at all) still falls back to the external
+        // motor controller (APT / 远驱), otherwise those builds would show no gear.
+        if ninebotConnected, let nbGearRaw = freshNinebot.gearRaw {
             snap.vehicleGear = VehicleGearReading.fromNinebotRaw(nbGearRaw)
+        } else if activeControllerConnected,
+                  let ctrlGear = controllerTelemetry.gear.map({ VehicleGearReading.fromExternalControllerRaw($0) }),
+                  ctrlGear.hasData {
+            snap.vehicleGear = ctrlGear
         } else {
             snap.vehicleGear = VehicleGearReading()
         }

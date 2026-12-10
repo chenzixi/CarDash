@@ -74,16 +74,18 @@ object TelemetrySourceArbiter {
             )
         }
 
-        // Gear priority: External Controller (when online and reporting a valid gear) > Ninebot BLE `DIS 0x01:0x09`.
-        val ctrlGear = if (activeControllerConnected) {
-            controllerTelemetry.gear?.let { VehicleGearReading.fromExternalControllerRaw(it) }
+        // Gear: Ninebot vehicle BLE wins; hardware without vehicle BLE falls back to the external controller.
+        val ctrlGear = if (activeControllerConnected && controllerTelemetry.gear != null) {
+            VehicleGearReading.fromExternalControllerRaw(controllerTelemetry.gear)
         } else {
             null
         }
-        val resolvedGear = when {
-            ctrlGear != null && ctrlGear.hasData -> ctrlGear
-            ninebotConnected && freshNinebot.gearRaw != null -> VehicleGearReading.fromNinebotRaw(freshNinebot.gearRaw)
-            else -> VehicleGearReading()
+        val resolvedGear = if (ninebotConnected && freshNinebot.gearRaw != null) {
+            VehicleGearReading.fromNinebotRaw(freshNinebot.gearRaw)
+        } else if (ctrlGear != null && ctrlGear.hasData) {
+            ctrlGear
+        } else {
+            VehicleGearReading()
         }
         snap = snap.copy(vehicleGear = resolvedGear)
 

@@ -18,7 +18,7 @@ import NinebotDashCore
 struct CustomWallpaperEditorView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject var controller: DashboardController
-    @State private var targetTheme: DashboardTheme
+    @State private var targetSelection: ThemeSelection
     let initialScreenProfile: DashScreenProfile
     var embedsInNavigationStack: Bool = true
     var allowThemeSwitching: Bool = false
@@ -41,8 +41,40 @@ struct CustomWallpaperEditorView: View {
 
     @StateObject private var renderHost = EditorPreviewRendererHost()
 
-    private static var supportedThemes: [DashboardTheme] {
-        DashboardTheme.allCases.filter { $0.capabilities.supportsCustomWallpaper }
+    private var supportedDescriptors: [AnyThemeDescriptor] {
+        controller.allThemeDescriptors.filter { $0.capabilities.supportsCustomWallpaper }
+    }
+
+    private var targetDescriptor: AnyThemeDescriptor {
+        supportedDescriptors.first { $0.selection == targetSelection }
+            ?? supportedDescriptors.first
+            ?? AnyThemeDescriptor(builtin: .cyberSport)
+    }
+
+    init(
+        controller: DashboardController,
+        initialSelection: ThemeSelection,
+        initialScreenProfile: DashScreenProfile? = nil,
+        embedsInNavigationStack: Bool = true,
+        allowThemeSwitching: Bool = false,
+        onDone: (() -> Void)? = nil
+    ) {
+        self.controller = controller
+        let supported = controller.allThemeDescriptors.filter { $0.capabilities.supportsCustomWallpaper }
+        let resolvedSelection: ThemeSelection
+        if supported.contains(where: { $0.selection == initialSelection }) {
+            resolvedSelection = initialSelection
+        } else {
+            resolvedSelection = supported.first?.selection ?? .builtin(.cyberSport)
+        }
+        _targetSelection = State(initialValue: resolvedSelection)
+        let profile = initialScreenProfile ?? controller.dashboardModel.screenProfile
+        self.initialScreenProfile = profile
+        self.embedsInNavigationStack = embedsInNavigationStack
+        self.allowThemeSwitching = allowThemeSwitching
+        self.onDone = onDone
+        let hasKeepout = profile.topInset > 0 || profile.floatingKeepout != nil
+        _showKeepoutGuides = State(initialValue: hasKeepout)
     }
 
     init(
@@ -53,18 +85,14 @@ struct CustomWallpaperEditorView: View {
         allowThemeSwitching: Bool = false,
         onDone: (() -> Void)? = nil
     ) {
-        self.controller = controller
-        let resolvedTheme = theme.capabilities.supportsCustomWallpaper
-            ? theme
-            : (Self.supportedThemes.first ?? .cyberSport)
-        _targetTheme = State(initialValue: resolvedTheme)
-        let profile = initialScreenProfile ?? controller.dashboardModel.screenProfile
-        self.initialScreenProfile = profile
-        self.embedsInNavigationStack = embedsInNavigationStack
-        self.allowThemeSwitching = allowThemeSwitching
-        self.onDone = onDone
-        let hasKeepout = profile.topInset > 0 || profile.floatingKeepout != nil
-        _showKeepoutGuides = State(initialValue: hasKeepout)
+        self.init(
+            controller: controller,
+            initialSelection: .builtin(theme),
+            initialScreenProfile: initialScreenProfile,
+            embedsInNavigationStack: embedsInNavigationStack,
+            allowThemeSwitching: allowThemeSwitching,
+            onDone: onDone
+        )
     }
 
     private var previewAspect: CGFloat {
@@ -104,8 +132,8 @@ struct CustomWallpaperEditorView: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
-        .task(id: targetTheme) {
-            await loadStateForTheme(targetTheme)
+        .task(id: targetDescriptor.id) {
+            await loadStateForDescriptor(targetDescriptor)
         }
         .onChange(of: pickedItem) { newItem in
             guard let newItem else { return }
@@ -156,7 +184,7 @@ struct CustomWallpaperEditorView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(DS.accentText)
             VStack(alignment: .leading, spacing: 2) {
-                Text("为「\(targetTheme.displayName)」独立配置背景")
+                Text("为「\(targetDescriptor.displayName)」独立配置背景")
                     .font(.subheadline.weight(.bold))
                     .foregroundStyle(DS.textPrimary)
                 Text("预览机型：\(initialScreenProfile.displayName) · 单指拖拽、双指缩放调整构图")
@@ -174,18 +202,18 @@ struct CustomWallpaperEditorView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(DS.textSecondary)
                 Spacer()
-                Text("\(Self.supportedThemes.count) 款支持")
+                Text("\(supportedDescriptors.count) 款支持")
                     .font(.caption2.monospacedDigit())
                     .foregroundStyle(DS.textTertiary)
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(Self.supportedThemes) { theme in
-                        let isSel = theme == targetTheme
-                        let hasImg = controller.hasCustomWallpaperImage(for: theme)
-                        let active = controller.isCustomWallpaperActive(for: theme)
+                    ForEach(supportedDescriptors) { desc in
+                        let isSel = desc.selection == targetDescriptor.selection
+                        let hasImg = controller.hasCustomWallpaperImage(for: desc)
+                        let active = controller.isCustomWallpaperActive(for: desc)
                         Button {
-                            targetTheme = theme
+                            targetSelection = desc.selection
                         } label: {
                             HStack(spacing: 5) {
                                 if hasImg {
@@ -193,7 +221,7 @@ struct CustomWallpaperEditorView: View {
                                         .fill(active ? DS.green : DS.amber)
                                         .frame(width: 6, height: 6)
                                 }
-                                Text(theme.displayName)
+                                Text(desc.displayName)
                                     .font(.caption.weight(isSel ? .bold : .medium))
                             }
                             .padding(.horizontal, 11)
@@ -235,7 +263,7 @@ struct CustomWallpaperEditorView: View {
                             VStack(spacing: 6) {
                                 Image(systemName: "photo.badge.plus")
                                     .font(.title2.weight(.semibold))
-                                Text("选择「\(targetTheme.displayName)」专属照片")
+                                Text("选择「\(targetDescriptor.displayName)」专属照片")
                                     .font(.footnote.weight(.semibold))
                             }
                             .foregroundStyle(Color.white)
@@ -384,7 +412,7 @@ struct CustomWallpaperEditorView: View {
                     }
                 )) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("启用「\(targetTheme.displayName)」自定义壁纸")
+                        Text("启用「\(targetDescriptor.displayName)」自定义壁纸")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(DS.textPrimary)
                         Text("关闭可临时恢复纯黑背景，保留已裁切照片")
@@ -563,10 +591,10 @@ struct CustomWallpaperEditorView: View {
 
     // MARK: - Actions
 
-    private func loadStateForTheme(_ theme: DashboardTheme) async {
+    private func loadStateForDescriptor(_ descriptor: AnyThemeDescriptor) async {
         errorMessage = nil
-        draftConfig = controller.wallpaperConfig(for: theme)
-        loadedImage = await controller.loadCustomWallpaperImage(for: theme)
+        draftConfig = controller.wallpaperConfig(forThemeId: descriptor.id)
+        loadedImage = await controller.loadCustomWallpaperImage(for: descriptor)
         scheduleRender()
     }
 
@@ -582,7 +610,7 @@ struct CustomWallpaperEditorView: View {
                 errorMessage = CustomWallpaperError.emptyImageData.localizedDescription
                 return
             }
-            let (cg, cfg) = try await controller.importCustomWallpaper(data: data, for: targetTheme)
+            let (cg, cfg) = try await controller.importCustomWallpaper(data: data, for: targetDescriptor)
             loadedImage = cg
             draftConfig = cfg
             scheduleRender()
@@ -601,12 +629,12 @@ struct CustomWallpaperEditorView: View {
     private func clearCurrentWallpaper() {
         loadedImage = nil
         draftConfig = CustomWallpaperConfig()
-        controller.clearCustomWallpaper(for: targetTheme)
+        controller.clearCustomWallpaper(for: targetDescriptor)
         scheduleRender()
     }
 
     private func commitDraftConfig() {
-        controller.updateCustomWallpaperConfig(draftConfig, for: targetTheme, loadedImage: loadedImage)
+        controller.updateCustomWallpaperConfig(draftConfig, for: targetDescriptor, loadedImage: loadedImage)
         scheduleRender()
     }
 
@@ -646,7 +674,8 @@ struct CustomWallpaperEditorView: View {
         )
         renderHost.render(
             snapshot: snap,
-            theme: targetTheme,
+            descriptor: targetDescriptor,
+            hotThemeStore: controller.hotThemeStore,
             screenProfile: initialScreenProfile,
             keepoutGuides: showKeepoutGuides,
             wallpaperImage: loadedImage,
@@ -663,7 +692,8 @@ private final class EditorPreviewRendererHost: ObservableObject {
 
     func render(
         snapshot: TelemetrySnapshot,
-        theme: DashboardTheme,
+        descriptor: AnyThemeDescriptor,
+        hotThemeStore: HotThemeStore,
         screenProfile: DashScreenProfile,
         keepoutGuides: Bool,
         wallpaperImage: CGImage?,
@@ -673,10 +703,16 @@ private final class EditorPreviewRendererHost: ObservableObject {
         let seq = latestSeq
         queue.async { [weak self] in
             guard let self else { return }
-            self.renderer.setCustomWallpaper(wallpaperImage, for: theme, config: wallpaperConfig)
+            self.renderer.hotThemeStore = hotThemeStore
+            self.renderer.setCustomWallpaper(
+                wallpaperImage,
+                forThemeId: descriptor.id,
+                supportsCustomWallpaper: descriptor.capabilities.supportsCustomWallpaper,
+                config: wallpaperConfig
+            )
             guard let pb = self.renderer.renderPixelBuffer(
                 snapshot: snapshot,
-                theme: theme,
+                selection: descriptor.selection,
                 screenProfile: screenProfile,
                 drawKeepoutGuides: keepoutGuides
             ),

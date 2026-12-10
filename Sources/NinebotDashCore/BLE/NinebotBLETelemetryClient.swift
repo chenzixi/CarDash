@@ -246,6 +246,7 @@ public final class NinebotBLETelemetryClient {
     private var lowFreqIndex = 0
     private var yieldLowFreqIndex = 0
     private var yieldLastPolledOverlay = false
+    private var lastYieldLowFreqUptime: TimeInterval = 0
     private var pollsSinceLastLowFreq = 0
     private var externalControllerYieldMode = false
     private var backgroundStandbyMode = false
@@ -263,18 +264,18 @@ public final class NinebotBLETelemetryClient {
     private var lastLoggedGearRaw: Int?
 
     /// Pure cross-platform policy resolving the required Ninebot `DIS 0x01:0x09` polling mode from
-    /// active theme capabilities, BLE advanced diagnostic visibility, and external-controller gear ownership.
+    /// active theme capabilities and BLE advanced diagnostic visibility.
+    /// Vehicle gear is strictly sourced from Ninebot BLE (never overridden by external controllers).
     public static func resolveGearPollingMode(
         themeCapabilities: ThemeCapabilities,
-        diagnosticProbeActive: Bool,
-        externalControllerSuppliesGear: Bool
+        diagnosticProbeActive: Bool
     ) -> NinebotGearPollingMode {
         if diagnosticProbeActive {
-            return (themeCapabilities.usesGear && themeCapabilities.requiresNinebotBLE && !externalControllerSuppliesGear)
+            return (themeCapabilities.usesGear && themeCapabilities.requiresNinebotBLE)
                 ? .fast
                 : .standard
         }
-        guard themeCapabilities.usesGear, !externalControllerSuppliesGear else {
+        guard themeCapabilities.usesGear else {
             return .off
         }
         return themeCapabilities.requiresNinebotBLE ? .fast : .standard
@@ -300,6 +301,9 @@ public final class NinebotBLETelemetryClient {
             } else if previousMode == .off {
                 self.lastGearPollUptime = 0
                 self.lastGearChangeUptime = 0
+                if self.externalControllerYieldMode && !self.backgroundStandbyMode && self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
+                    self.scheduleNextPollOnQueue(delayOverride: self.timing.pollIntervalSec)
+                }
             }
         }
     }
@@ -333,7 +337,8 @@ public final class NinebotBLETelemetryClient {
             self.externalControllerYieldMode = enabled
             if enabled {
                 self.yieldLastPolledOverlay = false
-                self.emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态、原厂胎压与原车电量/续航）")
+                self.lastYieldLowFreqUptime = 0
+                self.emitLog("外接控制器已接管车速与功率，九号蓝牙自动降频保活（保留自动开屏、锁车状态、原厂胎压、原厂档位与原车电量/续航）")
             } else {
                 self.emitLog("外接控制器已离线或关闭车速接管，九号蓝牙恢复高频遥测轮询")
                 if !self.backgroundStandbyMode && self.userWantsConnection && self.session?.isAuthenticated == true && self.inFlight == nil {
@@ -366,6 +371,7 @@ public final class NinebotBLETelemetryClient {
                 self.perFieldFailCounts[.tirePressure] = 0
                 self.consecutiveEmptyTireReads = 0
                 self.yieldLastPolledOverlay = false
+                self.lastYieldLowFreqUptime = 0
                 if isAuthed {
                     self.emitLog("回到前台或开始推流，九号蓝牙已恢复正常遥测轮询")
                     if self.inFlight == nil {
@@ -503,6 +509,7 @@ public final class NinebotBLETelemetryClient {
             self.lockedVoltageCandidateIndex = nil
             self.yieldLowFreqIndex = 0
             self.yieldLastPolledOverlay = false
+            self.lastYieldLowFreqUptime = 0
             self.hasEverReceivedTireSamples = false
             self.consecutiveEmptyTireReads = 0
             self.lastGearPollUptime = 0
@@ -602,6 +609,7 @@ public final class NinebotBLETelemetryClient {
             self.lockedVoltageCandidateIndex = nil
             self.yieldLowFreqIndex = 0
             self.yieldLastPolledOverlay = false
+            self.lastYieldLowFreqUptime = 0
             self.hasEverReceivedTireSamples = false
             self.consecutiveEmptyTireReads = 0
             self.lastSpeedSuccessUptime = 0
@@ -710,6 +718,7 @@ public final class NinebotBLETelemetryClient {
             self.loggedFactoryNosDetected = false
             self.yieldLowFreqIndex = 0
             self.yieldLastPolledOverlay = false
+            self.lastYieldLowFreqUptime = 0
             self.hasEverReceivedTireSamples = false
             self.consecutiveEmptyTireReads = 0
             self.lastGearPollUptime = 0
@@ -1035,6 +1044,7 @@ public final class NinebotBLETelemetryClient {
         speedWindowStart = 0
         speedWindowCount = 0
         yieldLastPolledOverlay = false
+        lastYieldLowFreqUptime = 0
         hasEverReceivedTireSamples = false
         consecutiveEmptyTireReads = 0
         perFieldCooldownUntil.removeValue(forKey: .tirePressure)
@@ -1575,7 +1585,11 @@ public final class NinebotBLETelemetryClient {
             if backgroundStandbyMode && !hasReadyTFT {
                 interval = max(timing.pollIntervalSec, timing.backgroundStandbyPollIntervalSec)
             } else if externalControllerYieldMode && !hasReadyTFT {
-                interval = max(timing.pollIntervalSec, timing.externalControllerYieldPollIntervalSec)
+                if gearPollingMode != .off && isFieldReadyOnQueue(.gear, now: now) {
+                    interval = yieldGearPollIntervalOnQueue(now: now)
+                } else {
+                    interval = max(timing.pollIntervalSec, timing.externalControllerYieldPollIntervalSec)
+                }
             } else {
                 interval = timing.pollIntervalSec
             }
@@ -2144,12 +2158,25 @@ public final class NinebotBLETelemetryClient {
         return data.map { String(format: "%02X", $0) }.joined(separator: " ")
     }
 
+    private func isFieldReadyOnQueue(_ field: NinebotTelemetryField, now: TimeInterval) -> Bool {
+        let spec = activeProfile.spec(for: field)
+        guard spec.enabled else { return false }
+        if let until = perFieldCooldownUntil[field], now < until { return false }
+        return true
+    }
+
+    private func yieldGearPollIntervalOnQueue(now: TimeInterval) -> TimeInterval {
+        let baseYieldInterval = max(timing.pollIntervalSec, timing.externalControllerYieldPollIntervalSec)
+        let inShiftBurst = lastGearChangeUptime > 0 && (now - lastGearChangeUptime) < 3.0
+        let target: TimeInterval = (everSucceededFields.contains(.gear) && (gearPollingMode == .fast || inShiftBurst))
+            ? 0.25
+            : 0.45
+        return max(timing.pollIntervalSec, min(baseYieldInterval, target))
+    }
+
     private func selectNextField(now: TimeInterval) -> NinebotTelemetryField? {
         func isReady(_ field: NinebotTelemetryField) -> Bool {
-            let spec = activeProfile.spec(for: field)
-            guard spec.enabled else { return false }
-            if let until = perFieldCooldownUntil[field], now < until { return false }
-            return true
+            isFieldReadyOnQueue(field, now: now)
         }
 
         if backgroundStandbyMode {
@@ -2191,15 +2218,17 @@ public final class NinebotBLETelemetryClient {
                 return nil
             }
 
-            let baseYieldInterval = timing.externalControllerYieldPollIntervalSec
+            let baseYieldInterval = max(timing.pollIntervalSec, timing.externalControllerYieldPollIntervalSec)
             let nosInterval = (!loggedFactoryNosDetected && consecutiveZeroNosReads >= 6)
                 ? max(5.0, baseYieldInterval * 4.0)
                 : max(baseYieldInterval * 2.0, timing.pollIntervalSec)
-            let gearInterval = max(baseYieldInterval * 2.0, timing.pollIntervalSec)
+            let gearInterval = yieldGearPollIntervalOnQueue(now: now)
+            let lowFreqDue = (lastYieldLowFreqUptime == 0 || (now - lastYieldLowFreqUptime) >= baseYieldInterval)
 
             let readyLowFreq = nextReadyYieldLowFreq()
-            if yieldLastPolledOverlay, let chosen = readyLowFreq {
+            if yieldLastPolledOverlay && lowFreqDue, let chosen = readyLowFreq {
                 yieldLastPolledOverlay = false
+                lastYieldLowFreqUptime = now
                 yieldLowFreqIndex = (chosen.index + 1) % yieldLowFreqOrder.count
                 pollsSinceLastLowFreq = 0
                 return chosen.field
@@ -2227,6 +2256,7 @@ public final class NinebotBLETelemetryClient {
             }
             if let chosen = readyLowFreq {
                 yieldLastPolledOverlay = false
+                lastYieldLowFreqUptime = now
                 yieldLowFreqIndex = (chosen.index + 1) % yieldLowFreqOrder.count
                 pollsSinceLastLowFreq = 0
                 return chosen.field
@@ -2256,7 +2286,7 @@ public final class NinebotBLETelemetryClient {
         }
 
         // Demand-driven adaptive gear polling (`DIS 0x01:0x09`):
-        // - `.off` (default for non-gear themes or when external controller supplies live gear): 0 BLE reads!
+        // - `.off` (default for non-gear themes): 0 BLE reads!
         // - `.standard`: ~0.42s (~2.3 Hz) + 3.0s post-shift burst (0.15s stationary / 0.20s riding);
         // - `.fast` (gear-FX themes like `gearshift`): 0.15s stationary / 0.20s riding (~3.5–5.5 Hz).
         // Speed anti-stall priority (>= 0.30s) always runs ahead of `.gear`; unsupported scooters enter exponential cooldown (15s..300s).
@@ -2548,6 +2578,7 @@ public final class NinebotBLETelemetryClient {
         speedWindowStart = 0
         speedWindowCount = 0
         yieldLastPolledOverlay = false
+        lastYieldLowFreqUptime = 0
         hasEverReceivedTireSamples = false
         consecutiveEmptyTireReads = 0
         perFieldCooldownUntil.removeValue(forKey: .tirePressure)
