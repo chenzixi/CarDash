@@ -239,7 +239,7 @@ private fun drawPinkWormholeSpeedCore(canvas: DashCanvas, cx: Double, cy: Double
     if (stage.navMixEase < 0.1) {
         val disturbX = stage.upperFreeRect.maxX - mWx(m, 24.0)
         val disturbY = stage.workRect.minY + mHy(m, 24.0)
-        val disturbValText = String(format = "%.0f%%", fx.disturbanceIndex * 100.0)
+        val disturbValText = "${roundInt(fx.disturbanceIndex * 100.0)}%"
         canvas.drawText(text = "扰动指数", x = disturbX, y = disturbY - mHy(m, 10.0), size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, 0.85), align = DashTextAlign.RIGHT)
         canvas.drawText(text = disturbValText, x = disturbX, y = disturbY, size = mSp(m, 16.0), weight = DashFontWeight.HEAVY, color = wormholeHeatColor(fx.disturbanceIndex, pal = wp), align = DashTextAlign.RIGHT, monoDigits = true)
     }

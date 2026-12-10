@@ -286,7 +286,7 @@ private func drawPinkWormholeSpeedCore(
     if stage.navMixEase < 0.1 {
         let disturbX = stage.upperFreeRect.maxX - mWx(m, 24.0)
         let disturbY = stage.workRect.minY + mHy(m, 24.0)
-        let disturbValText = String(format: "%.0f%%", fx.disturbanceIndex * 100.0)
+        let disturbValText = "\(roundInt(fx.disturbanceIndex * 100.0))%"
         canvas.drawText(text: "扰动指数", x: disturbX, y: disturbY - mHy(m, 10.0), size: mSp(m, 11.5), weight: DashFontWeight.bold, color: withAlpha(pal.textMuted, 0.85), align: DashTextAlign.right)
         canvas.drawText(text: disturbValText, x: disturbX, y: disturbY, size: mSp(m, 16.0), weight: DashFontWeight.heavy, color: wormholeHeatColor(fx.disturbanceIndex, pal: wp), align: DashTextAlign.right, monoDigits: true)
     }
