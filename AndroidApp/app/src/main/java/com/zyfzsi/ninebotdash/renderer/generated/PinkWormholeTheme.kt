@@ -102,7 +102,7 @@ private fun wormholeHeatColor(t: Double, pal: PinkWormholePalette, alpha: Double
 private fun buildHexagonGatePath(cx: Double, cy: Double, radius: Double): DashPath {
     val path = DashPath()
     for (i in 0 until 6) {
-        val ang = Double(i) * 2.0 * DASH_PI / 6.0 - DASH_PI * 0.5
+        val ang = toDouble(i) * 2.0 * DASH_PI / 6.0 - DASH_PI * 0.5
         val px = cx + radius * dCos(ang)
         val py = cy + radius * dSin(ang)
         if (i == 0) {
@@ -175,7 +175,7 @@ private fun drawPinkWormholeScene(canvas: DashCanvas, coreCx: Double, coreCy: Do
             val col = wormholeHeatColor(u * 0.72 + fx.speedFrac * 0.28, pal = wp)
             val alpha = vis * (0.30 + 0.48 * u) * (0.70 + 0.30 * fx.disturbanceIndex)
             val lw = mLine(m, 1.4 + 1.8 * u)
-            canvas.strokePath(path = path, color = withAlpha(col, dMin(0.95, alpha)), lineWidth = lw, cap = .butt, join = .miter, dash = null)
+            canvas.strokePath(path = path, color = withAlpha(col, dMin(0.95, alpha)), lineWidth = lw, cap = DashLineCap.BUTT, join = DashLineJoin.MITER, dash = null)
         }
     }
     // 向内飘散粉色粒子
@@ -191,7 +191,7 @@ private fun drawPinkWormholeScene(canvas: DashCanvas, coreCx: Double, coreCy: Do
             val y1 = coreCy + dSin(theta) * r0
             val x2 = coreCx + dCos(theta) * (r0 + particleLen)
             val y2 = coreCy + dSin(theta) * (r0 + particleLen)
-            canvas.drawLine(x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(wp.particleGlow, pAlpha), width = mLine(m, 1.2 + 1.1 * u), cap = .round)
+            canvas.drawLine(x1 = x1, y1 = y1, x2 = x2, y2 = y2, color = withAlpha(wp.particleGlow, pAlpha), width = mLine(m, 1.2 + 1.1 * u), cap = DashLineCap.ROUND)
         }
     }
     // 奇点呼吸脉冲光晕
@@ -206,17 +206,17 @@ private fun drawPinkWormholeScene(canvas: DashCanvas, coreCx: Double, coreCy: Do
         val flowOff = fx.cornerFlowPhase * cornerSize
         val cornerCol = wormholeHeatColor(fx.redlineGlow, pal = wp, alpha = 0.65)
         // 左上
-        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.minY + flowOff, x2 = fullRect.minX, y2 = fullRect.minY + cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = .round)
-        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.minY, x2 = fullRect.minX + cornerSize, y2 = fullRect.minY, color = cornerCol, width = mLine(m, 2.2), cap = .round)
+        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.minY + flowOff, x2 = fullRect.minX, y2 = fullRect.minY + cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
+        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.minY, x2 = fullRect.minX + cornerSize, y2 = fullRect.minY, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
         // 右上
-        canvas.drawLine(x1 = fullRect.maxX, y1 = fullRect.minY + flowOff, x2 = fullRect.maxX, y2 = fullRect.minY + cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = .round)
-        canvas.drawLine(x1 = fullRect.maxX - cornerSize, y1 = fullRect.minY, x2 = fullRect.maxX, y2 = fullRect.minY, color = cornerCol, width = mLine(m, 2.2), cap = .round)
+        canvas.drawLine(x1 = fullRect.maxX, y1 = fullRect.minY + flowOff, x2 = fullRect.maxX, y2 = fullRect.minY + cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
+        canvas.drawLine(x1 = fullRect.maxX - cornerSize, y1 = fullRect.minY, x2 = fullRect.maxX, y2 = fullRect.minY, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
         // 左下
-        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.maxY - flowOff, x2 = fullRect.minX, y2 = fullRect.maxY - cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = .round)
-        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.maxY, x2 = fullRect.minX + cornerSize, y2 = fullRect.maxY, color = cornerCol, width = mLine(m, 2.2), cap = .round)
+        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.maxY - flowOff, x2 = fullRect.minX, y2 = fullRect.maxY - cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
+        canvas.drawLine(x1 = fullRect.minX, y1 = fullRect.maxY, x2 = fullRect.minX + cornerSize, y2 = fullRect.maxY, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
         // 右下
-        canvas.drawLine(x1 = fullRect.maxX, y1 = fullRect.maxY - flowOff, x2 = fullRect.maxX, y2 = fullRect.maxY - cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = .round)
-        canvas.drawLine(x1 = fullRect.maxX - cornerSize, y1 = fullRect.maxY, x2 = fullRect.maxX, y2 = fullRect.maxY, color = cornerCol, width = mLine(m, 2.2), cap = .round)
+        canvas.drawLine(x1 = fullRect.maxX, y1 = fullRect.maxY - flowOff, x2 = fullRect.maxX, y2 = fullRect.maxY - cornerSize, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
+        canvas.drawLine(x1 = fullRect.maxX - cornerSize, y1 = fullRect.maxY, x2 = fullRect.maxX, y2 = fullRect.maxY, color = cornerCol, width = mLine(m, 2.2), cap = DashLineCap.ROUND)
     }
     // 底部半透明遮罩，保证文字可读
     val veilTop = stage.midLoadSlot.rect.minY - mHy(m, 8.0)
@@ -232,16 +232,16 @@ private fun drawPinkWormholeSpeedCore(canvas: DashCanvas, cx: Double, cy: Double
     val crownY = stage.workRect.minY + mHy(m, 24.0)
     val wingOut = mWx(m, 64.0)
     val wingIn = mWx(m, 34.0)
-    canvas.drawLine(x1 = cx - wingOut, y1 = crownY, x2 = cx - wingIn, y2 = crownY, color = withAlpha(accent, 0.60), width = mLine(m, 1.7), cap = .round)
-    canvas.drawLine(x1 = cx + wingIn, y1 = crownY, x2 = cx + wingOut, y2 = crownY, color = withAlpha(accent, 0.60), width = mLine(m, 1.7), cap = .round)
-    canvas.drawText(text = snapshotClockText(s), x = cx, y = crownY, size = mSp(m, 20.0), weight = .heavy, color = wp.starPale, align = .center, monoDigits = true, glowColor = withAlpha(accent, 0.42))
+    canvas.drawLine(x1 = cx - wingOut, y1 = crownY, x2 = cx - wingIn, y2 = crownY, color = withAlpha(accent, 0.60), width = mLine(m, 1.7), cap = DashLineCap.ROUND)
+    canvas.drawLine(x1 = cx + wingIn, y1 = crownY, x2 = cx + wingOut, y2 = crownY, color = withAlpha(accent, 0.60), width = mLine(m, 1.7), cap = DashLineCap.ROUND)
+    canvas.drawText(text = snapshotClockText(s), x = cx, y = crownY, size = mSp(m, 20.0), weight = DashFontWeight.HEAVY, color = wp.starPale, align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(accent, 0.42))
     // 【独有组件：虫洞扰动指数，右上角｜导航弹出自动隐藏】
     if (stage.navMixEase < 0.1) {
         val disturbX = stage.upperFreeRect.maxX - mWx(m, 24.0)
         val disturbY = stage.workRect.minY + mHy(m, 24.0)
         val disturbValText = String(format = "%.0f%%", fx.disturbanceIndex * 100.0)
-        canvas.drawText(text = "扰动指数", x = disturbX, y = disturbY - mHy(m, 10.0), size = mSp(m, 11.5), weight = .bold, color = withAlpha(pal.textMuted, 0.85), align = .right)
-        canvas.drawText(text = disturbValText, x = disturbX, y = disturbY, size = mSp(m, 16.0), weight = .heavy, color = wormholeHeatColor(fx.disturbanceIndex, pal = wp), align = .right, monoDigits = true)
+        canvas.drawText(text = "扰动指数", x = disturbX, y = disturbY - mHy(m, 10.0), size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = withAlpha(pal.textMuted, 0.85), align = DashTextAlign.RIGHT)
+        canvas.drawText(text = disturbValText, x = disturbX, y = disturbY, size = mSp(m, 16.0), weight = DashFontWeight.HEAVY, color = wormholeHeatColor(fx.disturbanceIndex, pal = wp), align = DashTextAlign.RIGHT, monoDigits = true)
     }
     // 速度弧形进度条
     val arcSweep = 76.0
@@ -250,8 +250,8 @@ private fun drawPinkWormholeSpeedCore(canvas: DashCanvas, cx: Double, cy: Double
     val rightStart = -38.0
     val rightEnd = 38.0
     val arcW = dMax(4.0, 7.8 * rs)
-    canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = leftStart, endDeg = leftEnd, color = rgba(255, 255, 255, 0.09), lineWidth = arcW, cap = .butt)
-    canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = rightStart, endDeg = rightEnd, color = rgba(255, 255, 255, 0.09), lineWidth = arcW, cap = .butt)
+    canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = leftStart, endDeg = leftEnd, color = rgba(255, 255, 255, 0.09), lineWidth = arcW, cap = DashLineCap.BUTT)
+    canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = rightStart, endDeg = rightEnd, color = rgba(255, 255, 255, 0.09), lineWidth = arcW, cap = DashLineCap.BUTT)
     val bands = 18
     val bandDeg = arcSweep / toDouble(bands)
     val filledBands = fx.speedFrac * toDouble(bands)
@@ -265,8 +265,8 @@ private fun drawPinkWormholeSpeedCore(canvas: DashCanvas, cx: Double, cy: Double
                 val la1 = la0 + bandDeg * fill + 0.3
                 val ra1 = rightEnd - toDouble(b) * bandDeg
                 val ra0 = ra1 - bandDeg * fill - 0.3
-                canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = la0, endDeg = la1, color = withAlpha(lightenColor(c, 0.16), 0.94 * fill), lineWidth = arcW, cap = .butt)
-                canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = ra0, endDeg = ra1, color = withAlpha(lightenColor(c, 0.16), 0.94 * fill), lineWidth = arcW, cap = .butt)
+                canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = la0, endDeg = la1, color = withAlpha(lightenColor(c, 0.16), 0.94 * fill), lineWidth = arcW, cap = DashLineCap.BUTT)
+                canvas.drawArc(cx = cx, cy = cy, radius = arcR, startDeg = ra0, endDeg = ra1, color = withAlpha(lightenColor(c, 0.16), 0.94 * fill), lineWidth = arcW, cap = DashLineCap.BUTT)
             }
         }
     }
@@ -276,8 +276,8 @@ private fun drawPinkWormholeSpeedCore(canvas: DashCanvas, cx: Double, cy: Double
     val digitSz = dMax(mSp(m, 40.0), basePt * rs)
     val bottomTint = if (fx.redlineGlow > 0.20) mixColor(rgba(255.0, 220.0, 230.0), wp.magentaPurple, fx.redlineGlow) else mixColor(rgba(255.0, 222.0, 232.0), lightenColor(accent, 0.52), 0.34 + 0.32 * fx.disturbanceIndex)
     val speedGlow = withAlpha(if (fx.redlineGlow > 0.25) wp.hotRed else accent, 0.50 + 0.22 * fx.disturbanceIndex)
-    canvas.drawGradientText( text = speedNum, x = cx, y = cy - 2.0 * rs, size = digitSz, colors = listOf(rgba(255, 255, 255), rgba(255, 242, 246), bottomTint), glowColor = speedGlow, skew = 0.07, align = .center, kern = 0.0, horizontal = false )
-    canvas.drawText(text = "KM/H", x = cx, y = cy + 56.0 * rs, size = mSp(m, 13.0), weight = .heavy, color = mixColor(pal.textMuted, wp.starPale, 0.36), align = .center, glowColor = withAlpha(accent, 0.32), kern = mPx(m, 3.0))
+    canvas.drawGradientText( text = speedNum, x = cx, y = cy - 2.0 * rs, size = digitSz, colors = listOf(rgba(255, 255, 255), rgba(255, 242, 246), bottomTint), glowColor = speedGlow, skew = 0.07, align = DashTextAlign.CENTER, kern = 0.0, horizontal = false )
+    canvas.drawText(text = "KM/H", x = cx, y = cy + 56.0 * rs, size = mSp(m, 13.0), weight = DashFontWeight.HEAVY, color = mixColor(pal.textMuted, wp.starPale, 0.36), align = DashTextAlign.CENTER, glowColor = withAlpha(accent, 0.32), kern = mPx(m, 3.0))
 }
 /// 粉虹主题功率推进单元格条
 private fun drawPinkWormholeThrusterBar(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashThemeContext, wp: PinkWormholePalette, pal: DashThemePalette, fx: PinkWormholeFXState) {
@@ -334,9 +334,9 @@ private fun drawPinkWormholeThrusterBar(canvas: DashCanvas, stage: ResponsiveSta
             canvas.fillPath(path = path, color = rgba(255, 255, 255, 0.08))
         }
     }
-    canvas.drawLine(x1 = zeroX, y1 = outerRect.minY + 2.0, x2 = zeroX, y2 = outerRect.maxY - 2.0, color = wp.starPale, width = mLine(m, 2.4), cap = .round)
-    canvas.drawText(text = "制动", x = band.minX + leftPillW * 0.5, y = outerRect.midY, size = mSp(m, 12.0), weight = .bold, color = pal.accentRegen, align = .center)
-    canvas.drawText(text = "输出", x = outerRect.maxX + mWx(m, 8.0) + rightPillW * 0.5, y = outerRect.midY, size = mSp(m, 12.0), weight = .bold, color = wp.starPale, align = .center)
+    canvas.drawLine(x1 = zeroX, y1 = outerRect.minY + 2.0, x2 = zeroX, y2 = outerRect.maxY - 2.0, color = wp.starPale, width = mLine(m, 2.4), cap = DashLineCap.ROUND)
+    canvas.drawText(text = "制动", x = band.minX + leftPillW * 0.5, y = outerRect.midY, size = mSp(m, 12.0), weight = DashFontWeight.BOLD, color = pal.accentRegen, align = DashTextAlign.CENTER)
+    canvas.drawText(text = "输出", x = outerRect.maxX + mWx(m, 8.0) + rightPillW * 0.5, y = outerRect.midY, size = mSp(m, 12.0), weight = DashFontWeight.BOLD, color = wp.starPale, align = DashTextAlign.CENTER)
     if (fx.powerOutFill > 0.03) {
         val headX = outX0 + fx.powerOutFill * outSpan
         val headCol = wormholeHeatColor(fx.powerOutFill, pal = wp)
@@ -360,11 +360,11 @@ private fun drawPinkWormholeTelemetryDeck(canvas: DashCanvas, stage: ResponsiveS
     val barY = stage.lowerLeftSlot.rect.maxY - mHy(m, 32.0)
     val subRowY = stage.lowerLeftSlot.rect.maxY - mHy(m, 10.0)
     val tripKm = dMax(0.0, s.displayedTripDistanceKm)
-    canvas.drawText(text = "本次里程", x = leftWingL, y = labelY, size = mSp(m, 12.0), weight = .bold, color = pal.textMuted, align = .left)
-    canvas.drawText(text = "${fmt1(tripKm)} km", x = leftWingL, y = bigValY, size = mSp(m, 22.0), weight = .heavy, color = wp.starPale, align = .left, monoDigits = true)
-    canvas.drawText(text = "本次极速", x = leftWingR, y = labelY, size = mSp(m, 12.0), weight = .bold, color = pal.textMuted, align = .right)
-    canvas.drawText(text = fmt1(dMax(0.0, s.maxSpeedKmh)), x = leftWingR, y = bigValY, size = mSp(m, 22.0), weight = .heavy, color = wp.rosePink, align = .right, monoDigits = true)
-    canvas.drawLine(x1 = leftWingL, y1 = barY, x2 = leftWingR, y2 = barY, color = withAlpha(wp.rosePink, 0.26), width = mLine(m, 1.9), cap = .round)
+    canvas.drawText(text = "本次里程", x = leftWingL, y = labelY, size = mSp(m, 12.0), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.LEFT)
+    canvas.drawText(text = "${fmt1(tripKm)} km", x = leftWingL, y = bigValY, size = mSp(m, 22.0), weight = DashFontWeight.HEAVY, color = wp.starPale, align = DashTextAlign.LEFT, monoDigits = true)
+    canvas.drawText(text = "本次极速", x = leftWingR, y = labelY, size = mSp(m, 12.0), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.RIGHT)
+    canvas.drawText(text = fmt1(dMax(0.0, s.maxSpeedKmh)), x = leftWingR, y = bigValY, size = mSp(m, 22.0), weight = DashFontWeight.HEAVY, color = wp.rosePink, align = DashTextAlign.RIGHT, monoDigits = true)
+    canvas.drawLine(x1 = leftWingL, y1 = barY, x2 = leftWingR, y2 = barY, color = withAlpha(wp.rosePink, 0.26), width = mLine(m, 1.9), cap = DashLineCap.ROUND)
     // 【新增 TPMS胎压组件，无边框】
     val tpRect = DashRect(x = leftWingL, y = barY + mHy(m, 5.0), width = dMax(wingW, mWx(m, 214.0)), height = mHy(m, 25.0))
     drawTirePressureWidget(canvas = canvas, rect = tpRect, ctx = ctx, pal = pal, showFrame = false)
@@ -391,8 +391,8 @@ private fun drawPinkWormholeTelemetryDeck(canvas: DashCanvas, stage: ResponsiveS
         batValStr = "${roundInt(dMax(40.0, s.maxScaleKmh))}"
         batColor = wp.softPink
     }
-    canvas.drawText(text = batLabel, x = rightWingL, y = labelY, size = mSp(m, 12.0), weight = .bold, color = pal.textMuted, align = .left)
-    canvas.drawText(text = batValStr, x = rightWingL, y = bigValY, size = mSp(m,if (strLen(batValStr) >= 5) 19.5 else 22.0), weight = .heavy, color = batColor, align = .left, monoDigits = true, glowColor = withAlpha(batColor, 0.30))
+    canvas.drawText(text = batLabel, x = rightWingL, y = labelY, size = mSp(m, 12.0), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.LEFT)
+    canvas.drawText(text = batValStr, x = rightWingL, y = bigValY, size = mSp(m,if (strLen(batValStr) >= 5) 19.5 else 22.0), weight = DashFontWeight.HEAVY, color = batColor, align = DashTextAlign.LEFT, monoDigits = true, glowColor = withAlpha(batColor, 0.30))
     val barRect = DashRect(x = rightWingL, y = barY - mHy(m, 3.0), width = wingW, height = mHy(m, 5.2))
     canvas.drawPill(rect = barRect, fill = rgba(255,255,255,0.09), stroke = rgba(255,255,255,0.09), radius = mPx(m, 2.6))
     if (bat.hasData, let pct = bat.percent) {
@@ -402,8 +402,8 @@ private fun drawPinkWormholeTelemetryDeck(canvas: DashCanvas, stage: ResponsiveS
         canvas.drawPill(rect = fillRect, fill = batColor, stroke = batColor, radius = mPx(m, 2.6))
     }
     // 航向信息
-    canvas.drawText(text = "航向方位", x = rightWingL, y = subRowY, size = mSp(m, 11.5), weight = .bold, color = pal.textMuted, align = .left)
-    canvas.drawText(text = "${s.compassLabel} ${fmtDeg3(s.headingDegrees)}°", x = rightWingR, y = subRowY, size = mSp(m, 13.5), weight = .heavy, color = wp.starPale, align = .right, monoDigits = true)
+    canvas.drawText(text = "航向方位", x = rightWingL, y = subRowY, size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.LEFT)
+    canvas.drawText(text = "${s.compassLabel} ${fmtDeg3(s.headingDegrees)}°", x = rightWingR, y = subRowY, size = mSp(m, 13.5), weight = DashFontWeight.HEAVY, color = wp.starPale, align = DashTextAlign.RIGHT, monoDigits = true)
 }
 /// 主题总入口
 fun drawPinkWormholeTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
