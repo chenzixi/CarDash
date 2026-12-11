@@ -196,11 +196,22 @@ public struct RideRecord: Codable, Identifiable, Sendable, Equatable {
     ///
     /// Only then is「电量变化」trustworthy: if the board connected mid-ride we don't know the real
     /// starting SOC, and the detail page shows nothing instead of a misleading delta.
+    ///
+    /// 起点/终点各留一段容差：投屏开始时 App 才去自动连保护板，前几秒、以及收尾断开前的样本
+    /// 可能还没有保护板读数；只要读数覆盖了这次骑行的大部分时间，起止电量就是可信的。
     public var hasBMSSoc: Bool {
-        guard let first = samples.firstIndex(where: { Self.hasBMSReading($0) }),
-              let last = samples.lastIndex(where: { Self.hasBMSReading($0) }) else { return false }
-        guard samples.count > 4 else { return first == 0 }
-        return first <= 2 && last >= samples.count - 3
+        let flags = samples.map(Self.hasBMSReading)
+        guard let first = flags.firstIndex(of: true),
+              let last = flags.lastIndex(of: true) else { return false }
+        guard samples.count > 4 else { return true }
+
+        let total = max(1.0, samples[samples.count - 1].offsetSec - samples[0].offsetSec)
+        // 允许端点丢帧的上限：最多 20 s，短途骑行按 15% 时长收窄。
+        let tolerance = min(20.0, max(3.0, total * 0.15))
+        let coveredStart = samples[first].offsetSec - samples[0].offsetSec <= tolerance
+        let coveredEnd = samples[samples.count - 1].offsetSec - samples[last].offsetSec <= tolerance
+        let coverage = Double(flags.filter { $0 }.count) / Double(samples.count)
+        return coveredStart && coveredEnd && coverage >= 0.6
     }
 
     private static func hasBMSReading(_ sample: RideSample) -> Bool {
