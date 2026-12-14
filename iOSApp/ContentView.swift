@@ -654,14 +654,20 @@ struct ContentView: View {
             if controller.streamStats.portConflictDetected { return DS.amber }
             return controller.streamStats.isConnected ? DS.green : DS.amber
         }
+        if controller.castLinkWaitHint != nil { return DS.amber }
         return DS.textTertiary
     }
 
     private var streamStatusTitle: String {
-        controller.isStreamingToNinebot ? controller.streamStats.statusText : "未投屏"
+        if controller.isStreamingToNinebot { return controller.streamStats.statusText }
+        if controller.castLinkWaitHint != nil { return "准备投屏" }
+        return "未投屏"
     }
 
     private var streamStatusDetail: String {
+        if let waiting = controller.castLinkWaitHint {
+            return waiting
+        }
         if controller.isStreamingToNinebot {
             let liveTarget = controller.streamStats.targetIP.isEmpty ? controller.targetIP : controller.streamStats.targetIP
             return "目标仪表：\(liveTarget)"

@@ -2476,6 +2476,25 @@ final class DashboardController: ObservableObject {
     private var autoCastDelayWorkItem: DispatchWorkItem?
     private var autoCastDelayEpoch: UInt64 = 0
     private var autoCastDelayTargetUptime: TimeInterval = -.infinity
+
+    // 投屏前置等待：外接控制器 / 蓝牙保护板都连上之后才真正开始投屏，
+    // 避免仪表前几帧显示空数据（电量、功率、档位全靠这两路）。
+    private var castLinkWaitWorkItem: DispatchWorkItem?
+    private var castLinkWaitEpoch: UInt64 = 0
+    private var castLinkWaitDeadlineUptime: TimeInterval = -.infinity
+    private var castLinkWaitIP: String? {
+        didSet {
+            if oldValue != castLinkWaitIP {
+                syncBackgroundPowerState()
+            }
+        }
+    }
+    private var castLinkWaitAutoInitiated = false
+    /// 等待外接设备就绪时给首页状态区用的提示文字；nil 表示不在等待。
+    @Published private(set) var castLinkWaitHint: String?
+    /// 等待上限：超时后照旧投屏，避免设备不在身边时一直卡着。
+    static let castLinkWaitTimeoutSec: TimeInterval = 30.0
+
     private var vehicleBootGuard = NinebotVehicleBootGuard()
     private var lastManualStreamStartUptime: TimeInterval = -.infinity
     private var lastBlockedAutoTriggerLogKey: String?
@@ -2889,12 +2908,15 @@ final class DashboardController: ObservableObject {
     func toggleNinebotStreaming() {
         if isStreamingToNinebot {
             stopNinebotStreaming()
+        } else if castLinkWaitHint != nil {
+            appendLog("已取消等待外接设备，本次不投屏", category: "NINEBOT")
+            clearCastLinkWait()
         } else {
             startNinebotStreaming()
         }
     }
 
-    func startNinebotStreaming(isAutoInitiated: Bool = false) {
+    func startNinebotStreaming(isAutoInitiated: Bool = false, afterLinkWait: Bool = false) {
         // CarDash 这边手动开始投屏 → 先停掉 CarWithin 那边的 CarPlay 会话（它会抢同一块仪表屏）。
         CarWithinModuleBridge.stopIfRunning()
         refreshLocalIP()
@@ -2903,6 +2925,11 @@ final class DashboardController: ObservableObject {
             appendLog("请先填写有效的仪表 IP 地址（默认 \(dashboardModel.defaultIP)）", category: "NINEBOT")
             return
         }
+        // 外接控制器与保护板都连上之后再推流，首帧就带真实电量 / 功率 / 档位。
+        if !afterLinkWait, beginCastLinkWait(ip: cleanedIP, isAutoInitiated: isAutoInitiated) {
+            return
+        }
+        clearCastLinkWait()
         cancelPendingAutoCastDelay()
         lastManualStreamStartUptime = isAutoInitiated ? -.infinity : ProcessInfo.processInfo.systemUptime
         userManuallyStoppedForWiFiKey = nil
@@ -2937,6 +2964,114 @@ final class DashboardController: ObservableObject {
         dashboardModel = model
     }
 
+    // MARK: - 投屏前置等待（外接控制器 / 保护板）
+
+    /// 需要等哪些外设：开着、配置了、且允许「投屏时自动连接」，但还没连上。
+    private func castLinkWaitMissingNames() -> [String] {
+        var names: [String] = []
+        if externalControllerConfig.enabled,
+           externalControllerConfig.autoConnectOnStream,
+           externalControllerConfig.isDeviceConfigured,
+           !controllerState.isConnected {
+            names.append(externalControllerConfig.kind.displayName)
+        }
+        if bmsConfig.enabled,
+           bmsConfig.autoConnectOnStream,
+           bmsConfig.isDeviceConfigured,
+           !bmsState.isConnected {
+            names.append(bmsConfig.kind.displayName)
+        }
+        return names
+    }
+
+    /// 返回 true 表示已进入等待：调用方应直接 return，稍后由轮询回调重新调用本方法。
+    private func beginCastLinkWait(ip: String, isAutoInitiated: Bool) -> Bool {
+        guard !castLinkWaitMissingNames().isEmpty else {
+            clearCastLinkWait()
+            return false
+        }
+
+        // 先把连接请求发出去，再开始倒计时。
+        if externalControllerConfig.enabled,
+           externalControllerConfig.autoConnectOnStream,
+           externalControllerConfig.isDeviceConfigured,
+           !controllerState.isConnected {
+            connectExternalController(disableDemoImmediately: false)
+        }
+        if bmsConfig.enabled, bmsConfig.autoConnectOnStream, bmsConfig.isDeviceConfigured,
+           !bmsState.isConnected {
+            connectBMS()
+        }
+
+        let missing = castLinkWaitMissingNames()
+        let missingText = missing.isEmpty ? "外接设备" : missing.joined(separator: " / ")
+        castLinkWaitAutoInitiated = isAutoInitiated
+        castLinkWaitIP = ip
+        discardCastLinkWaitTimer()
+        castLinkWaitEpoch &+= 1
+        let epoch = castLinkWaitEpoch
+        castLinkWaitDeadlineUptime = ProcessInfo.processInfo.systemUptime + Self.castLinkWaitTimeoutSec
+        castLinkWaitHint = "等待 \(missingText) 连接后再开始投屏"
+        appendLog(
+            String(
+                format: "等待外接设备连接后再投屏：%@（最长 %.0f s）",
+                missingText,
+                Self.castLinkWaitTimeoutSec
+            ),
+            category: "NINEBOT"
+        )
+        pollCastLinkWait(epoch: epoch)
+        return true
+    }
+
+    private func pollCastLinkWait(epoch: UInt64) {
+        discardCastLinkWaitTimer()
+        let item = DispatchWorkItem { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, self.castLinkWaitEpoch == epoch else { return }
+                let missing = self.castLinkWaitMissingNames()
+                let timedOut = ProcessInfo.processInfo.systemUptime >= self.castLinkWaitDeadlineUptime
+                if missing.isEmpty {
+                    self.resumeCastAfterLinkWait(reason: "外接设备已就绪")
+                } else if timedOut {
+                    self.resumeCastAfterLinkWait(
+                        reason: "等待 \(missing.joined(separator: " / ")) 超时，按当前连接状态投屏"
+                    )
+                } else {
+                    self.castLinkWaitHint = "等待 \(missing.joined(separator: " / ")) 连接后再开始投屏"
+                    self.pollCastLinkWait(epoch: epoch)
+                }
+            }
+        }
+        castLinkWaitWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: item)
+    }
+
+    private func resumeCastAfterLinkWait(reason: String) {
+        guard let ip = castLinkWaitIP else {
+            clearCastLinkWait()
+            return
+        }
+        let auto = castLinkWaitAutoInitiated
+        clearCastLinkWait()
+        appendLog("\(reason)，开始投屏", category: "NINEBOT")
+        startNinebotStreaming(isAutoInitiated: auto, afterLinkWait: true)
+    }
+
+    private func discardCastLinkWaitTimer() {
+        castLinkWaitWorkItem?.cancel()
+        castLinkWaitWorkItem = nil
+    }
+
+    private func clearCastLinkWait() {
+        castLinkWaitEpoch &+= 1
+        discardCastLinkWaitTimer()
+        castLinkWaitDeadlineUptime = -.infinity
+        castLinkWaitIP = nil
+        castLinkWaitAutoInitiated = false
+        castLinkWaitHint = nil
+    }
+
     func stopNinebotStreaming(
         sendBLEStop: Bool = true,
         recordManualStop: Bool = true,
@@ -2954,6 +3089,7 @@ final class DashboardController: ObservableObject {
         }
         lastBlockedAutoTriggerLogKey = nil
         pendingAutoCastWiFiKey = nil
+        clearCastLinkWait()
         cancelPendingAutoCastDelay()
         lastManualStreamStartUptime = -.infinity
         wasStreamHeartbeatConnected = false
@@ -3954,7 +4090,8 @@ final class DashboardController: ObservableObject {
         let pauseXiaoha = isInBackgroundState && !hasHTTPClients && (!isStreamingToNinebot || (powerSavingEnabled && !streamerReady))
         // Allow brief background BLE scan when verifying a newly-joined ambiguous 192.168.1.x dashboard Wi-Fi
         // or while waiting out the 3s vehicle boot settle window.
-        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil) || (autoCastDelayTargetKey != nil)
+        let allowBgConnectScan = !bleStandby || (pendingAutoCastWiFiKey != nil)
+            || (autoCastDelayTargetKey != nil) || (castLinkWaitIP != nil)
         bleTransport.setAppBackgroundState(
             inBackground: isInBackgroundState,
             pauseXiaoha: pauseXiaoha,
