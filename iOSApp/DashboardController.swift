@@ -2990,6 +2990,10 @@ final class DashboardController: ObservableObject {
             clearCastLinkWait()
             return false
         }
+        // 已经在等同一台仪表（例如自动投屏重试）：保持原有截止时间，别把超时一直往后推。
+        if castLinkWaitIP == ip, ProcessInfo.processInfo.systemUptime < castLinkWaitDeadlineUptime {
+            return true
+        }
 
         // 先把连接请求发出去，再开始倒计时。
         if externalControllerConfig.enabled,
