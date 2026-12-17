@@ -60,6 +60,15 @@ enum class ExternalControllerKind(
         usesPolePairsForSpeed = false,
         isAPTVariant = false
     ),
+    BST(
+        rawValue = "bst",
+        displayName = "蓝石控制器",
+        shortBadge = "蓝石蓝牙",
+        subtitle = "支持蓝石控制器实时车速、转速、电压、母线电流、相线电流与 MOS 温度读取",
+        supportsAutoReadParams = false,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
+    ),
     AUSI(
         rawValue = "ausi",
         displayName = "AUSI 控制器",
@@ -104,7 +113,19 @@ enum class ExternalControllerKind(
         supportsAutoReadParams = false,
         usesPolePairsForSpeed = false,
         isAPTVariant = true
+    ),
+    YANXIN(
+        rawValue = "yanxin",
+        displayName = "雁鑫控制器",
+        shortBadge = "雁鑫蓝牙",
+        subtitle = "支持雁鑫（VIT）实时车速、功率、电压、温度、刹车与参数自动读取（支持可选 4 位密码）",
+        supportsAutoReadParams = true,
+        usesPolePairsForSpeed = false,
+        isAPTVariant = false
     );
+
+    /** BlueStone reports wheel speed directly; wheel geometry is already configured in its controller. */
+    val usesWheelGeometryForSpeed: Boolean get() = this != BST
 
     companion object {
         fun fromRaw(raw: String?): ExternalControllerKind =
@@ -228,7 +249,8 @@ data class ExternalControllerConfig(
     val gearRatio: Double = 1.0,
     val speedCalibrationFactor: Double = 1.0,
     val lastAutoSyncedSummary: String? = null,
-    val lingboBondPassword: String = ""
+    val lingboBondPassword: String = "",
+    val yanxinPassword: String = ""
 ) {
     companion object {
         val DEFAULT = ExternalControllerConfig()
@@ -240,6 +262,7 @@ data class ExternalControllerConfig(
     fun normalized(): ExternalControllerConfig {
         val trimmedPin = lingboBondPassword.trim()
         val validPin = if (trimmedPin.length == 6 && trimmedPin.all { it in '0'..'9' }) trimmedPin else ""
+        val validYanxinPw = YanxinBLEConstants.sanitizePassword(yanxinPassword)
         return copy(
             deviceNameHint = deviceNameHint.trim(),
             preferredDeviceID = preferredDeviceID?.trim()?.takeIf { it.isNotEmpty() },
@@ -248,7 +271,8 @@ data class ExternalControllerConfig(
             gearRatio = gearRatio.coerceIn(0.2, 20.0),
             speedCalibrationFactor = speedCalibrationFactor.coerceIn(0.70, 1.30),
             lastAutoSyncedSummary = lastAutoSyncedSummary?.trim()?.takeIf { it.isNotEmpty() },
-            lingboBondPassword = validPin
+            lingboBondPassword = validPin,
+            yanxinPassword = validYanxinPw
         )
     }
 
@@ -391,6 +415,7 @@ data class ControllerBLEProfile(
     val skipMtuRequest: Boolean = true,
     val usesRandomAddressPerBoot: Boolean = true,
     val allowAnyNotifyCharacteristicFallback: Boolean = true,
+    val allowAnyWriteCharacteristicFallback: Boolean = true,
     val auxiliaryWriteServiceUUIDs: List<String> = emptyList(),
     val preSubscribeAuxiliaryPayload: ByteArray? = null,
     val preSubscribeDelayMs: Int = 120
@@ -409,6 +434,7 @@ data class ControllerBLEProfile(
             skipMtuRequest == other.skipMtuRequest &&
             usesRandomAddressPerBoot == other.usesRandomAddressPerBoot &&
             allowAnyNotifyCharacteristicFallback == other.allowAnyNotifyCharacteristicFallback &&
+            allowAnyWriteCharacteristicFallback == other.allowAnyWriteCharacteristicFallback &&
             auxiliaryWriteServiceUUIDs == other.auxiliaryWriteServiceUUIDs &&
             (preSubscribeAuxiliaryPayload?.contentEquals(other.preSubscribeAuxiliaryPayload)
                 ?: (other.preSubscribeAuxiliaryPayload == null)) &&
@@ -424,6 +450,7 @@ data class ControllerBLEProfile(
         result = 31 * result + skipMtuRequest.hashCode()
         result = 31 * result + usesRandomAddressPerBoot.hashCode()
         result = 31 * result + allowAnyNotifyCharacteristicFallback.hashCode()
+        result = 31 * result + allowAnyWriteCharacteristicFallback.hashCode()
         result = 31 * result + auxiliaryWriteServiceUUIDs.hashCode()
         result = 31 * result + (preSubscribeAuxiliaryPayload?.contentHashCode() ?: 0)
         result = 31 * result + preSubscribeDelayMs

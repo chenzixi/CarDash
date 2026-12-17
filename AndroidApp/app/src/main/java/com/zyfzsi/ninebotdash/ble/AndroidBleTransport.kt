@@ -44,6 +44,8 @@ import com.zyfzsi.ninebotdash.core.bms.BMSDriverRegistry
 import com.zyfzsi.ninebotdash.core.controller.ControllerBLEProfile
 import com.zyfzsi.ninebotdash.core.controller.ControllerBLETransport
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
+import com.zyfzsi.ninebotdash.core.controller.YanxinBLEConstants
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -1158,19 +1160,27 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
             record?.serviceData?.keys?.let { parcelUuids.addAll(it) }
             val serviceUuids = parcelUuids.map { it.uuid.toString().uppercase() }
             val mfgIds = ArrayList<Int>()
+            val mfgHexBuilder = StringBuilder()
             var parsedNinebotAdv: NinebotBLEAdvertisement? = null
             record?.manufacturerSpecificData?.let { sparse ->
                 for (i in 0 until sparse.size()) {
                     val company = sparse.keyAt(i) and 0xFFFF
                     mfgIds.add(company)
+                    val payload = sparse.valueAt(i)
+                    mfgHexBuilder.append(String.format(Locale.US, "%02X%02X", company and 0xFF, (company ushr 8) and 0xFF))
+                    if (payload != null) {
+                        for (b in payload) {
+                            mfgHexBuilder.append(String.format(Locale.US, "%02X", b.toInt() and 0xFF))
+                        }
+                    }
                     if (parsedNinebotAdv == null && NinebotBLEAdvertisement.isKnownLittleEndianCompanyID(company)) {
-                        val payload = sparse.valueAt(i)
                         if (payload != null) {
                             parsedNinebotAdv = NinebotBLEAdvertisement.parse(company, payload)
                         }
                     }
                 }
             }
+            val manufacturerDataHex = mfgHexBuilder.toString().takeIf { it.isNotEmpty() }
             val hasNus = parcelUuids.contains(ParcelUuid(NUS_SERVICE_UUID))
             if (hasNus) {
                 knownNusDeviceAddresses.add(dev.address.uppercase())
@@ -1221,7 +1231,8 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 bmsCandidateUuids.any { cand -> uuidMatches(uuid, cand) }
             }
             val hasBmsMfg = mfgIds.any { it in AutoDetectBMSDriver.BLE_PROFILE.manufacturerIds }
-            if (effectiveName.isEmpty() && !effectiveNus && mergedNinebotAdv == null && !isPendingMac && !isPendingBmsMac && !hasControllerService && !hasBmsService && !hasBmsMfg) return
+            val hasControllerMfg = YanxinBLEConstants.hasManufacturerSignature(manufacturerDataHex)
+            if (effectiveName.isEmpty() && !effectiveNus && mergedNinebotAdv == null && !isPendingMac && !isPendingBmsMac && !hasControllerService && !hasControllerMfg && !hasBmsService && !hasBmsMfg) return
 
             discoveredDevices[dev.address] = dev
             val discovered = BLEDiscoveredDevice(
@@ -1237,6 +1248,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 advertisesNUS = effectiveNus,
                 advertisedServiceUUIDs = serviceUuids,
                 manufacturerIds = mfgIds,
+                manufacturerDataHex = manufacturerDataHex,
                 ninebotAdvertisement = mergedNinebotAdv,
                 isConnectable = effectiveConnectable,
                 nameSource = when {
@@ -2140,6 +2152,7 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                 var foundNotify: BluetoothGattCharacteristic? = null
                 var foundWrite: BluetoothGattCharacteristic? = null
                 val allowAnyNotify = profile?.allowAnyNotifyCharacteristicFallback != false
+                val allowAnyWrite = profile?.allowAnyWriteCharacteristicFallback != false
 
                 for (svc in orderedServices) {
                     val chars = svc.characteristics.orEmpty()
@@ -2172,16 +2185,18 @@ class AndroidBleTransport(private val appContext: Context) : BLETransport {
                             break
                         }
                     }
-                    if (svcWrite == null &&
+                    if (svcWrite == null && allowAnyWrite &&
                         ((svcNotify.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0)
                     ) {
                         svcWrite = svcNotify
                     }
-                    if (svcWrite == null) {
+                    if (svcWrite == null && allowAnyWrite) {
                         svcWrite = chars.firstOrNull { ch ->
                             (ch.properties and (BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE or BluetoothGattCharacteristic.PROPERTY_WRITE)) != 0
                         }
                     }
+
+                    if (svcWrite == null && !allowAnyWrite) continue
 
                     if (foundNotify == null) {
                         foundNotify = svcNotify

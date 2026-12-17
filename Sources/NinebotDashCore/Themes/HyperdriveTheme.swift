@@ -142,7 +142,7 @@ public func drawHyperdriveTheme(
     let outerR = dMax(56.0, dLerp(cruiseMaxR, navMaxR, ease))
     let rs = outerR / 194.0
 
-    let maxScale = dMax(40.0, s.maxScaleKmh)
+    let maxScale = dMax(25.0, s.maxScaleKmh)
     let frac = dClamp(ctx.fx.speedFrac, 0.0, 1.0)
     let meters = dMax(0.0, s.displayedTripDistanceKm) * 1000.0
     let inRed = frac >= 0.86
@@ -388,7 +388,7 @@ private func drawHyperReactor(
     // Scale numerals on non-compact reactor sizes
     let showScaleNums = outerArcR >= 122.0
     let maxInt = toInt(maxScale)
-    let stepV = maxInt >= 100 ? 20 : 10
+    let stepV = maxInt == 25 ? 5 : (maxInt >= 100 ? 20 : 10)
     var v = 0
     while v <= maxInt {
         let t = toDouble(v) / toDouble(iMax(1, maxInt))
@@ -688,7 +688,7 @@ private func drawHyperRightTelemetryPanel(
     if tm < 0.98 && lowerRect.height >= mHy(m, 28.0) {
         let sa = 1.0 - tm
         let samples: [Double] = s.speedHistory.isEmpty ? [0.0, s.speedKmh] : s.speedHistory
-        let peak = dMax(maxScale, listMaxDouble(samples, 0.0) * 1.05)
+        let peak = maxScale == 25.0 ? maxScale : dMax(maxScale, listMaxDouble(samples, 0.0) * 1.05)
         let n = iMax(2, samples.count)
         let line = DashPath()
         var lastX = lowerRect.minX

@@ -80,7 +80,8 @@ public protocol MapRouteServicing: AnyObject {
         destinationName: String,
         mode: NavigationTravelMode,
         avoidHighwayForMotorcycle: Bool,
-        allowLongDistanceFallback: Bool
+        allowLongDistanceFallback: Bool,
+        waypoints: [NavigationWaypoint]
     ) async throws -> NavigationRoute
     func fetchStaticMapPNG(
         key rawKey: String,

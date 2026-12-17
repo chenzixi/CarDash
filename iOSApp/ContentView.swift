@@ -222,6 +222,17 @@ struct ContentView: View {
             .sheet(isPresented: $showNavigationSheet) {
                 NavigationSheetView(controller: controller)
             }
+            .onChange(of: controller.pendingOpenNavigationSheet) { shouldOpen in
+                if shouldOpen {
+                    controller.pendingOpenNavigationSheet = false
+                    showSettings = false
+                    vehicleBluetoothPage = nil
+                    showControllerSettings = false
+                    showBatterySettings = false
+                    showPhoneFullScreenDashboard = false
+                    showNavigationSheet = true
+                }
+            }
             .fullScreenCover(isPresented: $showPhoneFullScreenDashboard) {
                 PhoneFullScreenDashboardView(controller: controller)
             }
@@ -260,13 +271,16 @@ struct ContentView: View {
         .animation(.easeInOut(duration: 0.2), value: controller.showWhatsNew)
         .onOpenURL { url in
             let ext = url.pathExtension.lowercased()
-            guard ext == "zip" || ext == "ndtheme" else { return }
-            do {
-                let installed = try controller.importHotThemeFromLocalFileURL(url, activate: true)
-                controller.pendingImportedThemeNotice = "已成功导入并切换热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)"
-            } catch {
-                controller.pendingImportedThemeNotice = "导入主题包失败：\(error.localizedDescription)"
+            if url.isFileURL && (ext == "zip" || ext == "ndtheme") {
+                do {
+                    let installed = try controller.importHotThemeFromLocalFileURL(url, activate: true)
+                    controller.pendingImportedThemeNotice = "已成功导入并切换热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)"
+                } catch {
+                    controller.pendingImportedThemeNotice = "导入主题包失败：\(error.localizedDescription)"
+                }
+                return
             }
+            controller.handleIncomingExternalURL(url)
         }
         .alert(
             "热加载主题导入",
@@ -526,13 +540,16 @@ struct ContentView: View {
                 Color.clear
                     .onOpenURL { url in
             let ext = url.pathExtension.lowercased()
-            guard ext == "zip" || ext == "ndtheme" else { return }
-            do {
-                let installed = try controller.importHotThemeFromLocalFileURL(url, activate: true)
-                controller.pendingImportedThemeNotice = "已成功导入并切换热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)"
-            } catch {
-                controller.pendingImportedThemeNotice = "导入主题包失败：\(error.localizedDescription)"
+            if url.isFileURL && (ext == "zip" || ext == "ndtheme") {
+                do {
+                    let installed = try controller.importHotThemeFromLocalFileURL(url, activate: true)
+                    controller.pendingImportedThemeNotice = "已成功导入并切换热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)"
+                } catch {
+                    controller.pendingImportedThemeNotice = "导入主题包失败：\(error.localizedDescription)"
+                }
+                return
             }
+            controller.handleIncomingExternalURL(url)
         }
         .alert(
             "热加载主题导入",
@@ -682,7 +699,7 @@ struct ContentView: View {
         if controller.hasValidBLECredentials && !isBLEKeyInvalid {
             return "已配置蓝牙凭证，开始投屏时会自动连接车辆"
         }
-        return "开启仪表投屏后，先上划关闭「九号出行」再点下方按钮"
+        return "先完成首页「九号车辆蓝牙」配对，点下方按钮即可自动开屏；若连不上请检查是否已连仪表 Wi-Fi"
     }
 
     private var previewAspectRatio: CGFloat {
@@ -835,7 +852,7 @@ struct ContentView: View {
                 title: isZeeho ? "官方极核 App 仍在占用投屏端口" : "「九号出行」仍在占用投屏通道",
                 message: isZeeho
                     ? (controller.streamStats.portConflictMessage ?? "请在后台彻底划掉官方极核 App 后点击下方按钮重新连接。")
-                    : "仪表可能黑屏、卡顿或断联。\n推荐：后台上划关闭「九号出行」，再点下方按钮重新接管。\n若关闭后车机会退出投屏：先停止投屏，启动本 App 占位后再开官方投屏切回，并在设置中开启「防官方投屏抢屏」。",
+                    : "仪表可能黑屏、卡顿或断联。\n推荐：后台上划彻底关闭「九号出行」，再点下方按钮重新接管；如尚未配对车辆蓝牙，建议在首页完成一键配对以自动开启仪表画面。",
                 actionTitle: isZeeho ? "立即重试连接" : "重新接管投屏",
                 actionIcon: "arrow.triangle.2.circlepath",
                 action: { controller.retryExclusivePortRebind() }
@@ -862,7 +879,7 @@ struct ContentView: View {
                 let battery = batteryMetric
                 let rangeVal = d.preferredRangeKm(mode: controller.vehicleProfile.rangeMode)
                 HStack(spacing: 8) {
-                    MetricTile(label: "车速", value: d.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
+                    MetricTile(label: "车速", value: d.speedKmh.map { String(format: "%.1f", dashboardDisplaySpeedKmh($0, maxScaleKmh: controller.maxScaleKmh)) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
                     MetricTile(label: controller.resolvedBattery.isEstimated ? "电量(估)" : "电量", value: battery.value, unit: battery.unit, accent: DS.green)
                     MetricTile(label: "续航", value: rangeVal.map { String(format: "%.1f", $0) } ?? "--", unit: "km")
@@ -899,7 +916,7 @@ struct ContentView: View {
                 let t = controller.controllerTelemetry
                 let power = Self.splitPower(t.powerWatts)
                 HStack(spacing: 8) {
-                    MetricTile(label: "车速", value: t.speedKmh.map { String(format: "%.1f", $0) } ?? "--", unit: "km/h", accent: DS.accentText)
+                    MetricTile(label: "车速", value: t.speedKmh.map { String(format: "%.1f", dashboardDisplaySpeedKmh($0, maxScaleKmh: controller.maxScaleKmh)) } ?? "--", unit: "km/h", accent: DS.accentText)
                     MetricTile(label: "功率", value: power.value, unit: power.unit)
                     MetricTile(label: "电压", value: t.packVoltageVolts.map { String(format: "%.1f", $0) } ?? "--", unit: "V", accent: DS.green)
                     MetricTile(
@@ -1093,7 +1110,10 @@ struct ContentView: View {
                 if b.sourceKind == .xiaohaBLE { return ("小哈锂电：\(b.summaryText)", DS.green) }
                 return ("小哈锂电：等待电量广播…", DS.amber)
             }
-            if controller.bleState.isConnected { return (b.summaryText, DS.green) }
+            if controller.bleState.isConnected {
+                if b.sourceKind == .none { return ("已连车辆蓝牙，等待电量/电压回传…", DS.amber) }
+                return (b.summaryText, DS.green)
+            }
             if b.sourceKind == .none {
                 let emptyHint = controller.dashboardModel.brand == .zeeho
                     ? "未接入（可连蓝牙 BMS/计量模块或小哈锂电）"
@@ -1205,13 +1225,16 @@ struct ContentView: View {
                     .clipShape(RoundedRectangle(cornerRadius: DS.smallRadius, style: .continuous))
                     .onOpenURL { url in
             let ext = url.pathExtension.lowercased()
-            guard ext == "zip" || ext == "ndtheme" else { return }
-            do {
-                let installed = try controller.importHotThemeFromLocalFileURL(url, activate: true)
-                controller.pendingImportedThemeNotice = "已成功导入并切换热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)"
-            } catch {
-                controller.pendingImportedThemeNotice = "导入主题包失败：\(error.localizedDescription)"
+            if url.isFileURL && (ext == "zip" || ext == "ndtheme") {
+                do {
+                    let installed = try controller.importHotThemeFromLocalFileURL(url, activate: true)
+                    controller.pendingImportedThemeNotice = "已成功导入并切换热加载主题「\(installed.manifest.name)」v\(installed.manifest.version)"
+                } catch {
+                    controller.pendingImportedThemeNotice = "导入主题包失败：\(error.localizedDescription)"
+                }
+                return
             }
+            controller.handleIncomingExternalURL(url)
         }
         .alert(
             "热加载主题导入",
@@ -1840,10 +1863,9 @@ private struct WelcomeNoticeOverlay: View {
     let onConfirm: () -> Void
 
     private let steps: [(number: String, title: String, detail: String)] = [
-        ("1", "一键配对车辆蓝牙（推荐 · 免开九号出行）", "彻底关闭官方「九号出行」后台，车辆通电靠近车头；在首页点击「九号车辆蓝牙 → 配对」选中车辆，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
-        ("2", "连接仪表 Wi-Fi", "手机连上仪表发出的 Wi-Fi 热点。"),
-        ("3", "点击「开始投屏」自动开屏", "回到首页点「开始投屏」，仪表会自动进入投屏画面，并同步读取实车车速、功率与电量。"),
-        ("4", "暂不配对蓝牙也能用（备用）", "若不想配对蓝牙，可先连仪表 Wi-Fi，用「九号出行」开启仪表投屏出画后彻底划掉其后台，再切回本 App 点「开始投屏」（极核仪表连上仪表 Wi-Fi 后可直接投屏）。")
+        ("1", "一键配对车辆蓝牙（免开九号出行）", "给车辆通电并靠近车头，提前彻底关闭官方「九号出行」后台；在首页点击「九号车辆蓝牙 → 配对」选中车辆，等提示车机就绪后短按车上 P 键确认，会自动开启「投屏时自动开启仪表画面」。"),
+        ("2", "点击「开始投屏」自动开屏", "回到首页直接点「开始投屏」，仪表会自动进入投屏画面，并同步读取实车车速、功率、电量与胎压（极核仪表请在设置切换车型后直接投屏）。"),
+        ("3", "连不上？检查或主动连接仪表 Wi-Fi", "若一直等待仪表回应或连不上，请打开手机「设置 → Wi-Fi」，检查是否已连上仪表发出的 Wi-Fi 热点，未连接时请主动点连一次再回到本 App 投屏。")
     ]
 
     var body: some View {
@@ -2042,7 +2064,9 @@ private struct SettingsSheet: View {
                     NavigationLink(value: Subpage.battery) {
                         SettingsLabel(
                             title: "电量与电压",
-                            subtitle: controller.resolvedBattery.summaryText,
+                            subtitle: (controller.bleState.isConnected && controller.resolvedBattery.sourceKind == .none)
+                                ? "已连车辆蓝牙，等待电量/电压回传…"
+                                : controller.resolvedBattery.summaryText,
                             icon: "battery.75percent",
                             tint: DS.green
                         )
@@ -2238,12 +2262,15 @@ private struct SettingsSheet: View {
                     }
                     let nitroRGB = controller.nitroColorPreset.swatchRGB
                     let nitroTint = Color(red: nitroRGB.r / 255.0, green: nitroRGB.g / 255.0, blue: nitroRGB.b / 255.0)
-                    let nitroImmediate = controller.nitroStrobeDelaySec <= 0.01
+                    let nitroInfinite = NitroBoostConfig.isInfiniteStrobeDelay(controller.nitroStrobeDelaySec)
+                    let nitroImmediate = !nitroInfinite && controller.nitroStrobeDelaySec <= 0.01
                     let nitroDelayBrief = activeDesc.capabilities.hasCustomNitroEffect
                         ? "当前主题内置专属氮气特效（其他主题使用默认氮气）"
-                        : (nitroImmediate
-                            ? "检测到触发立即进入纯氮气"
-                            : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec))
+                        : (nitroInfinite
+                            ? "仅双侧爆闪，保持原主题不切入整屏氮气画面"
+                            : (nitroImmediate
+                                ? "检测到触发立即进入纯氮气"
+                                : String(format: "双侧先爆闪 %.1f 秒再穿梭进入纯氮气", controller.nitroStrobeDelaySec)))
                     Toggle(isOn: $controller.nitroEnabled) {
                         SettingsLabel(
                             title: "氮气加速特效",
@@ -2323,9 +2350,11 @@ private struct SettingsSheet: View {
                             HStack {
                                 Text("爆闪延迟")
                                 Spacer()
-                                Text(nitroImmediate
-                                    ? "0.0 秒 · 立即进入"
-                                    : String(format: "%.1f 秒", controller.nitroStrobeDelaySec))
+                                Text(nitroInfinite
+                                    ? "无限 · 仅爆闪"
+                                    : (nitroImmediate
+                                        ? "0.0 秒 · 立即进入"
+                                        : String(format: "%.1f 秒", controller.nitroStrobeDelaySec)))
                                     .font(.caption.monospacedDigit().weight(.semibold))
                                     .foregroundStyle(nitroTint)
                             }
@@ -2339,9 +2368,11 @@ private struct SettingsSheet: View {
                                 }
                             }
                             .tint(nitroTint)
-                            Text(nitroImmediate
-                                ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
-                                : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（拉至 0 秒立即进入）", controller.nitroStrobeDelaySec))
+                            Text(nitroInfinite
+                                ? "无限：仅显示左右双侧爆闪，保持原主题不进入整屏氮气画面"
+                                : (nitroImmediate
+                                    ? "0 秒：检测到触发立即切入纯氮气穿梭画面，跳过双侧爆闪"
+                                    : String(format: "触发后先双侧爆闪 %.1f 秒再穿梭进入纯氮气（最左 0 秒立即进入，最右无限仅爆闪）", controller.nitroStrobeDelaySec)))
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
@@ -2352,12 +2383,16 @@ private struct SettingsSheet: View {
                                 SettingsLabel(
                                     title: "算法氮气蓄力冷却",
                                     subtitle: controller.nitroAlgorithmCooldownEnabled
-                                        ? (nitroImmediate
-                                            ? "触发立即进纯氮气，静置 3 秒后回充"
-                                            : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec))
-                                        : (nitroImmediate
-                                            ? "已关闭冷却：加速触发后立即进入纯氮气"
-                                            : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec)),
+                                        ? (nitroInfinite
+                                            ? "触发后仅双侧爆闪，静置 3 秒后回充"
+                                            : (nitroImmediate
+                                                ? "触发立即进纯氮气，静置 3 秒后回充"
+                                                : String(format: "先爆闪 %.1f 秒再进纯氮气，静置 3 秒后回充", controller.nitroStrobeDelaySec)))
+                                        : (nitroInfinite
+                                            ? "已关闭冷却：持续加速期间保持双侧爆闪"
+                                            : (nitroImmediate
+                                                ? "已关闭冷却：加速触发后立即进入纯氮气"
+                                                : String(format: "已关闭冷却：持续加速爆闪 %.1f 秒后进入纯氮气", controller.nitroStrobeDelaySec))),
                                     icon: "flame.fill",
                                     tint: nitroTint
                                 )
@@ -2397,6 +2432,7 @@ private struct SettingsSheet: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("速度表满刻度（km/h）")
                         Picker("速度表满刻度", selection: $controller.maxScaleKmh) {
+                            Text("25").tag(25.0)
                             Text("60").tag(60.0)
                             Text("80").tag(80.0)
                             Text("100").tag(100.0)
@@ -2404,6 +2440,11 @@ private struct SettingsSheet: View {
                         }
                         .pickerStyle(.segmented)
                         .labelsHidden()
+                        if controller.maxScaleKmh == 25.0 {
+                            Text("25 档下，实时车速、极速和均速最高显示 25 km/h。")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.vertical, 4)
                 }

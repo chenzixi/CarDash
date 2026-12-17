@@ -13,11 +13,13 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
     case lingbo = "lingbo"
     case suniu = "suniu"
     case spd = "spd"
+    case bst = "bst"
     case ausi = "ausi"
     case aptAuto = "apt_auto"
     case aptLegacy = "apt_legacy"
     case aptA8 = "apt_a8"
     case aptAusi = "apt_ausi"
+    case yanxin = "yanxin"
 
     public var id: String { rawValue }
 
@@ -49,11 +51,13 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         case .lingbo: return "凌博控制器"
         case .suniu: return "速牛控制器"
         case .spd: return "SPD 控制器"
+        case .bst: return "蓝石控制器"
         case .ausi: return "AUSI 控制器"
         case .aptAuto: return "APT 自动识别"
         case .aptLegacy: return "APT 旧版控制器"
         case .aptA8: return "APT 新版控制器"
         case .aptAusi: return "APT（AUSI 版）"
+        case .yanxin: return "雁鑫控制器"
         }
     }
 
@@ -63,11 +67,13 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         case .lingbo: return "凌博蓝牙"
         case .suniu: return "速牛蓝牙"
         case .spd: return "SPD蓝牙"
+        case .bst: return "蓝石蓝牙"
         case .ausi: return "AUSI蓝牙"
         case .aptAuto: return "APT自动"
         case .aptLegacy: return "APT旧版"
         case .aptA8: return "APT新版"
         case .aptAusi: return "APT-AUSI"
+        case .yanxin: return "雁鑫蓝牙"
         }
     }
 
@@ -77,36 +83,41 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
         case .lingbo: return "支持凌博主流型号实时车速、功率、电压与温度读取（支持可选配对密码）"
         case .suniu: return "支持速牛主流型号实时车速、功率、电压、温度与档位读取"
         case .spd: return "支持 SPD（好盈方案）实时车速、功率、电压、温度、档位与型号读取"
+        case .bst: return "支持蓝石控制器实时车速、转速、电压、母线电流、相线电流与 MOS 温度读取"
         case .ausi: return "支持 AUSI（玉铖科技）实时车速、功率、电压与温度读取"
         case .aptAuto: return "连接后依次尝试新版 A8、旧版和 AUSI 实时协议，收到车速后持续使用当前协议"
         case .aptLegacy: return "支持 APT / 安沛旧版（自动兼容 V6.0 以下与 V6.0 以上）实时车速、功率与温度读取"
         case .aptA8: return "支持 APT / 安沛新版实时车速、功率、电压与温度读取"
         case .aptAusi: return "支持 APT（AUSI 定制版）实时车速、功率、电压与温度读取"
+        case .yanxin: return "支持雁鑫（VIT）实时车速、功率、电压、温度、刹车与参数自动读取（支持可选 4 位密码）"
         }
     }
 
     public var supportsAutoReadParams: Bool {
         switch self {
-        case .fardriver: return true
-        case .lingbo, .suniu, .spd, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
+        case .fardriver, .yanxin: return true
+        case .lingbo, .suniu, .spd, .bst, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
         }
     }
 
     /// True when the controller reports electrical/normalized RPM requiring pole-pair conversion.
-    /// LingBo, Suniu, AUSI, and APT directly emit mechanical RPM.
+    /// LingBo, Suniu, SPD, AUSI, APT, and Yanxin directly emit mechanical RPM.
     public var usesPolePairsForSpeed: Bool {
         switch self {
         case .fardriver: return true
-        case .lingbo, .suniu, .spd, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi: return false
+        case .lingbo, .suniu, .spd, .bst, .ausi, .aptAuto, .aptLegacy, .aptA8, .aptAusi, .yanxin: return false
         }
     }
 
     public var isAPTVariant: Bool {
         switch self {
         case .aptAuto, .aptLegacy, .aptA8, .aptAusi: return true
-        case .fardriver, .lingbo, .suniu, .spd, .ausi: return false
+        case .fardriver, .lingbo, .suniu, .spd, .bst, .ausi, .yanxin: return false
         }
     }
+
+    /// BlueStone reports wheel speed directly; wheel geometry is already configured in its controller.
+    public var usesWheelGeometryForSpeed: Bool { self != .bst }
 }
 
 /// Common wheel/tire circumference presets for quick setup (in meters).
@@ -280,6 +291,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
     public var lastAutoSyncedSummary: String?
     /// Optional 6-digit numeric bonding password for LingBo controllers (`AT+BOND=xxxxxx\r\n` on FFC0).
     public var lingboBondPassword: String
+    /// Optional 4-character printable ASCII handshake password for Yanxin (VIT) controllers.
+    public var yanxinPassword: String
 
     public static let `default` = ExternalControllerConfig()
 
@@ -301,7 +314,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         speedCalibrationFactor: Double = 1.0,
         tireSizeLabel: String? = nil,
         lastAutoSyncedSummary: String? = nil,
-        lingboBondPassword: String = ""
+        lingboBondPassword: String = "",
+        yanxinPassword: String = ""
     ) {
         self.enabled = enabled
         self.kind = kind
@@ -326,6 +340,7 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
         let trimmedPin = lingboBondPassword.trimmingCharacters(in: .whitespacesAndNewlines)
         let isExactSixDigits = trimmedPin.count == 6 && trimmedPin.allSatisfy { $0 >= "0" && $0 <= "9" }
         self.lingboBondPassword = isExactSixDigits ? trimmedPin : ""
+        self.yanxinPassword = YanxinBLEConstants.sanitizePassword(yanxinPassword)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -334,7 +349,7 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
              manualOverridePolePairs, manualOverrideWheelCircumference, manualOverrideGearRatio,
              wheelCircumferenceMeters, motorPolePairs, gearRatio, speedCalibrationFactor,
              tireSizeLabel,
-             lastAutoSyncedSummary, lingboBondPassword
+             lastAutoSyncedSummary, lingboBondPassword, yanxinPassword
     }
 
     public init(from decoder: Decoder) throws {
@@ -357,7 +372,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
             speedCalibrationFactor: try c.decodeIfPresent(Double.self, forKey: .speedCalibrationFactor) ?? 1.0,
             tireSizeLabel: try c.decodeIfPresent(String.self, forKey: .tireSizeLabel),
             lastAutoSyncedSummary: try c.decodeIfPresent(String.self, forKey: .lastAutoSyncedSummary),
-            lingboBondPassword: try c.decodeIfPresent(String.self, forKey: .lingboBondPassword) ?? ""
+            lingboBondPassword: try c.decodeIfPresent(String.self, forKey: .lingboBondPassword) ?? "",
+            yanxinPassword: try c.decodeIfPresent(String.self, forKey: .yanxinPassword) ?? ""
         )
     }
 
@@ -384,7 +400,8 @@ public struct ExternalControllerConfig: Codable, Sendable, Equatable {
             speedCalibrationFactor: speedCalibrationFactor,
             tireSizeLabel: tireSizeLabel,
             lastAutoSyncedSummary: lastAutoSyncedSummary,
-            lingboBondPassword: lingboBondPassword
+            lingboBondPassword: lingboBondPassword,
+            yanxinPassword: yanxinPassword
         )
     }
 
@@ -531,6 +548,7 @@ public struct ControllerBLEProfile: Sendable, Equatable {
     public let skipMtuRequest: Bool
     public let usesRandomAddressPerBoot: Bool
     public let allowAnyNotifyCharacteristicFallback: Bool
+    public let allowAnyWriteCharacteristicFallback: Bool
     /// Optional auxiliary service UUIDs (e.g. LingBo `FFC0`) used to send a one-shot bonding command
     /// before subscribing to notifications on the primary data service.
     public let auxiliaryWriteServiceUUIDs: [String]
@@ -546,6 +564,7 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         skipMtuRequest: Bool = true,
         usesRandomAddressPerBoot: Bool = true,
         allowAnyNotifyCharacteristicFallback: Bool = true,
+        allowAnyWriteCharacteristicFallback: Bool = true,
         auxiliaryWriteServiceUUIDs: [String] = [],
         preSubscribeAuxiliaryPayload: Data? = nil,
         preSubscribeDelayMs: Int = 120
@@ -558,6 +577,7 @@ public struct ControllerBLEProfile: Sendable, Equatable {
         self.skipMtuRequest = skipMtuRequest
         self.usesRandomAddressPerBoot = usesRandomAddressPerBoot
         self.allowAnyNotifyCharacteristicFallback = allowAnyNotifyCharacteristicFallback
+        self.allowAnyWriteCharacteristicFallback = allowAnyWriteCharacteristicFallback
         self.auxiliaryWriteServiceUUIDs = auxiliaryWriteServiceUUIDs
         self.preSubscribeAuxiliaryPayload = preSubscribeAuxiliaryPayload
         self.preSubscribeDelayMs = max(0, preSubscribeDelayMs)

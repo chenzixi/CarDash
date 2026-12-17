@@ -63,8 +63,10 @@ import com.zyfzsi.ninebotdash.core.controller.ExternalControllerConnectionState
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerKind
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerRegistry
 import com.zyfzsi.ninebotdash.core.controller.ExternalControllerWheelPreset
+import com.zyfzsi.ninebotdash.core.controller.YanxinBLEConstants
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
+import com.zyfzsi.ninebotdash.core.telemetry.dashboardDisplaySpeedKmh
 import com.zyfzsi.ninebotdash.service.DashboardUiState
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -92,6 +94,7 @@ fun ExternalControllerSettingsSheet(
 
     var deviceNameDraft by remember { mutableStateOf(cfg.deviceNameHint) }
     var lingboPasswordDraft by remember { mutableStateOf(cfg.lingboBondPassword) }
+    var yanxinPasswordDraft by remember { mutableStateOf(cfg.yanxinPassword) }
     var wheelCircDraft by remember { mutableStateOf(String.format(Locale.US, "%.2f", cfg.wheelCircumferenceMeters)) }
     var polePairsDraft by remember { mutableStateOf(cfg.motorPolePairs.toString()) }
     var gearRatioDraft by remember { mutableStateOf(String.format(Locale.US, "%.2f", cfg.gearRatio)) }
@@ -115,6 +118,7 @@ fun ExternalControllerSettingsSheet(
     LaunchedEffect(cfg) {
         deviceNameDraft = cfg.deviceNameHint
         lingboPasswordDraft = cfg.lingboBondPassword
+        yanxinPasswordDraft = cfg.yanxinPassword
         wheelCircDraft = String.format(Locale.US, "%.2f", cfg.wheelCircumferenceMeters)
         polePairsDraft = cfg.motorPolePairs.toString()
         gearRatioDraft = String.format(Locale.US, "%.2f", cfg.gearRatio)
@@ -163,7 +167,7 @@ fun ExternalControllerSettingsSheet(
                 if (!cfg.enabled) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "适用于加装或改装第三方控制器（如远驱、凌博、速牛、SPD、AUSI、APT 等）的车辆；关闭后不会扫描或占用蓝牙资源。",
+                        "适用于加装或改装第三方控制器（如远驱、凌博、速牛、SPD、蓝石、AUSI、APT、雁鑫等）的车辆；关闭后不会扫描或占用蓝牙资源。",
                         color = DashColors.TextSecondary,
                         fontSize = 11.5.sp
                     )
@@ -275,6 +279,61 @@ fun ExternalControllerSettingsSheet(
                                 fontSize = 11.5.sp
                             )
                         }
+                    } else if (cfg.kind == ExternalControllerKind.YANXIN) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = yanxinPasswordDraft,
+                                onValueChange = { raw ->
+                                    yanxinPasswordDraft = raw.take(16)
+                                },
+                                label = { Text("连接密码（可选，4 位字符）") },
+                                placeholder = { Text("无密码留空") },
+                                visualTransformation = PasswordVisualTransformation(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val trimmed = yanxinPasswordDraft.trim()
+                                    val sanitized = YanxinBLEConstants.sanitizePassword(trimmed)
+                                    if (trimmed.isNotEmpty() && sanitized.length != 4) {
+                                        pinFeedbackText = "密码必须为精确 4 位可见 ASCII 字符（当前输入 ${trimmed.length} 位），或留空表示无密码"
+                                        pinFeedbackError = true
+                                    } else {
+                                        onUpdateConfig(cfg.copy(yanxinPassword = sanitized))
+                                        pinFeedbackText = if (sanitized.isEmpty()) "已清除雁鑫连接密码" else "已保存雁鑫连接密码"
+                                        pinFeedbackError = false
+                                    }
+                                },
+                                border = BorderStroke(1.dp, DashColors.Cyan.copy(alpha = 0.6f))
+                            ) {
+                                Text("保存密码", color = DashColors.Cyan, fontSize = 12.sp)
+                            }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            if (cfg.yanxinPassword.length == 4) {
+                                "已设置 4 位连接密码（无密码车型清空保存即可）"
+                            } else {
+                                "无密码车型留空即可，填好后在连接握手时自动校验"
+                            },
+                            color = if (cfg.yanxinPassword.length == 4) DashColors.Green else DashColors.TextSecondary,
+                            fontSize = 11.sp
+                        )
+                        if (pinFeedbackText != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                pinFeedbackText!!,
+                                color = if (pinFeedbackError) DashColors.Red else DashColors.Green,
+                                fontSize = 11.5.sp
+                            )
+                        }
                     }
                 }
             }
@@ -333,7 +392,9 @@ fun ExternalControllerSettingsSheet(
                         val t = state.controllerTelemetry
                         val nowUptimeSec = SystemClock.elapsedRealtimeNanos() / 1_000_000_000.0
                         val freshSpeed = t.freshSpeedKmh(uptimeSec = nowUptimeSec, nowWallMs = freshnessTickMs)
-                        val spd = freshSpeed?.let { String.format(Locale.US, "%.1f km/h", it) } ?: "等待车速"
+                        val spd = freshSpeed?.let {
+                            String.format(Locale.US, "%.1f km/h", dashboardDisplaySpeedKmh(it, state.maxScaleKmh))
+                        } ?: "等待车速"
                         val pwr = TelemetrySnapshot.formatPower(t.powerWatts)
                         val volt = t.packVoltageVolts?.let { String.format(Locale.US, "%.1fV", it) } ?: "--"
                         Spacer(Modifier.height(6.dp))
@@ -343,6 +404,18 @@ fun ExternalControllerSettingsSheet(
                             fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace
                         )
+                        if (cfg.kind == ExternalControllerKind.BST) {
+                            val rpm = t.motorRpm?.let { String.format(Locale.US, "%.0f RPM", it) } ?: "--"
+                            val bus = t.lineCurrentAmps?.let { String.format(Locale.US, "%.1f A", it) } ?: "--"
+                            val phase = t.phaseACurrentAmps?.let { String.format(Locale.US, "%.1f A", it) } ?: "--"
+                            val mos = t.controllerTempC?.let { "$it°C" } ?: "--"
+                            Text(
+                                "转速 $rpm | MOS $mos；母线电流 $bus | 相线电流 $phase",
+                                color = DashColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
                         if (cfg.kind == ExternalControllerKind.APT_AUTO && freshSpeed != null && t.detectedProtocolLabel != null) {
                             Text(
                                 "实时协议 ${t.detectedProtocolLabel}",
@@ -437,11 +510,13 @@ fun ExternalControllerSettingsSheet(
                                             deviceNameHint = trimmed,
                                             preferredDeviceID = if (changed) null else cfg.preferredDeviceID,
                                             lingboBondPassword = if (changed) "" else cfg.lingboBondPassword,
+                                            yanxinPassword = if (changed) "" else cfg.yanxinPassword,
                                             lastAutoSyncedSummary = if (changed) null else cfg.lastAutoSyncedSummary
                                         )
                                     )
                                     if (changed) {
                                         lingboPasswordDraft = ""
+                                        yanxinPasswordDraft = ""
                                     }
                                     feedbackText = "已保存控制器名称：$trimmed"
                                     feedbackError = false
@@ -461,11 +536,13 @@ fun ExternalControllerSettingsSheet(
                                             deviceNameHint = "",
                                             preferredDeviceID = null,
                                             lingboBondPassword = "",
+                                            yanxinPassword = "",
                                             lastAutoSyncedSummary = null
                                         )
                                     )
                                     deviceNameDraft = ""
                                     lingboPasswordDraft = ""
+                                    yanxinPasswordDraft = ""
                                     pinFeedbackText = null
                                     feedbackText = "已清除已保存的控制器设备"
                                     feedbackError = false
@@ -494,7 +571,7 @@ fun ExternalControllerSettingsSheet(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("连上后自动读取并写入参数", color = Color.White, fontSize = 13.5.sp)
                                 Text(
-                                    "自动从控制器读取电机极对数与轮胎规格并保存，手动微调后不会被覆盖",
+                                    "自动从控制器读取轮胎周长、传动比等规格并保存，手动微调后不会被覆盖",
                                     color = DashColors.TextSecondary,
                                     fontSize = 11.5.sp
                                 )
@@ -532,6 +609,7 @@ fun ExternalControllerSettingsSheet(
                         Spacer(Modifier.height(10.dp))
                     }
 
+                    if (cfg.kind.usesWheelGeometryForSpeed) {
                     Text("常用轮径快捷选择", color = DashColors.TextSecondary, fontSize = 12.sp)
                     Spacer(Modifier.height(6.dp))
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -610,6 +688,13 @@ fun ExternalControllerSettingsSheet(
                         color = DashColors.TextSecondary,
                         fontSize = 11.sp
                     )
+                    } else {
+                        Text(
+                            "车速由蓝石控制器提供，保持 100% 可与蓝石小程序一致。轮径与传动比使用控制器中的设置。",
+                            color = DashColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
+                    }
 
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {

@@ -195,12 +195,67 @@ public final class BaiduWebServiceClient: MapRouteServicing {
         destinationGcj02: NavigationGeoPoint,
         destinationName: String,
         mode: NavigationTravelMode,
-        avoidHighwayForMotorcycle: Bool,
-        allowLongDistanceFallback: Bool
+        avoidHighwayForMotorcycle: Bool = true,
+        allowLongDistanceFallback: Bool = true,
+        waypoints: [NavigationWaypoint] = []
     ) async throws -> NavigationRoute {
         let key = Self.normalizedKey(rawKey)
         guard !key.isEmpty else { throw BaiduNavigationError.missingKey }
 
+        // 百度骑行接口不接受途经点参数：多途经点时逐段算路，再复用高德侧的拼接口径合并成一条路线。
+        let cleanWaypoints = AmapWebServiceClient.sanitizeWaypoints(
+            waypoints,
+            originGcj02: originGcj02,
+            destinationGcj02: destinationGcj02
+        )
+        guard !cleanWaypoints.isEmpty else {
+            return try await planSingleLegCyclingRoute(
+                key: key,
+                originGcj02: originGcj02,
+                destinationGcj02: destinationGcj02,
+                destinationName: destinationName,
+                mode: mode
+            )
+        }
+
+        let chainPoints = [originGcj02] + cleanWaypoints.map(\.coordinate) + [destinationGcj02]
+        var legs: [NavigationRoute] = []
+        legs.reserveCapacity(chainPoints.count - 1)
+        for legIdx in 0..<(chainPoints.count - 1) {
+            let legOrigin = chainPoints[legIdx]
+            let legDest = chainPoints[legIdx + 1]
+            let legName = legIdx < cleanWaypoints.count
+                ? cleanWaypoints[legIdx].displayName(index: legIdx)
+                : destinationName
+            let leg = try await planSingleLegCyclingRoute(
+                key: key,
+                originGcj02: legOrigin,
+                destinationGcj02: legDest,
+                destinationName: legName,
+                mode: mode
+            )
+            legs.append(leg)
+        }
+        guard let stitched = AmapWebServiceClient.stitchLegRoutes(
+            legs,
+            waypoints: cleanWaypoints,
+            mode: mode,
+            originGcj02: originGcj02,
+            destinationGcj02: destinationGcj02,
+            destinationName: destinationName
+        ) else {
+            throw BaiduNavigationError.emptyRoute
+        }
+        return stitched
+    }
+
+    private func planSingleLegCyclingRoute(
+        key: String,
+        originGcj02: NavigationGeoPoint,
+        destinationGcj02: NavigationGeoPoint,
+        destinationName: String,
+        mode: NavigationTravelMode
+    ) async throws -> NavigationRoute {
         let params: [(String, String)] = [
             ("ak", key),
             ("origin", BaiduDatum.latLngString(BaiduDatum.gcj02ToBd09(originGcj02))),

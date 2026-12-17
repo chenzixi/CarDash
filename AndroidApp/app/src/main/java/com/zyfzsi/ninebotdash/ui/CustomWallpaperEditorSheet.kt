@@ -91,6 +91,7 @@ import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySnapshot
 import com.zyfzsi.ninebotdash.core.telemetry.TelemetrySource
 import com.zyfzsi.ninebotdash.core.telemetry.TirePressureReading
 import com.zyfzsi.ninebotdash.core.telemetry.VehicleGearReading
+import com.zyfzsi.ninebotdash.core.telemetry.dashboardDisplaySpeedKmh
 import com.zyfzsi.ninebotdash.renderer.AndroidDashboardRenderer
 import com.zyfzsi.ninebotdash.renderer.DashRect
 import com.zyfzsi.ninebotdash.renderer.DashScreenProfile
@@ -212,7 +213,7 @@ fun CustomWallpaperEditorSheet(
     }
 
     // Re-render WYSIWYG preview on background thread whenever state changes
-    LaunchedEffect(targetDescriptor.id, loadedBitmap, draftConfig, showKeepoutGuides, previewRiding, renderTrigger) {
+    LaunchedEffect(targetDescriptor.id, loadedBitmap, draftConfig, showKeepoutGuides, previewRiding, renderTrigger, state.maxScaleKmh) {
         val descNow = targetDescriptor
         val bmpNow = loadedBitmap
         val cfgNow = draftConfig.clamped()
@@ -508,7 +509,7 @@ fun CustomWallpaperEditorSheet(
 
                             // Top-left parked/riding preview toggle
                             EditorOverlayChip(
-                                text = if (previewRiding) "骑行 48 km/h" else "驻车 0 km/h",
+                                text = if (previewRiding) "骑行 ${dashboardDisplaySpeedKmh(48.0, state.maxScaleKmh).toInt()} km/h" else "驻车 0 km/h",
                                 dotColor = if (previewRiding) DashColors.Cyan else DashColors.Green,
                                 onClick = { previewRiding = !previewRiding },
                                 modifier = Modifier
@@ -757,23 +758,45 @@ fun CustomWallpaperEditorSheet(
                                     )
                                 )
                                 Text(
-                                    "为保障骑行时车速、电量与导航一瞥即读，最低保留 38% 护读压暗。",
+                                    "支持 0%–85% 调节；压暗过低（尤其是低于 38%）可能会影响骑行时车速、电量与导航等仪表盘信息的阅读。",
                                     color = DashColors.TextSecondary,
                                     fontSize = 11.5.sp
                                 )
+                                if (draftConfig.dimStrength < CustomWallpaperConfig.RECOMMENDED_SAFE_DIM_STRENGTH) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = DashColors.Amber,
+                                            modifier = Modifier.size(14.dp).padding(top = 1.dp)
+                                        )
+                                        Text(
+                                            "当前压暗低于 38%，在强光或浅色画面下可能严重影响仪表盘文字与车速的辨识度，请结合实车观感谨慎设置。",
+                                            color = DashColors.Amber,
+                                            fontSize = 11.5.sp
+                                        )
+                                    }
+                                }
                                 if (hasImage && draftConfig.imageLuminance > 0.55) {
                                     Row(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalAlignment = Alignment.Top
                                     ) {
                                         Icon(
                                             Icons.Default.WbSunny,
                                             contentDescription = null,
                                             tint = DashColors.Amber,
-                                            modifier = Modifier.size(14.dp)
+                                            modifier = Modifier.size(14.dp).padding(top = 1.dp)
                                         )
                                         Text(
-                                            "检测到画面整体偏亮，骑行时已自动叠加对比度保护。",
+                                            if (draftConfig.dimStrength < CustomWallpaperConfig.RECOMMENDED_SAFE_DIM_STRENGTH) {
+                                                "检测到画面整体偏亮，调低压暗会同步减弱对比度保护，建议适当调高以免影响阅读。"
+                                            } else {
+                                                "检测到画面整体偏亮，骑行时已自动叠加对比度保护。"
+                                            },
                                             color = DashColors.Amber,
                                             fontSize = 11.5.sp
                                         )

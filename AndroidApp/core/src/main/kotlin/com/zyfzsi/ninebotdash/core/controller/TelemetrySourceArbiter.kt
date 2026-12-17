@@ -74,14 +74,15 @@ object TelemetrySourceArbiter {
             )
         }
 
-        // Gear: Ninebot vehicle BLE wins; hardware without vehicle BLE falls back to the external controller.
+// Gear: Ninebot vehicle BLE wins when connected and reporting; hardware without vehicle BLE
+        // falls back to the external controller.
         val ctrlGear = if (activeControllerConnected && controllerTelemetry.gear != null) {
             VehicleGearReading.fromExternalControllerRaw(controllerTelemetry.gear)
         } else {
             null
         }
         val resolvedGear = if (ninebotConnected && freshNinebot.gearRaw != null) {
-            VehicleGearReading.fromNinebotRaw(freshNinebot.gearRaw)
+            freshNinebot.gearReading
         } else if (ctrlGear != null && ctrlGear.hasData) {
             ctrlGear
         } else {

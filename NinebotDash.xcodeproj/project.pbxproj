@@ -34,6 +34,7 @@
 		64E607220B0F5EF8767A91EE /* XiaohaAdvertisementParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7615D170DE5158FF1A7BC442 /* XiaohaAdvertisementParser.swift */; };
 		4CCCB7F93EA73916ED0D7A10 /* APTControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1199CCD72B73E2317961F549 /* APTControllerDriver.swift */; };
 		FCE9E47A6E562167BE49A461 /* AUSIControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6345521F3E21B3D6B67F02FC /* AUSIControllerDriver.swift */; };
+		44432FE8D98E0881DC6A603E /* BSTControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83CB1B859CC4883E2AA675B9 /* BSTControllerDriver.swift */; };
 		8FCC4FF7AC824B78AC2EBDEE /* ExternalControllerBLEClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE451A54AEFE32D960E24EE1 /* ExternalControllerBLEClient.swift */; };
 		76EAC5BC12E87BC1BB884991 /* ExternalControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C3640C2FA48103C766AA2C9 /* ExternalControllerDriver.swift */; };
 		462BF4144F254DD0918428F9 /* ExternalControllerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 278E948653502D525DCB2237 /* ExternalControllerModels.swift */; };
@@ -43,6 +44,7 @@
 		97F0B1EE03DD238F839913A1 /* SuniuControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74CCACED93BDBEB3655EC068 /* SuniuControllerDriver.swift */; };
 		8B64A3552D30743976FF91B1 /* TelemetrySourceArbiter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49064F65B427A619D6E6D180 /* TelemetrySourceArbiter.swift */; };
 		9EFC8B3CD536498D95639B93 /* TireSizeCalculator.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD68474DA9CD0954A5FF751D /* TireSizeCalculator.swift */; };
+		EC69BB88EE4DD50D7C3F62E0 /* YanxinControllerDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11FEAB7A480E549D93DEF986 /* YanxinControllerDriver.swift */; };
 		3CC34EFE87148B646C4E9630 /* CustomWallpaperStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8ABF268BC92CF80A54CE59AB /* CustomWallpaperStore.swift */; };
 		1B0C7B69C9ECCD9186B5AA4D /* DashboardRenderer.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD8D6806AD3229784DC51233 /* DashboardRenderer.swift */; };
 		B90EC9CAAE45372E4207E8F7 /* DiagnosticLogStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */; };
@@ -66,6 +68,7 @@
 		DB705B39982B1A3573CB7572 /* BaiduWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99CE634BE9FC9EB6A628B3E3 /* BaiduWebServiceClient.swift */; };
 		915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */; };
 		1B1890B6A78A425A8C0DD160 /* DarkMapTileProcessor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */; };
+		225364D3355F53CA55920BA0 /* ExternalRouteImporter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E86D72CBB07DC67CD144013 /* ExternalRouteImporter.swift */; };
 		720B6F7B2DE1919F32FEA5A6 /* GeoCoordMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A0FD327EF66E516A13C07B9 /* GeoCoordMath.swift */; };
 		B0C2894836A50615B07E2D80 /* MapServiceProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA0B77FEA9787B29CEA5194 /* MapServiceProvider.swift */; };
 		4586C7055E21F5CBE4AD3B6D /* NavigationModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FA9C766F739D7C7345D2B70 /* NavigationModels.swift */; };
@@ -463,6 +466,7 @@
 		7615D170DE5158FF1A7BC442 /* XiaohaAdvertisementParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "XiaohaAdvertisementParser.swift"; path = "Sources/NinebotDashCore/Battery/XiaohaAdvertisementParser.swift"; sourceTree = "<group>"; };
 		1199CCD72B73E2317961F549 /* APTControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "APTControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/APTControllerDriver.swift"; sourceTree = "<group>"; };
 		6345521F3E21B3D6B67F02FC /* AUSIControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AUSIControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/AUSIControllerDriver.swift"; sourceTree = "<group>"; };
+		83CB1B859CC4883E2AA675B9 /* BSTControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BSTControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/BSTControllerDriver.swift"; sourceTree = "<group>"; };
 		DE451A54AEFE32D960E24EE1 /* ExternalControllerBLEClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalControllerBLEClient.swift"; path = "Sources/NinebotDashCore/Controllers/ExternalControllerBLEClient.swift"; sourceTree = "<group>"; };
 		0C3640C2FA48103C766AA2C9 /* ExternalControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/ExternalControllerDriver.swift"; sourceTree = "<group>"; };
 		278E948653502D525DCB2237 /* ExternalControllerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalControllerModels.swift"; path = "Sources/NinebotDashCore/Controllers/ExternalControllerModels.swift"; sourceTree = "<group>"; };
@@ -472,6 +476,7 @@
 		74CCACED93BDBEB3655EC068 /* SuniuControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SuniuControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/SuniuControllerDriver.swift"; sourceTree = "<group>"; };
 		49064F65B427A619D6E6D180 /* TelemetrySourceArbiter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TelemetrySourceArbiter.swift"; path = "Sources/NinebotDashCore/Controllers/TelemetrySourceArbiter.swift"; sourceTree = "<group>"; };
 		CD68474DA9CD0954A5FF751D /* TireSizeCalculator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "TireSizeCalculator.swift"; path = "Sources/NinebotDashCore/Controllers/TireSizeCalculator.swift"; sourceTree = "<group>"; };
+		11FEAB7A480E549D93DEF986 /* YanxinControllerDriver.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "YanxinControllerDriver.swift"; path = "Sources/NinebotDashCore/Controllers/YanxinControllerDriver.swift"; sourceTree = "<group>"; };
 		8ABF268BC92CF80A54CE59AB /* CustomWallpaperStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CustomWallpaperStore.swift"; path = "Sources/NinebotDashCore/CustomWallpaperStore.swift"; sourceTree = "<group>"; };
 		CD8D6806AD3229784DC51233 /* DashboardRenderer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashboardRenderer.swift"; path = "Sources/NinebotDashCore/DashboardRenderer.swift"; sourceTree = "<group>"; };
 		1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DiagnosticLogStore.swift"; path = "Sources/NinebotDashCore/DiagnosticLogStore.swift"; sourceTree = "<group>"; };
@@ -495,6 +500,7 @@
 		99CE634BE9FC9EB6A628B3E3 /* BaiduWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BaiduWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/BaiduWebServiceClient.swift"; sourceTree = "<group>"; };
 		7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyclingNavigationEngine.swift"; path = "Sources/NinebotDashCore/Navigation/CyclingNavigationEngine.swift"; sourceTree = "<group>"; };
 		72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DarkMapTileProcessor.swift"; path = "Sources/NinebotDashCore/Navigation/DarkMapTileProcessor.swift"; sourceTree = "<group>"; };
+		9E86D72CBB07DC67CD144013 /* ExternalRouteImporter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ExternalRouteImporter.swift"; path = "Sources/NinebotDashCore/Navigation/ExternalRouteImporter.swift"; sourceTree = "<group>"; };
 		2A0FD327EF66E516A13C07B9 /* GeoCoordMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "GeoCoordMath.swift"; path = "Sources/NinebotDashCore/Navigation/GeoCoordMath.swift"; sourceTree = "<group>"; };
 		FAA0B77FEA9787B29CEA5194 /* MapServiceProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MapServiceProvider.swift"; path = "Sources/NinebotDashCore/Navigation/MapServiceProvider.swift"; sourceTree = "<group>"; };
 		4FA9C766F739D7C7345D2B70 /* NavigationModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NavigationModels.swift"; path = "Sources/NinebotDashCore/Navigation/NavigationModels.swift"; sourceTree = "<group>"; };
@@ -920,6 +926,7 @@
 				7615D170DE5158FF1A7BC442 /* XiaohaAdvertisementParser.swift */,
 				1199CCD72B73E2317961F549 /* APTControllerDriver.swift */,
 				6345521F3E21B3D6B67F02FC /* AUSIControllerDriver.swift */,
+				83CB1B859CC4883E2AA675B9 /* BSTControllerDriver.swift */,
 				DE451A54AEFE32D960E24EE1 /* ExternalControllerBLEClient.swift */,
 				0C3640C2FA48103C766AA2C9 /* ExternalControllerDriver.swift */,
 				278E948653502D525DCB2237 /* ExternalControllerModels.swift */,
@@ -929,6 +936,7 @@
 				74CCACED93BDBEB3655EC068 /* SuniuControllerDriver.swift */,
 				49064F65B427A619D6E6D180 /* TelemetrySourceArbiter.swift */,
 				CD68474DA9CD0954A5FF751D /* TireSizeCalculator.swift */,
+				11FEAB7A480E549D93DEF986 /* YanxinControllerDriver.swift */,
 				8ABF268BC92CF80A54CE59AB /* CustomWallpaperStore.swift */,
 				CD8D6806AD3229784DC51233 /* DashboardRenderer.swift */,
 				1B184DCC718F6CAA47036482 /* DiagnosticLogStore.swift */,
@@ -952,6 +960,7 @@
 				99CE634BE9FC9EB6A628B3E3 /* BaiduWebServiceClient.swift */,
 				7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */,
 				72061BE4A63D16DACDB2B49A /* DarkMapTileProcessor.swift */,
+				9E86D72CBB07DC67CD144013 /* ExternalRouteImporter.swift */,
 				2A0FD327EF66E516A13C07B9 /* GeoCoordMath.swift */,
 				FAA0B77FEA9787B29CEA5194 /* MapServiceProvider.swift */,
 				4FA9C766F739D7C7345D2B70 /* NavigationModels.swift */,
@@ -1562,6 +1571,7 @@
 				64E607220B0F5EF8767A91EE /* XiaohaAdvertisementParser.swift in Sources */,
 				4CCCB7F93EA73916ED0D7A10 /* APTControllerDriver.swift in Sources */,
 				FCE9E47A6E562167BE49A461 /* AUSIControllerDriver.swift in Sources */,
+				44432FE8D98E0881DC6A603E /* BSTControllerDriver.swift in Sources */,
 				8FCC4FF7AC824B78AC2EBDEE /* ExternalControllerBLEClient.swift in Sources */,
 				76EAC5BC12E87BC1BB884991 /* ExternalControllerDriver.swift in Sources */,
 				462BF4144F254DD0918428F9 /* ExternalControllerModels.swift in Sources */,
@@ -1571,6 +1581,7 @@
 				97F0B1EE03DD238F839913A1 /* SuniuControllerDriver.swift in Sources */,
 				8B64A3552D30743976FF91B1 /* TelemetrySourceArbiter.swift in Sources */,
 				9EFC8B3CD536498D95639B93 /* TireSizeCalculator.swift in Sources */,
+				EC69BB88EE4DD50D7C3F62E0 /* YanxinControllerDriver.swift in Sources */,
 				3CC34EFE87148B646C4E9630 /* CustomWallpaperStore.swift in Sources */,
 				1B0C7B69C9ECCD9186B5AA4D /* DashboardRenderer.swift in Sources */,
 				B90EC9CAAE45372E4207E8F7 /* DiagnosticLogStore.swift in Sources */,
@@ -1594,6 +1605,7 @@
 				DB705B39982B1A3573CB7572 /* BaiduWebServiceClient.swift in Sources */,
 				915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */,
 				1B1890B6A78A425A8C0DD160 /* DarkMapTileProcessor.swift in Sources */,
+				225364D3355F53CA55920BA0 /* ExternalRouteImporter.swift in Sources */,
 				720B6F7B2DE1919F32FEA5A6 /* GeoCoordMath.swift in Sources */,
 				B0C2894836A50615B07E2D80 /* MapServiceProvider.swift in Sources */,
 				4586C7055E21F5CBE4AD3B6D /* NavigationModels.swift in Sources */,

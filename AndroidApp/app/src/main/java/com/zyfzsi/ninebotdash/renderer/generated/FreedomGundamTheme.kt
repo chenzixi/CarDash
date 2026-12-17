@@ -142,13 +142,13 @@ private fun fgResolveModeDomain(label: String, speedKmh: Double, hasGear: Boolea
         return FreedomModeDomain( key = key, code = "OS-R0", englishTag = "REVERSE", chineseTag = "倒车姿态", primary = rgba(255.0, 198.0, 68.0), secondary = rgba(255.0, 128.0, 56.0), wingBaseSpread = 0.25 )
     } else if (key == "E" || key == "1") {
         return FreedomModeDomain( key = key, code = "OS-01", englishTag = "CRUISE", chineseTag = "巡航节能", primary = rgba(54.0, 246.0, 172.0), secondary = rgba(54.0, 228.0, 242.0), wingBaseSpread = 0.34 )
-    } else if (key == "D" || key == "2") {
+    } else if (key == "D" || key == "C" || key == "2") {
         return FreedomModeDomain( key = key, code = "OS-02", englishTag = "FREEDOM", chineseTag = "自由巡航", primary = rgba(68.0, 212.0, 255.0), secondary = rgba(52.0, 144.0, 255.0), wingBaseSpread = 0.52 )
-    } else if (key == "S" || key == "3") {
+    } else if (key == "S" || key == "F" || key == "3") {
         return FreedomModeDomain( key = key, code = "OS-03", englishTag = "HiMAT", chineseTag = "高机动", primary = rgba(255.0, 82.0, 118.0), secondary = rgba(255.0, 206.0, 68.0), wingBaseSpread = 0.80 )
-    } else if (key == "4" || key == "X1") {
+    } else if (key == "4" || key == "X1" || key == "x1") {
         return FreedomModeDomain( key = key, code = "OS-04", englishTag = "MULTI LOCK", chineseTag = "多重锁定", primary = rgba(182.0, 112.0, 255.0), secondary = rgba(58.0, 232.0, 255.0), wingBaseSpread = 0.90 )
-    } else if (key == "X2") {
+    } else if (key == "X2" || key == "x2") {
         return FreedomModeDomain( key = key, code = "OS-05", englishTag = "FULL BURST", chineseTag = "全弹发射", primary = rgba(255.0, 208.0, 72.0), secondary = rgba(255.0, 64.0, 132.0), wingBaseSpread = 1.00 )
     } else {
         return FreedomModeDomain( key = key, code = "OS-03", englishTag = "HiMAT", chineseTag = "高机动", primary = rgba(255.0, 124.0, 68.0), secondary = rgba(255.0, 208.0, 72.0), wingBaseSpread = 0.74 )
@@ -1532,8 +1532,9 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
     // Non-looping continuous takeover timeline:
     // Live Nitro plays full 2.24s Right-to-Left lock-on + final green circle lock-down before opening fire;
     // static single-frame snapshots (`fx.didSnap == true`) jump directly to steady-state Full-Burst firing!
-    val strobeHold = dClamp(ctx.s.nitro.strobeDelaySec, 0.0, 3.0)
-    val rawT = if (fx.didSnap) 3.20 else dMax(0.0, fx.effectTime - strobeHold)
+    val strobeOnly = ctx.s.nitro.strobeDelaySec > 3.05
+    val strobeHold = if (strobeOnly) 1000000000.0 else dClamp(ctx.s.nitro.strobeDelaySec, 0.0, 3.0)
+    val rawT = if ((fx.didSnap && !strobeOnly)) 3.20 else dMax(0.0, fx.effectTime - strobeHold)
     val fireStartT = 2.24
     val isFiring = (rawT >= fireStartT)
     val fireIgnite = if (isFiring) fgEaseOutQuart(dClamp((rawT - fireStartT) / 0.16, 0.0, 1.0)) else 0.0

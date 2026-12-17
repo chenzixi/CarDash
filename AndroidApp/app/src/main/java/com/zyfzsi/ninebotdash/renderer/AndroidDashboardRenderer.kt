@@ -11,6 +11,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Typeface
 import com.zyfzsi.ninebotdash.core.hottheme.AnyThemeDescriptor
+import com.zyfzsi.ninebotdash.core.hottheme.InstalledHotTheme
 import com.zyfzsi.ninebotdash.core.hottheme.ThemeSelection
 import com.zyfzsi.ninebotdash.core.stream.NinebotDashboardModel
 import com.zyfzsi.ninebotdash.core.telemetry.CustomWallpaperConfig
@@ -87,6 +88,11 @@ class AndroidDashboardRenderer(
     private var spriteAssetIndex: Map<String, String>? = null
     private val missingSprites = HashSet<String>()
     private var bitmap: Bitmap = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
+
+    /** CPU time of the most recent frame (ms), measured around the theme draw (fed to stream stats). */
+    @Volatile
+    var lastRenderMs: Double = 0.0
+        private set
     private var rawCanvas: Canvas = Canvas(bitmap)
     private var mechaTypefaceLoaded: Boolean = false
     private var mechaTypeface: Typeface? = null
@@ -274,6 +280,20 @@ class AndroidDashboardRenderer(
         screenProfile: DashScreenProfile = DashScreenProfile.FIVE_INCH,
         drawKeepoutGuides: Boolean = false
     ): Bitmap {
+        val renderStartNanos = System.nanoTime()
+        try {
+            return renderFrameMeasured(snapshot, theme, screenProfile, drawKeepoutGuides)
+        } finally {
+            lastRenderMs = (System.nanoTime() - renderStartNanos) / 1_000_000.0
+        }
+    }
+
+    private fun renderFrameMeasured(
+        snapshot: TelemetrySnapshot,
+        theme: DashboardTheme,
+        screenProfile: DashScreenProfile,
+        drawKeepoutGuides: Boolean
+    ): Bitmap {
         val logicalW = max(64, screenProfile.width.roundToInt())
         val logicalH = max(64, screenProfile.height.roundToInt())
         val renderW = screenProfile.backingPixelWidth
@@ -293,7 +313,7 @@ class AndroidDashboardRenderer(
                 it.config.isEnabled &&
                 !it.bitmap.isRecycled
         }
-        val effectiveSnapshot = if (boundWp != null) {
+        val wallpaperSnapshot = if (boundWp != null) {
             if (snapshot.wallpaper.hasWallpaper) {
                 snapshot
             } else {
@@ -304,6 +324,7 @@ class AndroidDashboardRenderer(
         } else {
             snapshot
         }
+        val effectiveSnapshot = wallpaperSnapshot.withDashboardSpeedLimit()
         dashCanvas.bind(
             newCanvas = rawCanvas,
             newScreen = screenProfile,
@@ -311,7 +332,7 @@ class AndroidDashboardRenderer(
             wallpaperConfig = boundWp?.config
         )
 
-        stepNitroOverlayFX(nitroFX, effectiveSnapshot, theme.rawValue)
+        stepNitroOverlayFX(nitroFX, wallpaperSnapshot, theme.rawValue)
         val override = nitroEffectOverride
         val nitroFullyOpaque = if (override != null) {
             override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
@@ -380,13 +401,13 @@ class AndroidDashboardRenderer(
                     nitroFX = nitroFX,
                     powerFX = powerFX,
                     reactiveFX = reactiveFX,
-                    s = snapshot,
+                    s = effectiveSnapshot,
                     isLightTheme = theme.isLightAppearance
                 )
                 override.draw(dashCanvas, nitroCtx)
             }
         } else {
-            dispatchGeneratedNitroEffect(theme, dashCanvas, nitroFX, powerFX, reactiveFX, snapshot)
+            dispatchGeneratedNitroEffect(theme, dashCanvas, nitroFX, powerFX, reactiveFX, effectiveSnapshot)
         }
 
         if (drawKeepoutGuides) {
@@ -418,6 +439,22 @@ class AndroidDashboardRenderer(
         val store = hotThemeStore
         val installed = store?.installedTheme(installId)
             ?: return renderFrame(snapshot, DashboardTheme.CYBER_SPORT, screenProfile, drawKeepoutGuides)
+        val renderStartNanos = System.nanoTime()
+        try {
+            return renderHotFrameMeasured(snapshot, installId, store, installed, screenProfile, drawKeepoutGuides)
+        } finally {
+            lastRenderMs = (System.nanoTime() - renderStartNanos) / 1_000_000.0
+        }
+    }
+
+    private fun renderHotFrameMeasured(
+        snapshot: TelemetrySnapshot,
+        installId: String,
+        store: AndroidHotThemeStore,
+        installed: InstalledHotTheme,
+        screenProfile: DashScreenProfile,
+        drawKeepoutGuides: Boolean
+    ): Bitmap {
         val desc = AnyThemeDescriptor.fromHot(installed)
         val logicalW = max(64, screenProfile.width.roundToInt())
         val logicalH = max(64, screenProfile.height.roundToInt())
@@ -438,7 +475,7 @@ class AndroidDashboardRenderer(
                 it.config.isEnabled &&
                 !it.bitmap.isRecycled
         }
-        val effectiveSnapshot = if (boundWp != null) {
+        val wallpaperSnapshot = if (boundWp != null) {
             if (snapshot.wallpaper.hasWallpaper) snapshot
             else snapshot.copy(wallpaper = boundWp.config.toPresentation(hasImage = true))
         } else if (snapshot.wallpaper.hasWallpaper) {
@@ -446,6 +483,7 @@ class AndroidDashboardRenderer(
         } else {
             snapshot
         }
+        val effectiveSnapshot = wallpaperSnapshot.withDashboardSpeedLimit()
         dashCanvas.bind(
             newCanvas = rawCanvas,
             newScreen = screenProfile,
@@ -453,7 +491,7 @@ class AndroidDashboardRenderer(
             wallpaperConfig = boundWp?.config
         )
 
-        stepNitroOverlayFX(nitroFX, effectiveSnapshot, installId)
+        stepNitroOverlayFX(nitroFX, wallpaperSnapshot, installId)
         val override = nitroEffectOverride
         val nitroFullyOpaque = when {
             override != null -> override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
@@ -511,11 +549,11 @@ class AndroidDashboardRenderer(
 
         if (override != null) {
             if (isNitroOverlayFXVisible(nitroFX)) {
-                val nitroCtx = makeNitroEffectContext(dashCanvas, nitroFX, powerFX, reactiveFX, snapshot, desc.isLightAppearance)
+                val nitroCtx = makeNitroEffectContext(dashCanvas, nitroFX, powerFX, reactiveFX, effectiveSnapshot, desc.isLightAppearance)
                 override.draw(dashCanvas, nitroCtx)
             }
         } else if (isNitroOverlayFXVisible(nitroFX)) {
-            val nitroCtx = makeNitroEffectContext(dashCanvas, nitroFX, powerFX, reactiveFX, snapshot, desc.isLightAppearance)
+            val nitroCtx = makeNitroEffectContext(dashCanvas, nitroFX, powerFX, reactiveFX, effectiveSnapshot, desc.isLightAppearance)
             if (desc.capabilities.hasCustomNitroEffect && instance != null) {
                 val err = FluxRuntime.renderNitro(instance, installId, dashCanvas, nitroCtx)
                 if (err != null) store.recordRuntimeError(installId, err.message)
@@ -559,4 +597,20 @@ class AndroidDashboardRenderer(
         bmp.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(30, 100), jpegBuffer)
         return jpegBuffer.toByteArray()
     }
+}
+
+// Apply the cap to the render input only, including custom themes and the fallback HUD.
+internal fun TelemetrySnapshot.withDashboardSpeedLimit(): TelemetrySnapshot {
+    if (maxScaleKmh != 25.0) return this
+    val displayedHistory = if (speedHistory.any { it > maxScaleKmh }) {
+        speedHistory.map { it.coerceAtMost(maxScaleKmh) }
+    } else {
+        speedHistory
+    }
+    return copy(
+        speedKmh = speedKmh.coerceAtMost(maxScaleKmh),
+        maxSpeedKmh = maxSpeedKmh.coerceAtMost(maxScaleKmh),
+        avgSpeedKmh = avgSpeedKmh.coerceAtMost(maxScaleKmh),
+        speedHistory = displayedHistory
+    )
 }

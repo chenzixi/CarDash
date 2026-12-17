@@ -1140,11 +1140,15 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
         }
         let serviceUUIDStrings = serviceUUIDs.map(\.uuidString)
         var manufacturerIDs: [UInt16] = []
+        var manufacturerDataHex: String?
         var parsedNinebotAdv: NinebotBLEAdvertisement?
-        if let mfgData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, mfgData.count >= 2 {
-            let mfgID = UInt16(mfgData[mfgData.startIndex]) | (UInt16(mfgData[mfgData.startIndex + 1]) << 8)
-            manufacturerIDs.append(mfgID)
-            parsedNinebotAdv = NinebotBLEAdvertisement.parse(rawManufacturerData: mfgData)
+        if let mfgData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data, !mfgData.isEmpty {
+            manufacturerDataHex = mfgData.map { String(format: "%02X", $0) }.joined()
+            if mfgData.count >= 2 {
+                let mfgID = UInt16(mfgData[mfgData.startIndex]) | (UInt16(mfgData[mfgData.startIndex + 1]) << 8)
+                manufacturerIDs.append(mfgID)
+                parsedNinebotAdv = NinebotBLEAdvertisement.parse(rawManufacturerData: mfgData)
+            }
         }
         let rawConnectable = (advertisementData[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue
         let hasNUS = serviceUUIDs.contains(Self.nusServiceUUID)
@@ -1195,15 +1199,15 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             }
         }
         let hasBMSMfg = manufacturerIDs.contains { AutoDetectBMSDriver.bleProfileStatic.manufacturerIDs.contains($0) }
+        let hasControllerMfg = YanxinBLEConstants.hasManufacturerSignature(manufacturerDataHex)
 
-        let isUnidentified = effectiveName.isEmpty && !effectiveNUS && mergedNinebotAdv == nil
-            && !hasControllerService && !hasBMSService && !hasBMSMfg
+let isUnidentified = effectiveName.isEmpty && !effectiveNUS && mergedNinebotAdv == nil
+            && !hasControllerService && !hasControllerMfg && !hasBMSService && !hasBMSMfg
         // 手动扫描 BMS 时，把“没有广播名 / 未知服务 UUID”的设备也放进来：
         // 蚂蚁等保护板改名、或只在连接后才暴露 GATT 服务，否则用户必须打开「显示全部设备」才看得到。
         // RSSI 太弱的直接丢弃，避免一屏几百个设备把列表拖慢。
         guard !isUnidentified
             || (bmsUserScanning && RSSI.intValue != 0 && RSSI.intValue >= -92) else { return }
-
         discoveredPeripherals[peripheral.identifier] = peripheral
 
         let device = BLEDiscoveredDevice(
@@ -1217,6 +1221,7 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
             advertisesNUS: effectiveNUS,
             advertisedServiceUUIDs: serviceUUIDStrings,
             manufacturerIDs: manufacturerIDs,
+            manufacturerDataHex: manufacturerDataHex,
             ninebotAdvertisement: mergedNinebotAdv,
             isConnectable: effectiveConnectable,
             nameSource: effectiveName.isEmpty ? .placeholder : (advName.isEmpty ? .cached : .advertised)
@@ -2025,13 +2030,15 @@ final class CoreBluetoothTransport: NSObject, BLETransport, CBCentralManagerDele
                     break
                 }
             }
-            if chosenWrite == nil,
+            if chosenWrite == nil, profile.allowAnyWriteCharacteristicFallback,
                notifyChar.properties.contains(.writeWithoutResponse) || notifyChar.properties.contains(.write) {
                 chosenWrite = notifyChar
             }
-            if chosenWrite == nil {
+            if chosenWrite == nil && profile.allowAnyWriteCharacteristicFallback {
                 chosenWrite = chars.first(where: { $0.properties.contains(.writeWithoutResponse) || $0.properties.contains(.write) })
             }
+
+            if chosenWrite == nil && !profile.allowAnyWriteCharacteristicFallback { continue }
 
             if selectedNotify == nil {
                 selectedNotify = notifyChar

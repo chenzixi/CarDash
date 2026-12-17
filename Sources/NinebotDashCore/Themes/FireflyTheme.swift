@@ -170,7 +170,7 @@ private func drawFireflyThemeCore(
     )
     let dashPal = makeFireflyThemePalette(pal: pal)
 
-    let maxScale = dMax(40.0, s.maxScaleKmh)
+    let maxScale = dMax(25.0, s.maxScaleKmh)
     let speed = dMax(0.0, s.speedKmh)
     let frac = dClamp(speed / maxScale, 0.0, 1.0)
     let meters = dMax(0.0, s.displayedTripDistanceKm) * 1000.0
@@ -1069,7 +1069,7 @@ private func drawFireflySpeedReactor(
 
     // Major ticks & crisp speed numerals
     let maxInt = toInt(maxScale)
-    let stepVal = maxInt > 85 ? 20 : 10
+    let stepVal = maxInt == 25 ? 5 : (maxInt > 85 ? 20 : 10)
     var v = 0
     while v <= maxInt {
         let t = toDouble(v) / toDouble(iMax(1, maxInt))
@@ -1354,7 +1354,7 @@ private func drawFireflyRightPod(
     // Bottom half: Glowing real-time Speed Sparkline
     let chart = DashRect(x: rect.minX + 14.0, y: rect.minY + 74.0, width: rect.width - 28.0, height: rect.height - 84.0)
     let samples: [Double] = s.speedHistory.isEmpty ? [0.0, s.speedKmh] : s.speedHistory
-    let peak = dMax(maxScale, listMaxDouble(samples, 0.0) * 1.05)
+    let peak = maxScale == 25.0 ? maxScale : dMax(maxScale, listMaxDouble(samples, 0.0) * 1.05)
     let n = iMax(2, samples.count)
 
     var pts: [DashPoint] = []

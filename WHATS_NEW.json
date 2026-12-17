@@ -1,13 +1,32 @@
 {
   "version": "3.0.0",
   "title": "版本更新",
-  "subtitle": "合并上游 v1.7.0：主题市场与热加载主题上线，新增「六星通缉」主题与全屏高清渲染，本机里程与电量统计保持不变。",
+  "subtitle": "合并上游 v1.7.1 / v1.7.2：新增高德路线一键导入、投屏渲染提速与低速档读数封顶，本机里程、电量与控温定制保持不变。",
   "authorWorks": [
+    {
+      "author": "yuyaojinyu",
+      "authorUrl": "https://github.com/yuyaojinyu",
+      "thanks": "非常感谢 yuyaojinyu 连投两款创意十足的热加载新作，萌系同人和纯代码 3D 圣诞树都超有意思！",
+      "works": [
+        {
+          "title": "小蕾姆（官方主题市场）",
+          "summary": "Q 版蕾姆随档位切换表情，停稳 1 秒自动钻进被窝打盹、起步立刻苏醒，进「主题库 → 主题市场」即可一键安装。"
+        },
+        {
+          "title": "雪夜圣诞（官方主题市场）",
+          "summary": "零贴图纯代码画出的 3D 圣诞树与飘雪夜空，开氮气抬头还能看到圣诞老人雪橇。"
+        }
+      ]
+    },
     {
       "author": "dowevip",
       "authorUrl": "https://github.com/dowevip",
-      "thanks": "非常感谢 dowevip 带来两套诚意满满的社区大作，既有撞色竞速范儿，又有致敬 GTA VI 的六星通缉座舱！",
+      "thanks": "非常感谢 dowevip 持续共创，把六星通缉做成了全新动态版并顺手完善了 25 km/h 档显示！ 非常感谢 dowevip 带来两套诚意满满的社区大作，既有撞色竞速范儿，又有致敬 GTA VI 的六星通缉座舱！",
       "works": [
+        {
+          "title": "SIX STARS ALIVE（官方主题市场）",
+          "summary": "六星通缉独立动态版，包含湿地晨景、艺术街区、夜城窗格、独立大地图导航和地下隧道六星警戒，去「主题市场」一键安装。"
+        },
         {
           "title": "六星通缉 SIX STARS",
           "summary": "迈阿密落日配漫画座舱与斜切导航窗口，内置专属六星通缉氮气特效：六颗星依次点亮、落日切午夜，还藏了游戏 HUD 彩蛋图标。",
@@ -21,10 +40,33 @@
       ]
     },
     {
+      "author": "pearlboi (pearlboi111)",
+      "authorUrl": "https://github.com/pearlboi111",
+      "thanks": "非常感谢 pearlboi 带来两款赛味拉满的竞速风格热加载主题，动效和透明导航都超帅！",
+      "works": [
+        {
+          "title": "DUST STAGE · JACK WALL /（官方主题市场）",
+          "summary": "车速旁闪电透明叠加路线与机械里程窗，越过 40 km/h 触发全屏 STRAIGHT UP 动效。"
+        },
+        {
+          "title": "NITROUS · No.19（官方主题市场）",
+          "summary": "白昼耐力赛风格，减速切冰蓝光轨、稳速渐回红色，支持呼吸慢眨眼和透明导航。"
+        }
+      ]
+    },
+    {
       "author": "SilenceXSJ",
       "authorUrl": "https://github.com/SilenceXSJ",
-      "thanks": "非常感谢 SilenceXSJ 率先投稿官方「主题市场」，带来首款免更新热加载的社区大作！ 非常感谢 SilenceXSJ 为「明日香 · 贰号机」补齐了整套座舱动态和光效，画面鲜活多了！",
+      "thanks": "非常感谢 SilenceXSJ 继续高产加更「主题市场」，一口气带来超赛悟空和 SU7 Ultra 风格新作！ 非常感谢 SilenceXSJ 率先投稿官方「主题市场」，带来首款免更新热加载的社区大作！ 非常感谢 SilenceXSJ 为「明日香 · 贰号机」补齐了整套座舱动态和光效，画面鲜活多了！",
       "works": [
+        {
+          "title": "七龙珠·超赛（官方主题市场）",
+          "summary": "悟空立于夜幕擂台，随车速从黑发常态一路突破超赛与超二，支持导航、胎压和专属氮气特效。"
+        },
+        {
+          "title": "MiSport Ultra（官方主题市场）",
+          "summary": "基于 MiSport 改制的 SU7 Ultra 风格，金色点阵随车速、功率和氮气外扩，支持导航分屏和自定义壁纸。"
+        },
         {
           "title": "EVA 六档座舱（官方主题市场）",
           "summary": "六个档位对应不同角色与机甲画面（绫波零 / 明日香 / 碇真嗣 / 初号机 / 贰号机），进「主题库 → 主题市场」就能一键下载体验。"
@@ -38,6 +80,28 @@
           "title": "流光速域",
           "summary": "透视光轨配 26 格渐变斜刻度与双侧功率弧，给油松油层次分明，巡航读数清爽利落。",
           "themeId": "chromaflux"
+        }
+      ]
+    },
+    {
+      "author": "RideSafe Wayne (Waynedotapk)",
+      "authorUrl": "https://github.com/Waynedotapk",
+      "thanks": "非常感谢 RideSafe Wayne 带来精致的复古机车双圆表盘，质感直接拉满！",
+      "works": [
+        {
+          "title": "复古双炮筒（官方主题市场）",
+          "summary": "Café Racer 哑光炭黑镀铬双圆机械表，左速右功配油表式电量条，极核 6.2 寸和九号屏都好用。"
+        }
+      ]
+    },
+    {
+      "author": "Trailblazer (alery315)",
+      "authorUrl": "https://github.com/alery315",
+      "thanks": "非常感谢 Trailblazer 投稿「主题市场」，为九号 5 寸屏带来六档角色联动的夜行列车主题！",
+      "works": [
+        {
+          "title": "NIGHTLINE G（官方主题市场）",
+          "summary": "A/E/D/S/X1/X2 六个档位各对应专属角色，画面随车速和加减速律动，动能回收还会点亮薄荷绿特效。"
         }
       ]
     },
@@ -108,6 +172,31 @@
     }
   ],
   "features": [
+    {
+      "icon": "navigation",
+      "title": "高德分享链接 & 路线文件一键导入导航",
+      "summary": "粘贴好友发来的高德分享链接，或直接导入 GPX / KML 路线文件（最多支持 16 个途经点），直接拉起车机骑行导航。"
+    },
+    {
+      "icon": "bolt",
+      "title": "新增蓝石（BlueStone）控制器蓝牙直连",
+      "summary": "外置控制器新增蓝石蓝牙只读接入，实时显示车速、电压、电流、功率和温度（感谢 @Nice-Ljn）。"
+    },
+    {
+      "icon": "sparkles",
+      "title": "投屏渲染提速，画面更跟手更稳",
+      "summary": "减少每帧重复绘图开销并错开关键帧发送时机，切主题和高速骑行时投屏更流畅、延迟更低（感谢 @wsxlma）。"
+    },
+    {
+      "icon": "palette",
+      "title": "氮气加速新增「仅两侧爆闪」模式",
+      "summary": "氮气延迟设置新增「无限（仅爆闪）」选项，保留两侧爆闪氛围而不进入全屏氮气画面。"
+    },
+    {
+      "icon": "sun",
+      "title": "25 km/h 低速档全界面读数统一封顶",
+      "summary": "切到 25 km/h 满刻度时，实时车速、极速、均速和预览画面统一封顶在 25 以内，显示更一致（感谢 @dowevip）。"
+    },
     {
       "icon": "cloud",
       "title": "全新「主题市场」上线，支持免发版热加载",
@@ -204,5 +293,5 @@
       "summary": "导航与巡航都能切换北向朝上，习惯固定方向的看地图更直观。"
     }
   ],
-  "bugfixSummary": "顺手修了安卓投屏编码卡顿、九号 5 寸避让区微调、开机防抢连与原厂胎压偶发丢失等若干 bug（笑），还把安卓热加载性能提了一大截，用起来更稳更顺了。 同时保留本机定制：控制器温度上屏、GPS 车速校准、行程记录与骑行明细、续航按容量换算。"
+  "bugfixSummary": "顺手修了低速蓝牙偶发漏读功率以及导航、投屏里的若干小 bug（笑），骑起来更稳更顺了。 同时保留本机定制：控制器温度上屏、GPS 车速校准、行程记录与骑行明细、续航按容量换算。"
 }
