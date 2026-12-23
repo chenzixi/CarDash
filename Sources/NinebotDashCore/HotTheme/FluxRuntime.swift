@@ -9,12 +9,18 @@ import Foundation
 public final class FluxModuleInstance: @unchecked Sendable {
     public let program: FluxProgram
     public let globals: [FluxValue]
+    /// Legacy hot themes authored before external motor controllers existed often gate live
+    /// readings on `s.telemetrySource == TelemetrySource.vehicleBLE && s.bleConnected`, which
+    /// renders `--` on controller-only hardware. When true, the runtime presents an active
+    /// external-controller link under `.vehicleBLE` so those themes keep working unchanged.
+    public let legacyTelemetrySourceCompat: Bool
     internal let structFieldLookup: [[String: Int]]
     private let execLock = NSLock()
 
-    internal init(program: FluxProgram, globals: [FluxValue]) {
+    internal init(program: FluxProgram, globals: [FluxValue], legacyTelemetrySourceCompat: Bool = false) {
         self.program = program
         self.globals = globals
+        self.legacyTelemetrySourceCompat = legacyTelemetrySourceCompat
         self.structFieldLookup = program.structs.map { st in
             var map: [String: Int] = [:]
             for (idx, name) in st.fieldNames.enumerated() {
@@ -198,7 +204,8 @@ public enum FluxRuntime {
     public static func instantiate(
         program: FluxProgram,
         instructionLimit: Int = moduleInitInstructionLimit,
-        timeoutSeconds: Double = moduleInitTimeoutSeconds
+        timeoutSeconds: Double = moduleInitTimeoutSeconds,
+        legacyTelemetrySourceCompat: Bool = false
     ) throws -> FluxModuleInstance {
         var globals = [FluxValue](repeating: .null, count: program.globals.count)
         let lookup = program.structs.map { st -> [String: Int] in
@@ -221,7 +228,11 @@ public enum FluxRuntime {
             }
         }
         globals = vm.globals
-        return FluxModuleInstance(program: program, globals: globals)
+        return FluxModuleInstance(
+            program: program,
+            globals: globals,
+            legacyTelemetrySourceCompat: legacyTelemetrySourceCompat
+        )
     }
 
     /// Executes the theme's main entry point inside the sandbox.
@@ -238,6 +249,13 @@ public enum FluxRuntime {
         instructionLimit: Int = frameInstructionLimit
     ) -> FluxVMError? {
         let scoped = ScopedHotDashCanvas(base: canvas, installId: installId)
+        var themeSnapshot = snapshot
+        if instance.legacyTelemetrySourceCompat,
+           themeSnapshot.telemetrySource == .externalController,
+           themeSnapshot.bleConnected {
+            // Older themes only recognise `.vehicleBLE` as a live direct source.
+            themeSnapshot.telemetrySource = .vehicleBLE
+        }
         let err: FluxVMError? = instance.withExecutionLock {
             let vm = Evaluator(
                 program: instance.program,
@@ -254,7 +272,7 @@ public enum FluxRuntime {
                         .hostObj(.canvas(scoped)),
                         .hostObj(.powerFXState(powerFX)),
                         .hostObj(.reactiveState(reactiveFX)),
-                        .hostObj(.telemetry(snapshot))
+                        .hostObj(.telemetry(themeSnapshot))
                     ]
                 )
                 if scoped.hitDrawLimit {

@@ -164,13 +164,15 @@ public final class HotThemeStore: @unchecked Sendable {
         let dir = themeDir(for: installId)
         let swiftURL = dir.appendingPathComponent("theme.swift")
         let cacheURL = dir.appendingPathComponent("program.fluxbc")
+        let themeSource = try? String(contentsOf: swiftURL, encoding: .utf8)
+        let legacyTelemetryCompat = themeSource.map(Self.usesLegacyNinebotOnlySourceGate) ?? false
 
         var program: FluxProgram? = nil
         if let cacheData = try? Data(contentsOf: cacheURL) {
             program = FluxProgram.decodeCacheData(cacheData, expectedSha256: record.sourceSha256)
         }
         if program == nil {
-            guard let source = try? String(contentsOf: swiftURL, encoding: .utf8) else {
+            guard let source = themeSource else {
                 recordRuntimeError("无法读取主题源码文件", for: installId)
                 return nil
             }
@@ -192,7 +194,10 @@ public final class HotThemeStore: @unchecked Sendable {
 
         guard let finalProgram = program else { return nil }
         do {
-            let instance = try FluxRuntime.instantiate(program: finalProgram)
+            let instance = try FluxRuntime.instantiate(
+                program: finalProgram,
+                legacyTelemetrySourceCompat: legacyTelemetryCompat
+            )
             lock.withLock {
                 runtimeInstances[installId] = instance
                 lastErrors.removeValue(forKey: installId)
@@ -309,7 +314,10 @@ public final class HotThemeStore: @unchecked Sendable {
             entryName: manifest.entry,
             nitroEntryName: manifest.nitroEntry
         )
-        let instance = try FluxRuntime.instantiate(program: program)
+        let instance = try FluxRuntime.instantiate(
+            program: program,
+            legacyTelemetrySourceCompat: Self.usesLegacyNinebotOnlySourceGate(parsed.swiftSource)
+        )
         let smokeCanvas = NoOpDashCanvas()
         if let smokeErr = FluxRuntime.renderTheme(
             instance: instance,
@@ -461,6 +469,16 @@ public final class HotThemeStore: @unchecked Sendable {
             files[rel] = data
         }
         return files
+    }
+
+    /// Legacy hot themes were written before external motor controllers existed and usually gate
+    /// live readouts on `s.telemetrySource == TelemetrySource.vehicleBLE && s.bleConnected`.
+    /// Themes that never mention `.externalController` get the runtime alias so controller-only
+    /// hardware (ZEEHO + APT) still shows live speed instead of `--`; themes that already branch
+    /// on `.externalController` keep receiving the real source value.
+    static func usesLegacyNinebotOnlySourceGate(_ source: String) -> Bool {
+        guard source.contains("telemetrySource"), source.contains("vehicleBLE") else { return false }
+        return !source.contains("externalController")
     }
 }
 

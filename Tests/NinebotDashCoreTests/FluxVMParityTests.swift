@@ -642,3 +642,45 @@ final class FluxVMParityTests: XCTestCase {
         XCTAssertEqual(rfx.gearShiftProgress, 15.0, accuracy: 0.0001)
     }
 }
+
+final class LegacyTelemetrySourceCompatTests: XCTestCase {
+    private let legacySource = """
+    import Foundation
+    public func drawLegacy(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {
+        let demo = s.isSimulated || s.telemetrySource == TelemetrySource.demo
+        let direct = demo || (s.telemetrySource == TelemetrySource.vehicleBLE && s.bleConnected)
+        let speed = direct ? dashboardSpeedText(s) : "--"
+        canvas.drawText(text: speed, x: 10.0, y: 10.0, size: 20.0, weight: DashFontWeight.bold, color: rgba(255.0, 255.0, 255.0), align: DashTextAlign.left)
+    }
+    """
+
+    private func renderText(legacyCompat: Bool, source: TelemetrySource) throws -> String {
+        let prog = try FluxCompiler.compile(source: legacySource, entryName: "drawLegacy")
+        let inst = try FluxRuntime.instantiate(program: prog, legacyTelemetrySourceCompat: legacyCompat)
+        var snap = TelemetrySnapshot(speedKmh: 42.0, bleConnected: true)
+        snap.telemetrySource = source
+        let canvas = RecordingDashCanvas()
+        XCTAssertNil(FluxRuntime.renderTheme(instance: inst, installId: "hot.test.legacy", canvas: canvas, powerFX: PowerFXState(), reactiveFX: ReactiveThemeState(), snapshot: snap))
+        return canvas.ops.first(where: { $0.hasPrefix("drawText:") }) ?? ""
+    }
+
+    func testLegacyGateDetectionOnlyMatchesSourcesWithoutExternalControllerAwareness() {
+        XCTAssertTrue(HotThemeStore.usesLegacyNinebotOnlySourceGate(legacySource))
+        let aware = legacySource + "\n// externalController aware"
+        XCTAssertFalse(HotThemeStore.usesLegacyNinebotOnlySourceGate(aware))
+        let plain = "public func drawPlain(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: ReactiveThemeState, s: TelemetrySnapshot) {}"
+        XCTAssertFalse(HotThemeStore.usesLegacyNinebotOnlySourceGate(plain))
+    }
+
+    func testExternalControllerIsAliasedToVehicleBLEOnlyForLegacyCompatInstances() throws {
+        // With compat enabled the legacy BLE-only gate sees live speed instead of "--".
+        let aliased = try renderText(legacyCompat: true, source: .externalController)
+        XCTAssertTrue(aliased.contains("drawText:42:"), "Expected live speed text, got: \(aliased)")
+        // Without compat the theme keeps its original behavior for externalController.
+        let raw = try renderText(legacyCompat: false, source: .externalController)
+        XCTAssertTrue(raw.contains("drawText:--:"), "Expected legacy placeholder, got: \(raw)")
+        // Real Ninebot BLE source is untouched in both modes.
+        let ble = try renderText(legacyCompat: true, source: .vehicleBLE)
+        XCTAssertTrue(ble.contains("drawText:42:"), "Expected live speed text, got: \(ble)")
+    }
+}
