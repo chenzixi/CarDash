@@ -55,6 +55,11 @@ public final class ScopedHotDashCanvas: DashCanvas {
 
     public var screen: DashScreenProfile { base.screen }
     public var hasCustomWallpaper: Bool { base.hasCustomWallpaper }
+    public var paintedContentRects: [DashRect] { base.paintedContentRects }
+
+    public func notePaintedContent(_ rect: DashRect) {
+        base.notePaintedContent(rect)
+    }
 
     private func recordDrawCall() -> Bool {
         drawCallCount += 1

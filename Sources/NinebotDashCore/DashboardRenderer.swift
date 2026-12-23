@@ -561,6 +561,7 @@ public final class DashboardRenderer {
                 canvas.screen = .fiveInch
             }
 
+            canvas.markContentReferenceFrame()
             if let instance {
                 if let err = FluxRuntime.renderTheme(
                     instance: instance,
@@ -580,6 +581,9 @@ public final class DashboardRenderer {
                 )
             }
             drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
+            // Shared external-controller temperature badge for hot-loaded community themes too:
+            // placed by bestBadgeRect using the theme's painted content rects (no per-theme edits).
+            drawControllerTempBadge(canvas: canvas, s: snapshot, skipForNativeTempDisplay: false)
 
             if needsZeehoViewport || needsLegacyViewport {
                 canvas.restore()
@@ -771,7 +775,11 @@ public final class DashboardRenderer {
             // Shared rain alert strip on top of every theme (Spec §3.4).
             drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
             // Shared external-controller temperature badge (bottom-right, every theme & screen size).
-            drawControllerTempBadge(canvas: canvas, s: snapshot, theme: theme)
+            drawControllerTempBadge(
+                canvas: canvas,
+                s: snapshot,
+                skipForNativeTempDisplay: theme.rawValue == DashboardTheme.motoSport.rawValue
+            )
 
             if needsZeehoViewport || needsLegacyViewport {
                 canvas.restore()
@@ -1766,10 +1774,10 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 /// 摆放不再写死右下角：优先贴着底部信息带，但会避开主题已经画上屏的文字/卡片，
 /// 逐个候选位置打分（文字压盖面积 + 硬件禁绘区 + 越界），取分最低的一处；
 /// 底部整条都被占满时自动往上抬一行，所以任何主题都不会压到读数。
-private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, theme: DashboardTheme) {
+private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, skipForNativeTempDisplay: Bool) {
     guard let temp = s.controllerTempC else { return }
-    // MotoSport 主题把温度做进了底部状态行（极速/均速/续航/控温），这里不再叠加浮层，避免遮挡「续航」。
-    if theme.rawValue == DashboardTheme.motoSport.rawValue { return }
+    // 主题已经把温度做进自带的底部状态行（如 MotoSport 的「控温」格）时不再叠加浮层。
+    if skipForNativeTempDisplay { return }
     let sp = canvas.screen
     let h = dClamp(sp.height * 0.062, 20.0, 34.0)
     let text = "控温 \(temp)℃"
