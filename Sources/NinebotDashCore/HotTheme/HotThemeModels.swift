@@ -362,6 +362,17 @@ public struct AnyThemeDescriptor: Equatable, Sendable, Identifiable {
     public var primaryStyleTag: ThemeStyleTag? {
         styleTags.first
     }
+
+    /// Theme authored exclusively around Ninebot vehicle BLE: it either demands the original
+    /// Ninebot BLE credential or declares compatibility with the Ninebot brand only. On
+    /// ZEEHO + APT external-controller hardware such themes are auto-adapted (APT telemetry
+    /// drives speed/power while the theme is rendered for the ZEEHO screen) instead of being
+    /// reported as unsupported.
+    public var isNinebotBLEOnly: Bool {
+        if capabilities.requiresNinebotBLE { return true }
+        if compatibility.supportsAllBrands { return false }
+        return compatibility.supports(brand: .ninebot) && !compatibility.supports(brand: .zeeho)
+    }
 }
 
 /// Verified per-file digest entry published inside `dist/index.v1.json`.

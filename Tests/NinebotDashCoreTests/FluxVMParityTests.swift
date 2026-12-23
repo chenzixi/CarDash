@@ -684,3 +684,24 @@ final class LegacyTelemetrySourceCompatTests: XCTestCase {
         XCTAssertTrue(ble.contains("drawText:42:"), "Expected live speed text, got: \(ble)")
     }
 }
+
+final class NinebotOnlyZeehoAPTAdaptationTests: XCTestCase {
+    func testAPTControllerKindDetection() {
+        XCTAssertTrue(ExternalControllerKind.aptAuto.isAPT)
+        XCTAssertTrue(ExternalControllerKind.aptLegacy.isAPT)
+        XCTAssertTrue(ExternalControllerKind.aptA8.isAPT)
+        XCTAssertTrue(ExternalControllerKind.aptAusi.isAPT)
+        XCTAssertFalse(ExternalControllerKind.fardriver.isAPT)
+        XCTAssertFalse(ExternalControllerKind.lingbo.isAPT)
+        XCTAssertFalse(ExternalControllerKind.bst.isAPT)
+    }
+
+    func testNinebotBLEOnlyDetectionCoversRequiresBLEAndNinebotOnlyBrands() {
+        let gearShift = AnyThemeDescriptor(builtin: .gearShift)
+        XCTAssertTrue(gearShift.capabilities.requiresNinebotBLE)
+        XCTAssertTrue(gearShift.isNinebotBLEOnly)
+
+        let cyber = AnyThemeDescriptor(builtin: .cyberSport)
+        XCTAssertFalse(cyber.isNinebotBLEOnly)
+    }
+}

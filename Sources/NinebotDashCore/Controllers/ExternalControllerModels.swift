@@ -23,6 +23,16 @@ public enum ExternalControllerKind: String, CaseIterable, Codable, Sendable, Ide
 
     public var id: String { rawValue }
 
+    /// True for the APT / 安沛 controller family (auto, old, new A8 and AUSI variants).
+    public var isAPT: Bool {
+        switch self {
+        case .aptAuto, .aptLegacy, .aptA8, .aptAusi:
+            return true
+        case .fardriver, .lingbo, .suniu, .spd, .bst, .ausi, .yanxin:
+            return false
+        }
+    }
+
     /// Lenient lookup that also accepts the pre-merge hyphenated raw values
     /// (`apt-a8` / `apt-legacy`), so settings saved by 3.0.0 builds keep working.
     public init?(tolerantRaw raw: String?) {

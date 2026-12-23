@@ -557,8 +557,29 @@ struct ThemeGalleryView: View {
         return CGFloat(p.width / max(1.0, p.height))
     }
 
+    /// Current hardware is ZEEHO + APT external controller. Ninebot-BLE-only themes are
+    /// auto-adapted to this mode rather than flagged as unsupported.
+    private var isZeehoAPTControllerMode: Bool {
+        controller.dashboardModel.brand == .zeeho
+            && controller.externalControllerConfig.enabled
+            && controller.externalControllerConfig.kind.isAPT
+    }
+
+    private func isAdaptedNinebotOnly(_ desc: AnyThemeDescriptor, screenBrand: DashboardBrand?) -> Bool {
+        guard desc.isNinebotBLEOnly, isZeehoAPTControllerMode else { return false }
+        return screenBrand == nil || screenBrand == .zeeho
+    }
+
+    private func isScreenCompatible(_ desc: AnyThemeDescriptor, screen: DashScreenProfile) -> Bool {
+        screen.isCoveredBy(desc.compatibility) || isAdaptedNinebotOnly(desc, screenBrand: screen.brand)
+    }
+
+    private func isModelCompatible(_ desc: AnyThemeDescriptor, model: NinebotDashboardModel) -> Bool {
+        desc.compatibility.supports(model: model) || isAdaptedNinebotOnly(desc, screenBrand: model.brand)
+    }
+
     private var isInspectedCompatibleWithPreviewScreen: Bool {
-        previewScreen.profile.isCoveredBy(inspectedDescriptor.compatibility)
+        isScreenCompatible(inspectedDescriptor, screen: previewScreen.profile)
     }
 
     private var shouldRunSimulation: Bool {
@@ -679,6 +700,7 @@ struct ThemeGalleryView: View {
             ThemeDetailSheet(
                 descriptor: desc,
                 currentModel: controller.dashboardModel,
+                isZeehoAPTAdapted: isAdaptedNinebotOnly(desc, screenBrand: controller.dashboardModel.brand),
                 isFavorite: controller.isFavorite(id: desc.id),
                 runtimeError: runtimeErr,
                 updateEntry: updateEntry,
@@ -1004,6 +1026,10 @@ struct ThemeGalleryView: View {
                 }()
                 GalleryOverlayChip(text: label, dotColor: DS.amber)
                     .padding(8)
+            } else if isAdaptedNinebotOnly(inspectedDescriptor, screenBrand: previewScreen.profile.brand),
+                      previewScreen.profile.brand == .zeeho {
+                GalleryOverlayChip(text: "已适配极核 + APT", dotColor: DS.green)
+                    .padding(8)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -1044,10 +1070,9 @@ struct ThemeGalleryView: View {
     }
 
     private var screenPickerMenu: some View {
-        let compat = inspectedDescriptor.compatibility
         return Menu {
             ForEach(GalleryPreviewScreen.allCases) { screen in
-                let covered = screen.profile.isCoveredBy(compat)
+                let covered = isScreenCompatible(inspectedDescriptor, screen: screen.profile)
                 let title = covered ? screen.title : "\(screen.title)（未声明适配）"
                 Button {
                     previewScreen = screen
@@ -1227,7 +1252,7 @@ struct ThemeGalleryView: View {
                                 isInspected: desc.selection == inspectedDescriptor.selection,
                                 isActive: desc.selection == controller.activeThemeSelection,
                                 isFavorite: controller.isFavorite(id: desc.id),
-                                isCompatible: desc.compatibility.supports(model: controller.dashboardModel),
+                                isCompatible: isModelCompatible(desc, model: controller.dashboardModel),
                                 onTap: {
                                     withAnimation(.easeInOut(duration: 0.16)) {
                                         inspectedSelection = desc.selection
@@ -1440,6 +1465,7 @@ struct ThemeGalleryView: View {
         let isAlreadyActive = inspected.selection == controller.activeThemeSelection
         let isBlockedByBrand = inspected.capabilities.requiresNinebotBLE
             && !inspected.compatibility.supports(brand: controller.dashboardModel.brand)
+            && !isAdaptedNinebotOnly(inspected, screenBrand: controller.dashboardModel.brand)
         let isDisabled = isAlreadyActive || isBlockedByBrand
         return Button {
             guard !isDisabled else { return }
@@ -1637,6 +1663,7 @@ private struct ThemeDetailSheet: View {
     @Environment(\.openURL) private var openURL
     let descriptor: AnyThemeDescriptor
     let currentModel: NinebotDashboardModel
+    let isZeehoAPTAdapted: Bool
     let isFavorite: Bool
     let runtimeError: String?
     let updateEntry: ThemeRegistryEntry?
@@ -1789,7 +1816,17 @@ private struct ThemeDetailSheet: View {
                         }
                     }
 
-                    if !descriptor.compatibility.supports(model: currentModel) {
+                    if isZeehoAPTAdapted {
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.seal.fill")
+                                .foregroundStyle(DS.green)
+                                .font(.caption)
+                            Text("检测到该主题仅识别九号 BLE，已自动切换为极核 + APT 控制器模式：由 APT 控制器实时提供速度与功率，并按极核屏幕渲染。")
+                                .font(.caption)
+                                .foregroundStyle(DS.green)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    } else if !descriptor.compatibility.supports(model: currentModel) {
                         let mismatchText: String = !descriptor.compatibility.supports(brand: currentModel.brand)
                             ? "当前设置为「\(currentModel.displayName)」，该主题仅支持\(descriptor.compatibility.compactBrandsSummary)，不支持\(currentModel.brand.displayName)。"
                             : "你当前设置为「\(currentModel.displayName)」，该主题未声明适配此尺寸，切换后将使用兜底缩放。"
@@ -1898,7 +1935,9 @@ private struct ThemeDetailSheet: View {
         if descriptor.capabilities.hasCustomNitroEffect {
             tags.append(("专属氮气特效", DS.purple))
         }
-        if descriptor.capabilities.requiresNinebotBLE {
+        if isZeehoAPTAdapted {
+            tags.append(("已适配极核 + APT 控制器", DS.green))
+        } else if descriptor.capabilities.requiresNinebotBLE {
             tags.append(("需九号蓝牙凭证", DS.amber))
         }
         return tags
