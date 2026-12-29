@@ -19,7 +19,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>3.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>44</string>
+	<string>45</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
@@ -68,7 +68,7 @@
 		<string>_EasyConn._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>用于扫描仪表配对二维码（CarWithin 投屏模块）。</string>
+	<string>用于扫描极核仪表二维码连接投屏，以及 CarWithin 投屏模块的仪表配对二维码。</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>用于把 Siri 与通话语音回传到 iPhone（CarWithin 投屏模块）。</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>

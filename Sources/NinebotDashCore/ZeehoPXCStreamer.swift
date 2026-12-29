@@ -396,12 +396,14 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
         ])
         try announcement.write(ZeehoPXCProtocol.encodeControl(0x7000_0010, payload: announcePayload))
         let reply = try ZeehoPXCProtocol.readControl { try announcement.readExactly($0, timeout: 3.0) }
+        let replyBodyPreview = String(data: reply.payload.prefix(240), encoding: .utf8) ?? "<\(reply.payload.count)B>"
+        log("极核探测应答：cmd=0x\(String(format: "%06x", reply.command)) len=\(reply.payload.count) body=\(replyBodyPreview)")
         let probeObject = try ZeehoPXCProtocol.decodeJSONObject(reply.payload)
         let probeStatus = probeObject["status"]
         let probeAccepted = (probeStatus as? Bool) == true
             || ((probeStatus as? String)?.lowercased() == "true")
         guard reply.command == 0x7000_0011, probeAccepted else {
-            throw ZeehoPXCError.protocolFailure("极核仪表未接受 iOS 投屏请求")
+            throw ZeehoPXCError.protocolFailure("极核仪表未接受 iOS 投屏请求（cmd=0x\(String(format: "%06x", reply.command))，body=\(replyBodyPreview)）")
         }
         // EasyConn 车机回复探针后会等手机断开探测连接再回连；立即关闭探测 socket。
         announcement.close()
@@ -653,6 +655,10 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 defer { waitingFirstByte = false }
                 return try socket.readExactly(count, timeout: 10.0, waitForFirstByte: waitingFirstByte)
             }
+            if request.command != 0x7000_0000 && request.command != 0x7000_0001 {
+                let preview = request.payload.isEmpty ? "" : " body=" + (String(data: request.payload.prefix(160), encoding: .utf8) ?? "<\(request.payload.count)B>")
+                log("极核 PXC ← 0x\(String(format: "%06x", request.command)) payload=\(request.payload.count)B\(preview)")
+            }
             var replyPayload = Data()
             switch request.command {
             case 0x10000, 0x20000, 0x10740, 0x10040, 0x7000_0000, 0x10690, 0x10780, 0x103e0:
@@ -754,6 +760,9 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
             let request = try ZeehoPXCProtocol.readAuxiliary { count in
                 defer { waitingFirstByte = false }
                 return try socket.readExactly(count, timeout: 10.0, waitForFirstByte: waitingFirstByte)
+            }
+            if request.command != 0x40 {
+                log("极核媒体控制 ← 0x\(String(format: "%04x", request.command)) payload=\(request.payload.count)B token=\(request.token)")
             }
             // EasyConn 新固件的 Mirror Ctrl 走标准口 10921、帧尾 token 固定 0（请求通常 2015）；
             // 旧 RV 固件走 10711 并沿用请求 token 回显。任一线索命中即按 EasyConn 规则处理。

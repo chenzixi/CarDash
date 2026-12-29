@@ -160,6 +160,8 @@ struct ContentView: View {
     @State private var showBatterySettings = false
     @State private var showNavigationSheet = false
     @State private var showPhoneFullScreenDashboard = false
+    @State private var showZeehoQRScanner = false
+    @State private var zeehoQRNotice: ZeehoQRNotice?
     @State private var showLogs = false
     @State private var confirmResetTrip = false
     @State private var copiedLogHint = false
@@ -235,6 +237,43 @@ struct ContentView: View {
             }
             .fullScreenCover(isPresented: $showPhoneFullScreenDashboard) {
                 PhoneFullScreenDashboardView(controller: controller)
+            }
+            .fullScreenCover(isPresented: $showZeehoQRScanner) {
+                ZeehoQRScannerView(
+                    onScan: { text in
+                        showZeehoQRScanner = false
+                        Task { @MainActor in
+                            ZeehoQRConnectFlow.handleScannedText(text, controller: controller) { notice in
+                                zeehoQRNotice = notice
+                            }
+                        }
+                    },
+                    onCancel: { showZeehoQRScanner = false },
+                    onUnavailable: { reason in
+                        showZeehoQRScanner = false
+                        zeehoQRNotice = ZeehoQRNotice(
+                            title: "无法扫码",
+                            message: reason,
+                            offersWIFISettings: false
+                        )
+                    }
+                )
+                .ignoresSafeArea()
+            }
+            .alert(item: $zeehoQRNotice) { notice in
+                if notice.offersWIFISettings {
+                    return Alert(
+                        title: Text(notice.title),
+                        message: Text(notice.message),
+                        primaryButton: .default(Text("去 WLAN 设置")) { openWIFISettings() },
+                        secondaryButton: .cancel(Text("知道了"))
+                    )
+                }
+                return Alert(
+                    title: Text(notice.title),
+                    message: Text(notice.message),
+                    dismissButton: .default(Text("知道了"))
+                )
             }
             .sheet(item: $exportedShareItem) { item in
                 ActivityShareSheet(items: [item.url]) {
@@ -1269,23 +1308,46 @@ struct ContentView: View {
 
     private var streamActionBar: some View {
         let streaming = controller.isStreamingToNinebot
-        return Button {
-            controller.toggleNinebotStreaming()
-        } label: {
-            HStack(spacing: 8) {
-                Image(systemName: streaming ? "stop.fill" : "play.fill")
-                    .font(.body.weight(.bold))
-                Text(streaming ? "停止投屏" : "开始投屏到\(controller.dashboardModel.shortActionTitle)")
-                    .font(.headline)
+        return VStack(spacing: 8) {
+            if controller.dashboardModel.brand == .zeeho && !streaming {
+                Button {
+                    showZeehoQRScanner = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "qrcode.viewfinder")
+                            .font(.body.weight(.semibold))
+                        Text("扫码连接极核仪表")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .foregroundStyle(DS.accentText)
+                    .background(DS.surface)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(DS.accent.opacity(0.35), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(PressableButtonStyle())
             }
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(streaming ? DS.red : DS.accent)
-            .foregroundStyle(DS.onAccent)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .shadow(color: (streaming ? DS.red : DS.accent).opacity(0.25), radius: 16, y: 6)
+            Button {
+                controller.toggleNinebotStreaming()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: streaming ? "stop.fill" : "play.fill")
+                        .font(.body.weight(.bold))
+                    Text(streaming ? "停止投屏" : "开始投屏到\(controller.dashboardModel.shortActionTitle)")
+                        .font(.headline)
+                }
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .background(streaming ? DS.red : DS.accent)
+                .foregroundStyle(DS.onAccent)
+                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .shadow(color: (streaming ? DS.red : DS.accent).opacity(0.25), radius: 16, y: 6)
+            }
+            .buttonStyle(PressableButtonStyle())
+            .animation(.easeInOut(duration: 0.2), value: streaming)
         }
-        .buttonStyle(PressableButtonStyle())
-        .animation(.easeInOut(duration: 0.2), value: streaming)
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 8)
@@ -1301,6 +1363,16 @@ struct ContentView: View {
             )
             .ignoresSafeArea(edges: .bottom)
         )
+    }
+
+    private func openWIFISettings() {
+        if let url = URL(string: "App-Prefs:root=WIFI"), UIApplication.shared.canOpenURL(url) {
+            UIApplication.shared.open(url)
+            return
+        }
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
     }
 
     // MARK: Source badge
