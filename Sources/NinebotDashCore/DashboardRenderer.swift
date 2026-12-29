@@ -517,7 +517,7 @@ public final class DashboardRenderer {
 
         let instance = store.executable(for: installId)
         if !nitroFullyOpaque {
-            let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
+            let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id) && !screenProfile.isZeehoFullScreenViewport
             let needsZeehoFullBleed = DashScreenProfile.isZeehoFullScreen(screenProfile)
             let needsLegacyViewport = !needsZeehoViewport && !needsZeehoFullBleed && !desc.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
             let needsZeehoFullBleedLegacyScale = needsZeehoFullBleed && !desc.capabilities.isReactiveLayout
@@ -736,7 +736,7 @@ public final class DashboardRenderer {
             nitroFullyOpaque = shouldSkipBaseThemeForNitro(theme: theme, nitroFX: nitroFX)
         }
         if !nitroFullyOpaque {
-            let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
+            let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id) && !screenProfile.isZeehoFullScreenViewport
             let needsZeehoFullBleed = DashScreenProfile.isZeehoFullScreen(screenProfile)
             let needsLegacyViewport = !needsZeehoViewport && !needsZeehoFullBleed && !theme.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
             let needsZeehoFullBleedLegacyScale = needsZeehoFullBleed && !theme.capabilities.isReactiveLayout

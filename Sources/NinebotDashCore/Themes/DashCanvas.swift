@@ -96,6 +96,10 @@ public struct DashScreenProfile: Equatable, Sendable {
     public let screenSize: DashboardScreenSize?
     /// HiDPI rasterization scale for local phone rendering (`1.0` for all vehicle casting profiles).
     public let backingScale: Double
+    /// True for the negotiated full-screen ZEEHO profile (e.g. 1024×600 AE5i Pro firmware):
+    /// keeps id `zeeho_6.2inch` so themes take their ZEEHO branch, but skips the legacy
+    /// 1024×480 top-crop letterbox viewport in the renderer.
+    public let isZeehoFullScreenViewport: Bool
 
     public var normalizedBackingScale: Double {
         (backingScale.isFinite && backingScale > 0.0) ? min(3.0, max(1.0, backingScale)) : 1.0
@@ -124,7 +128,8 @@ public struct DashScreenProfile: Equatable, Sendable {
         extraKeepouts: [DashRect] = [],
         brand: DashboardBrand? = nil,
         screenSize: DashboardScreenSize? = nil,
-        backingScale: Double = 1.0
+        backingScale: Double = 1.0,
+        isZeehoFullScreenViewport: Bool = false
     ) {
         self.id = id
         self.displayName = displayName
@@ -141,6 +146,7 @@ public struct DashScreenProfile: Equatable, Sendable {
         self.brand = brand
         self.screenSize = screenSize
         self.backingScale = (backingScale.isFinite && backingScale > 0.0) ? min(3.0, max(1.0, backingScale)) : 1.0
+        self.isZeehoFullScreenViewport = isZeehoFullScreenViewport
     }
 
     /// Returns this topology with the native firmware overlay slot released.
@@ -168,7 +174,9 @@ public struct DashScreenProfile: Equatable, Sendable {
             floatingKeepout: nil,
             extraKeepouts: [],
             brand: brand,
-            screenSize: screenSize
+            screenSize: screenSize,
+            backingScale: backingScale,
+            isZeehoFullScreenViewport: isZeehoFullScreenViewport
         )
     }
 
@@ -248,13 +256,13 @@ public struct DashScreenProfile: Equatable, Sendable {
     /// ZEEHO 6.2-inch full-screen profile whose dimensions follow the negotiated media size
     /// (e.g. AE5i Pro / newer firmware reports 1024×600). No Ninebot keepouts and no legacy
     /// 1024×480 ZEEHO letterbox viewport, so reactive themes paint edge to edge.
-    public static let zeehoFullScreenIDPrefix = "zeeho_full_"
+    public static let zeehoFullScreenIDPrefix = "zeeho_6.2inch"
 
     public static func zeehoFullScreen(width: Double, height: Double) -> DashScreenProfile {
         let w = max(64.0, width.rounded())
         let h = max(64.0, height.rounded())
         return DashScreenProfile(
-            id: "\(zeehoFullScreenIDPrefix)\(Int(w))x\(Int(h))",
+            id: "zeeho_6.2inch",
             displayName: "极核全屏 (\(Int(w))×\(Int(h)))",
             width: w,
             height: h,
@@ -263,12 +271,13 @@ public struct DashScreenProfile: Equatable, Sendable {
             floatingAnchor: .none,
             floatingKeepout: nil,
             brand: .zeeho,
-            screenSize: .sixTwoInch
+            screenSize: .sixTwoInch,
+            isZeehoFullScreenViewport: true
         )
     }
 
     public static func isZeehoFullScreen(_ profile: DashScreenProfile) -> Bool {
-        profile.id.hasPrefix(zeehoFullScreenIDPrefix)
+        profile.isZeehoFullScreenViewport
     }
 
     /// ZEEHO AE3 5-inch TFT (`1600x770`, native full-canvas responsive layout without 6.2" top-bar crop).
