@@ -42,7 +42,7 @@ public enum ZeehoPXCError: LocalizedError {
         case .closed:
             return "极核投屏会话已关闭"
         case .portInUse(let port):
-            return "本地 TCP \(port) 端口被占用，请彻底关闭官方极核 App 后重试"
+            return "本地 TCP \(port) 端口被占用，请彻底关闭官方极核 App / ZEEWHO 后重试"
         case .system(let op, let code):
             return "\(op)失败：\(String(cString: strerror(code))) (errno \(code))"
         case .channel(let name, let error):
@@ -293,12 +293,18 @@ public enum ZeehoPXCProtocol {
         return AuxiliaryFrame(command: command, token: token, payload: payload)
     }
 
-    /// 8-byte media config reply (`0x11`): `uint32LE(2 = H.264) + uint16LE(width) + uint16LE(height)`.
-    public static func encodeMediaConfiguration(size: ZeehoFrameSize) -> Data {
-        var payload = Data(capacity: 8)
-        appendLE(&payload, UInt32(2))
+    /// Media config reply (`0x11`): `uint32LE(encoder) + uint16LE(width) + uint16LE(height)`.
+    /// EasyConn adds a 1-byte `extendFlag` when the instrument requested `supportExtendProtocol != 0`.
+    public static func encodeMediaConfiguration(
+        size: ZeehoFrameSize,
+        encoder: UInt32 = 2,
+        extendFlag: UInt8? = nil
+    ) -> Data {
+        var payload = Data(capacity: extendFlag == nil ? 8 : 9)
+        appendLE(&payload, encoder)
         appendLE(&payload, UInt16(size.width))
         appendLE(&payload, UInt16(size.height))
+        if let extendFlag { payload.append(extendFlag) }
         return payload
     }
 

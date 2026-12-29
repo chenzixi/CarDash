@@ -4360,11 +4360,11 @@ final class DashboardController: ObservableObject {
         }
         let isZeeho = dashboardModel.brand == .zeeho
         let targetPortLabel = isZeeho
-            ? "TCP 10930 → 10922/10711/10710"
+            ? "TCP 10930 → 10922 + 10711/10710 或 10921/10920"
             : (dashboardModel == .sevenInch ? "UDP 5013/5014 KCP" : "UDP 5012/5013")
         let portCheckLabel = stats.portConflictDetected
             ? (stats.portConflictMessage ?? "端口被占用")
-            : (isZeeho ? "正常独占 TCP 10922/10711/10710" : "正常独占 5012/5013")
+            : (isZeeho ? "正常独占 TCP 10922/10711/10710/10921/10920" : "正常独占 5012/5013")
         return [
             ("应用版本", "NinebotDash \(appVersionLabel)"),
             ("设备与系统", "\(device.model) · \(device.systemName) \(device.systemVersion)"),

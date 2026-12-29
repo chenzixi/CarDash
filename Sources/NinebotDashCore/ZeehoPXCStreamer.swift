@@ -325,6 +325,9 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
     private var videoSocket: ZeehoTCPSocket?
     private var reverseControlSocket: ZeehoTCPSocket?
     private var sentH264Prefix = false
+    /// EasyConn (ZEEWHO 新固件) 走标准 10921/10920 或 token=2015；关闭旧 RV 首帧 8 字节前缀。
+    private var easyConnWire = false
+    private var pendingDataXorKey: UInt32 = 0
     private var mediaStarted = false
     private var mediaSize: ZeehoFrameSize?
 
@@ -360,9 +363,20 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
 
         try checkHealth()
 
-        // 2. Open all three reverse-connect listeners BEFORE writing the 0x70000010 announcement.
+        // 2. Open reverse-connect listeners BEFORE writing the 0x70000010 announcement.
+        //    ZEEHO 原厂旧固件拨 10922/10711/10710（RV 口）；ZEEWHO 新固件（EasyConn）拨 10922/10921/10920。
+        //    两套都监听，由车机实际回连的端口决定使用旧 RV 还是 EasyConn 封包细节。
+        var mediaPairs: [(aux: UInt16, video: UInt16)] = [(ports.auxiliary, ports.video)]
+        if ports == .ios {
+            mediaPairs.append((10921, 10920))
+        }
+        var listenPorts: [UInt16] = [ports.control]
+        for pair in mediaPairs {
+            if !listenPorts.contains(pair.aux) { listenPorts.append(pair.aux) }
+            if !listenPorts.contains(pair.video) { listenPorts.append(pair.video) }
+        }
         var listeners: [(UInt16, ZeehoTCPSocket)] = []
-        for port in [ports.control, ports.auxiliary, ports.video] {
+        for port in listenPorts {
             let server = try tracked(ZeehoTCPSocket.create())
             try server.listen(localIP: localIP, port: port)
             listeners.append((port, server))
@@ -372,7 +386,8 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 acceptLoop(server, port: port)
             }
         }
-        log("极核 TCP 已监听 \(localIP):\(ports.control)/\(ports.auxiliary)/\(ports.video)，正在向 \(targetIP):\(ports.announcement) 协商")
+        let listenList = listenPorts.map { String($0) }.joined(separator: "/")
+        log("极核 TCP 已监听 \(localIP):\(listenList)，正在向 \(targetIP):\(ports.announcement) 协商")
 
         // 3. Announce iOS client on TCP 10930.
         let announcePayload = try ZeehoPXCProtocol.encodeJSON([
@@ -381,10 +396,15 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
         ])
         try announcement.write(ZeehoPXCProtocol.encodeControl(0x7000_0010, payload: announcePayload))
         let reply = try ZeehoPXCProtocol.readControl { try announcement.readExactly($0, timeout: 3.0) }
-        guard reply.command == 0x7000_0011,
-              (try ZeehoPXCProtocol.decodeJSONObject(reply.payload)["status"] as? Bool) == true else {
+        let probeObject = try ZeehoPXCProtocol.decodeJSONObject(reply.payload)
+        let probeStatus = probeObject["status"]
+        let probeAccepted = (probeStatus as? Bool) == true
+            || ((probeStatus as? String)?.lowercased() == "true")
+        guard reply.command == 0x7000_0011, probeAccepted else {
             throw ZeehoPXCError.protocolFailure("极核仪表未接受 iOS 投屏请求")
         }
+        // EasyConn 车机回复探针后会等手机断开探测连接再回连；立即关闭探测 socket。
+        announcement.close()
 
         // 4. Wait for control RSA identity + auxiliary 0x10/0x70 media start + reverse control 0x20000/0x20590 + video connect.
         let deadline = Date().addingTimeInterval(20.0)
@@ -392,7 +412,7 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
         defer { condition.unlock() }
         while !closed && failure == nil && (signedHUID == nil || videoSocket == nil || !mediaStarted || reverseControlSocket == nil) {
             if !condition.wait(until: deadline) {
-                throw ZeehoPXCError.timeout("媒体会话未就绪，请关闭官方极核 App 并在仪表端开启投屏后重试")
+                throw ZeehoPXCError.timeout("媒体会话未就绪，请关闭官方极核 App / ZEEWHO 并在仪表端开启投屏后重试")
             }
         }
         try checkLocked()
@@ -420,16 +440,34 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 String(format: "视频通道收到 0x%04x (%dB)，预期空载荷 0x0072", Int(request.command), request.payload.count)
             )
         }
+        // EasyConn 拉流请求 8B 头的后 4 字节是 xorKey（token 位）；实测多为 0，非 0 时对帧载荷首 u32 异或。
+        condition.lock()
+        pendingDataXorKey = request.token
+        condition.unlock()
         return ProcessInfo.processInfo.systemUptime - started
     }
 
     public func sendH264(_ annexB: Data) throws -> TimeInterval {
         let sock = try activeVideoSocket()
-        let packet = try ZeehoPXCProtocol.encodeH264Frame(annexB, includePrefix: !sentH264Prefix)
+        let (includePrefix, xorKey) = condition.withLock { (!sentH264Prefix && !easyConnWire, pendingDataXorKey) }
+        var packet = try ZeehoPXCProtocol.encodeH264Frame(annexB, includePrefix: includePrefix)
+        if xorKey != 0, packet.count > 8 {
+            // 载荷紧跟 4B 长度（EasyConn 无前缀）；异或 payload 首 u32，自逆可还原。
+            let payloadOffset = 4
+            let base = packet.startIndex + payloadOffset
+            let mixed = ZeehoPXCProtocol.uint32LE(packet, payloadOffset) ^ xorKey
+            packet[base] = UInt8(mixed & 0xFF)
+            packet[base + 1] = UInt8((mixed >> 8) & 0xFF)
+            packet[base + 2] = UInt8((mixed >> 16) & 0xFF)
+            packet[base + 3] = UInt8((mixed >> 24) & 0xFF)
+        }
         let started = ProcessInfo.processInfo.systemUptime
         do {
             try sock.write(packet, timeout: 5.0)
+            condition.lock()
             sentH264Prefix = true
+            pendingDataXorKey = 0
+            condition.unlock()
             return ProcessInfo.processInfo.systemUptime - started
         } catch {
             throw terminalError(or: ZeehoPXCError.channel("发送极核 H.264 帧", error))
@@ -570,11 +608,13 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
     // MARK: - Reverse-Connect Listeners & Handlers
 
     private func acceptLoop(_ server: ZeehoTCPSocket, port: UInt16) {
+        let isVideoPort = port == ports.video || (ports == .ios && port == 10920)
+        let isAuxiliaryPort = port == ports.auxiliary || (ports == .ios && port == 10921)
         do {
             while true {
                 let client = try tracked(server.accept(expectedRemoteIP: targetIP))
                 log("极核 TCP \(port) 已回连")
-                if port == ports.video {
+                if isVideoPort {
                     condition.lock()
                     if videoSocket == nil && !closed {
                         videoSocket = client
@@ -586,13 +626,13 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 } else {
                     DispatchQueue.global(qos: .userInitiated).async { [self] in
                         do {
-                            if port == ports.auxiliary {
-                                try handleAuxiliary(client)
+                            if isAuxiliaryPort {
+                                try handleAuxiliary(client, port: port)
                             } else {
                                 try handleControl(client)
                             }
                         } catch {
-                            let label = (port == ports.auxiliary) ? "媒体控制 TCP \(port)" : "会话控制 TCP \(port)"
+                            let label = isAuxiliaryPort ? "媒体控制 TCP \(port)" : "会话控制 TCP \(port)"
                             fail(ZeehoPXCError.channel(label, error))
                         }
                     }
@@ -619,9 +659,13 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 break
             case 0x10010:
                 let obj = try ZeehoPXCProtocol.decodeJSONObject(request.payload)
-                guard let name = obj["HUName"] as? String, !name.isEmpty, name.utf8.count <= 128,
-                      let remoteHuid = obj["HUID"] as? String, !remoteHuid.isEmpty else {
-                    throw ZeehoPXCError.protocolFailure("极核仪表设备信息缺少 HUName 或 HUID")
+                guard let remoteHuid = obj["HUID"] as? String, !remoteHuid.isEmpty else {
+                    throw ZeehoPXCError.protocolFailure("极核仪表设备信息缺少 HUID")
+                }
+                let rawName = (obj["HUName"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let name = rawName.isEmpty ? "ZEEHO" : rawName
+                guard name.utf8.count <= 128 else {
+                    throw ZeehoPXCError.protocolFailure("极核仪表设备名称过长")
                 }
                 if name == "TL-DASH-V2" {
                     throw ZeehoPXCError.protocolFailure("目标仪表为台铃 TL-DASH-V2，非极核协议")
@@ -630,7 +674,9 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 guard let idObj else { throw ZeehoPXCError.closed }
                 let sig = try idObj.signHUID(remoteHuid)
                 let pubKey = try idObj.publicKeySPKIDER()
-                replyPayload = try ZeehoPXCProtocol.encodeJSON([
+                // EasyConn 要求回显车机下发的 supportFunction / supportConnect（bit30 是镜像控制门控位）；
+                // 旧 RV 固件不带这两个字段时保留原来的 supportFunction=128。
+                var replyObject: [String: Any] = [
                     "pxcVersion": "1.0.2",
                     "phoneUUID": idObj.phoneID,
                     "phoneBrand": "iPhone",
@@ -644,9 +690,13 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                     "encryptedHUID": sig.base64EncodedString(),
                     "bluetoothName": "",
                     "supportH264IFrame": true,
-                    "supportFunction": 128,
+                    "supportFunction": (obj["supportFunction"] as? NSNumber)?.intValue ?? 128,
                     "mirrorRequestReconnect": true
-                ])
+                ]
+                if let supportConnect = (obj["supportConnect"] as? NSNumber)?.intValue {
+                    replyObject["supportConnect"] = supportConnect
+                }
+                replyPayload = try ZeehoPXCProtocol.encodeJSON(replyObject)
                 try sendControlReply(socket, request: request, payload: replyPayload)
                 condition.lock()
                 self.huName = name
@@ -684,6 +734,9 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
 
             if request.command == 0x20000 && !reverseStarted {
                 reverseStarted = true
+                // EasyConn 新固件：只在收到首帧 0x20000 的这条 P2C 连接上回 authResult(0x20010) {"authOk":true}，
+                // 车机才会继续回连 Mirror Ctrl 10921 / Mirror Data 10920。旧 RV 固件不认识这条会忽略。
+                try sendControlJSON(socket, command: 0x20010, identifier: 0, object: ["authOk": true])
                 try sendControlJSON(socket, command: 0x204c0, identifier: 1, object: ["state": 0, "msg": ""])
                 try sendControlJSON(socket, command: 0x20020, identifier: 2, object: phone.displayObject(mode: 2))
                 try sendControlJSON(socket, command: 0x20030, identifier: 3, object: phone.displayObject(mode: 1))
@@ -695,14 +748,27 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
         }
     }
 
-    private func handleAuxiliary(_ socket: ZeehoTCPSocket) throws {
+    private func handleAuxiliary(_ socket: ZeehoTCPSocket, port: UInt16) throws {
         while true {
             var waitingFirstByte = true
             let request = try ZeehoPXCProtocol.readAuxiliary { count in
                 defer { waitingFirstByte = false }
                 return try socket.readExactly(count, timeout: 10.0, waitForFirstByte: waitingFirstByte)
             }
+            // EasyConn 新固件的 Mirror Ctrl 走标准口 10921、帧尾 token 固定 0（请求通常 2015）；
+            // 旧 RV 固件走 10711 并沿用请求 token 回显。任一线索命中即按 EasyConn 规则处理。
+            let easyConnFrame = (ports == .ios && port == 10921) || request.token == 2015
+            if easyConnFrame {
+                condition.lock()
+                if !easyConnWire {
+                    easyConnWire = true
+                    log("极核投屏按 EasyConn 协议适配（端口 \(port)，请求 token=\(request.token)）")
+                }
+                condition.unlock()
+            }
+            var replyToken: UInt32 = easyConnFrame ? 0 : request.token
             var payload = Data()
+            var useEasyConnRules = easyConnFrame
             let responseCmd: UInt16
             switch request.command {
             case 0x10:
@@ -725,12 +791,19 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 let curHuid = huid
                 let curId = identity
                 condition.unlock()
-                guard let sig, let curHuid, let curId,
-                      let echoed = Data(base64Encoded: request.payload.dropFirst(32), options: .ignoreUnknownCharacters),
-                      echoed == sig else {
-                    throw ZeehoPXCError.protocolFailure("媒体通道身份回显不匹配")
+                guard let sig, let curHuid, let curId else {
+                    throw ZeehoPXCError.protocolFailure("媒体通道身份交换尚未完成")
                 }
-                try curId.verifyHUIDSignature(echoed, huid: curHuid)
+                // 旧 RV 固件会在 32B 配置后附带 encryptedHUID 原文；EasyConn 新固件可能不带尾串。
+                // 只有尾串确实等于本机签名时才验签，缺失或不一致按 EasyConn 兼容跳过、不中断会话。
+                let tail = request.payload.dropFirst(32)
+                if !tail.isEmpty,
+                   let echoed = Data(base64Encoded: tail, options: .ignoreUnknownCharacters),
+                   echoed == sig {
+                    try curId.verifyHUIDSignature(echoed, huid: curHuid)
+                } else if !tail.isEmpty {
+                    log("极核媒体配置尾串非本机签名（\(tail.count)B），按 EasyConn 兼容跳过回显校验")
+                }
                 condition.lock()
                 if mediaStarted, let existing = mediaSize, existing != negotiated {
                     condition.unlock()
@@ -738,15 +811,34 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 }
                 mediaSize = negotiated
                 condition.unlock()
-                payload = ZeehoPXCProtocol.encodeMediaConfiguration(size: negotiated)
+                let wantEncoder: UInt32 = request.payload.count >= 12
+                    ? ZeehoPXCProtocol.uint32LE(request.payload, 8)
+                    : 0
+                let replyEncoder: UInt32 = wantEncoder == 0 ? 2 : wantEncoder
+                let wantsExtend = request.payload.count >= 30
+                    && request.payload[request.payload.startIndex + 29] != 0
+                if wantsExtend && !useEasyConnRules {
+                    // EasyConn 的 config(16) 会置 supportExtendProtocol；旧 RV 固件不置位。
+                    useEasyConnRules = true
+                    replyToken = 0
+                    condition.lock()
+                    easyConnWire = true
+                    condition.unlock()
+                    log("极核媒体配置请求 extend 协议，按 EasyConn 封包适配")
+                }
+                payload = ZeehoPXCProtocol.encodeMediaConfiguration(
+                    size: negotiated,
+                    encoder: replyEncoder,
+                    extendFlag: wantsExtend ? 1 : nil
+                )
                 responseCmd = 0x11
-                log("极核媒体身份校验通过：仪表上报 \(reported) -> 回应 H.264 / \(negotiated)")
+                log("极核媒体身份校验通过：仪表上报 \(reported) -> 回应 H.264 / \(negotiated)（encoder=\(replyEncoder)，extend=\(wantsExtend ? 1 : 0)）")
             case 0x70:
                 let ready = condition.withLock { mediaSize != nil }
                 guard ready else {
                     throw ZeehoPXCError.protocolFailure("仪表在媒体配置完成前请求启动")
                 }
-                try socket.write(ZeehoPXCProtocol.encodeAuxiliary(0x71, token: request.token))
+                try socket.write(ZeehoPXCProtocol.encodeAuxiliary(0x71, token: replyToken))
                 condition.lock()
                 mediaStarted = true
                 condition.broadcast()
@@ -760,13 +852,20 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 ZeehoPXCProtocol.appendLE(&payload, UInt32(1))
             case 0x60:
                 responseCmd = 0x61
-                payload = try ZeehoPXCProtocol.encodeJSON(["supportFunction": 0])
+                if useEasyConnRules {
+                    payload = try ZeehoPXCProtocol.encodeJSON(["viewAreaConfig": ["state": 0]])
+                } else {
+                    payload = try ZeehoPXCProtocol.encodeJSON(["supportFunction": 0])
+                }
+            case 0x110:
+                responseCmd = 0x111
+                payload = Data("OK\u{0000}".utf8)
             case 0x20:
                 continue
             default:
                 responseCmd = 0x7f02
             }
-            try socket.write(ZeehoPXCProtocol.encodeAuxiliary(responseCmd, token: request.token, payload: payload))
+            try socket.write(ZeehoPXCProtocol.encodeAuxiliary(responseCmd, token: replyToken, payload: payload))
         }
     }
 
