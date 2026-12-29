@@ -98,6 +98,7 @@ private final class RenderPipeline {
     private var lastReportedNavUptime: Double = 0
     private var lastReportedNavStatus: NavigationStatus?
     private var lastBLEDiagLogUptime: Double = 0
+    private var lastLoggedGearKey: String?
     private var lastNinebotYieldMode: Bool = false
     private var loggedXiaohaBgHold: Bool = false
     private var lastSnapshot: TelemetrySnapshot?
@@ -528,6 +529,21 @@ private final class RenderPipeline {
         snap.batterySourceKind = resolvedBat.sourceKind
         snap.batteryNominalVoltage = resolvedBat.nominalVoltage
         snap.batteryIsEstimated = resolvedBat.isEstimated
+
+        // 档位切换日志：便于确认 APT/九号上报的原始档位是否包含 P / H / R。
+        let liveGear = snap.vehicleGear
+        let gearKey = liveGear.hasData
+            ? "\(liveGear.label)#\(liveGear.rawValue.map { "\($0)" } ?? "-")#\(liveGear.source.rawValue)"
+            : "none"
+        if gearKey != lastLoggedGearKey {
+            lastLoggedGearKey = gearKey
+            if liveGear.hasData {
+                let rawText = liveGear.rawValue.map { "\($0)" } ?? "--"
+                onDiagnosticLog?("车辆档位：\(liveGear.label)（原始=\(rawText)，来源=\(liveGear.source.rawValue)）", "CTRL")
+            } else {
+                onDiagnosticLog?("车辆档位：无数据", "CTRL")
+            }
+        }
 
         // 续航兜底：极核等改装车换掉中控/电池后，车机的续航寄存器（0x25 / 0xAF）根本不返回，
         // 仪表续航格会一直是 `--`。这里直接用 BMS 数据换算，不需要用户填任何东西：
@@ -4366,7 +4382,11 @@ final class DashboardController: ObservableObject {
             let proto = controllerTelemetry.detectedProtocolLabel ?? "待识别"
             let mos = controllerTelemetry.controllerTempC.map { "\($0)°C" } ?? "--"
             let mot = controllerTelemetry.motorTempC.map { "\($0)°C" } ?? "--"
-            ctrlMeta = "\(externalControllerConfig.kind.displayName) | \(controllerState.statusText) | 协议=\(proto) | 有效帧=\(ctrlStats.valid)/丢弃=\(ctrlStats.dropped)B | 极对=\(externalControllerConfig.motorPolePairs) 传动比=\(String(format: "%.2f", externalControllerConfig.gearRatio)) 周长=\(String(format: "%.2f", externalControllerConfig.wheelCircumferenceMeters))m 微调=\(Int((externalControllerConfig.speedCalibrationFactor * 100).rounded()))% 防延迟=\(externalControllerConfig.imuLeadCompensationEnabled ? "开" : "关") | MOS=\(mos) 电机=\(mot)"
+            let rawGearText: String = controllerTelemetry.gear.map { raw in
+                let label = VehicleGearReading.externalControllerLabel(forRaw: raw) ?? "-"
+                return "\(label)(\(raw))"
+            } ?? "--"
+            ctrlMeta = "\(externalControllerConfig.kind.displayName) | \(controllerState.statusText) | 协议=\(proto) | 有效帧=\(ctrlStats.valid)/丢弃=\(ctrlStats.dropped)B | 档位=\(rawGearText) | 极对=\(externalControllerConfig.motorPolePairs) 传动比=\(String(format: "%.2f", externalControllerConfig.gearRatio)) 周长=\(String(format: "%.2f", externalControllerConfig.wheelCircumferenceMeters))m 微调=\(Int((externalControllerConfig.speedCalibrationFactor * 100).rounded()))% 防延迟=\(externalControllerConfig.imuLeadCompensationEnabled ? "开" : "关") | MOS=\(mos) 电机=\(mot)"
         } else {
             ctrlMeta = "未启用"
         }

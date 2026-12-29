@@ -57,7 +57,13 @@ fun computeScaleMetrics(screen: DashScreenProfile): DashScaleMetrics {
 }
 
 /// Current speed for the main dashboard readout, in whole km/h.
+/// P / H / R vehicle states follow the official instrument spec: the gear
+/// letter replaces the speed readout instead of showing a plain `0`.
 fun dashboardSpeedText(snapshot: TelemetrySnapshot): String {
+    val gear = if (snapshot.vehicleGear.hasData) snapshot.vehicleGear.label.uppercased() else ""
+    if (gear == "P" || gear == "H" || gear == "R") {
+        return gear
+    }
     return "${iMax(0, roundInt(snapshot.speedKmh))}"
 }
 

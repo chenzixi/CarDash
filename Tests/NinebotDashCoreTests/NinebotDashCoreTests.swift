@@ -8322,7 +8322,9 @@ final class NinebotDashCoreTests: XCTestCase {
         // 4. External controller labels & DemoRideSimulator emission
         XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(-1).label, "R")
         XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(0).label, "N")
-        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(3).label, "3")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(1).label, "E")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(2).label, "D")
+        XCTAssertEqual(VehicleGearReading.fromExternalControllerRaw(3).label, "S")
         XCTAssertFalse(VehicleGearReading.fromExternalControllerRaw(-2).hasData)
 
         let sim = DemoRideSimulator()
@@ -9281,8 +9283,8 @@ final class NinebotDashCoreTests: XCTestCase {
             XCTAssertTrue(probe.recordedTexts.contains(expected), "Expected MotoSport gear \(expected), got \(probe.recordedTexts)")
         }
 
-        // 1d. External controller gears (R / N / 1 / 2 / 3) render cleanly
-        for (raw, expected) in [(-1, "R"), (0, "N"), (1, "1"), (2, "2"), (3, "3")] {
+        // 1d. External controller gears (R / N / E / D / S) render cleanly
+        for (raw, expected) in [(-1, "R"), (0, "N"), (1, "E"), (2, "D"), (3, "S")] {
             t = t.addingTimeInterval(3.0)
             let snap = TelemetrySnapshot(
                 speedKmh: 36.0,

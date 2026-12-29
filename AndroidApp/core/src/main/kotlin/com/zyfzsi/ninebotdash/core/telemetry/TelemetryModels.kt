@@ -303,8 +303,13 @@ data class VehicleGearReading(
         fun externalControllerLabel(raw: Int): String? {
             if (raw == -1) return "R"
             if (raw == 0) return "N"
-            if (raw !in 1..15) return null
-            return raw.toString()
+            return when (raw) {
+                1 -> "E"
+                2 -> "D"
+                3 -> "S"
+                in 4..15 -> raw.toString()
+                else -> null
+            }
         }
 
         fun fromExternalControllerRaw(raw: Int): VehicleGearReading {

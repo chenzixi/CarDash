@@ -46,7 +46,13 @@ public func computeScaleMetrics(screen: DashScreenProfile) -> DashScaleMetrics {
 }
 
 /// Current speed for the main dashboard readout, in whole km/h.
+/// P / H / R vehicle states follow the official instrument spec: the gear
+/// letter replaces the speed readout instead of showing a plain `0`.
 public func dashboardSpeedText(_ snapshot: TelemetrySnapshot) -> String {
+    let gear = snapshot.vehicleGear.hasData ? snapshot.vehicleGear.label.uppercased() : ""
+    if gear == "P" || gear == "H" || gear == "R" {
+        return gear
+    }
     return "\(iMax(0, roundInt(snapshot.speedKmh)))"
 }
 

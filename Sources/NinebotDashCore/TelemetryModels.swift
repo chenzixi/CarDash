@@ -474,11 +474,18 @@ public struct VehicleGearReading: Equatable, Codable, Sendable {
         )
     }
 
-    /// Maps an external motor controller's integer gear (`-1` = R, `0` = N, `1..15` = numeric gear) to a compact label.
+    /// Maps an external motor controller's integer gear (`-1` = R, `0` = N,
+    /// `1..3` = E / D / S, `4..15` = numeric gear) to a compact label.
     public static func externalControllerLabel(forRaw raw: Int) -> String? {
         if raw == -1 { return "R" }
         if raw == 0 { return "N" }
-        guard (1...15).contains(raw) else { return nil }
+        switch raw {
+        case 1: return "E"
+        case 2: return "D"
+        case 3: return "S"
+        default: break
+        }
+        guard (4...15).contains(raw) else { return nil }
         return "\(raw)"
     }
 

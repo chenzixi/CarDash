@@ -595,6 +595,14 @@ public final class DashboardRenderer {
                     snapshot: effectiveSnapshot
                 ) {
                     store.recordRuntimeError(err.localizedDescription, for: installId)
+                } else {
+                    drawHotThemeDateOverlay(
+                        canvas: canvas,
+                        screen: screenProfile,
+                        snapshot: effectiveSnapshot,
+                        installId: installId,
+                        reactiveFX: reactiveFX
+                    )
                 }
             } else {
                 FluxRuntime.drawFailSafeSpeedHUD(
@@ -606,7 +614,12 @@ public final class DashboardRenderer {
             drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
             // Shared external-controller temperature badge for hot-loaded community themes too:
             // placed by bestBadgeRect using the theme's painted content rects (no per-theme edits).
-            drawControllerTempBadge(canvas: canvas, s: snapshot, skipForNativeTempDisplay: false)
+            drawControllerTempBadge(
+                canvas: canvas,
+                s: effectiveSnapshot,
+                skipForNativeTempDisplay: false,
+                hotThemeInstallId: installId
+            )
 
             if needsZeehoViewport || needsLegacyViewport || needsZeehoFullBleedLegacyScale {
                 canvas.restore()
@@ -1320,6 +1333,27 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
         ctx.scaleBy(x: 1, y: -1)
         ctx.draw(scaledWp.image, in: CGRect(x: 0, y: 0, width: CGFloat(dest.width), height: CGFloat(dest.height)))
         ctx.restoreGState()
+
+        // ZEEHO 全屏主题把状态栏（天气图标/°C、时钟、航向）放在最上方；
+        // 浅色天空壁纸会让白色/浅蓝图标几乎看不见，这里在壁纸顶部补一层很淡的暗角。
+        if screen.isZeehoFullScreenViewport {
+            let topH = min(CGFloat(rect.height * 0.17), 104.0)
+            if let gradient = fontProvider.cachedGradient(
+                colors: [rgba(0.0, 0.0, 0.0, 0.46), rgba(0.0, 0.0, 0.0, 0.0)],
+                locations: [0.0, 1.0],
+                colorSpace: colorSpace
+            ) {
+                ctx.saveGState()
+                ctx.clip(to: cgRect(rect))
+                ctx.drawLinearGradient(
+                    gradient,
+                    start: CGPoint(x: 0.0, y: CGFloat(rect.y)),
+                    end: CGPoint(x: 0.0, y: CGFloat(rect.y) + topH),
+                    options: []
+                )
+                ctx.restoreGState()
+            }
+        }
     }
 
     func save() {
@@ -1811,6 +1845,483 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 
 // MARK: - Shared External Controller Temperature Badge
 
+/// MiSport 与 MiSport Ultra 极核布局的顶部状态栏原本只画 `HH:mm`（MiSport 仅带温度、无图标）。
+/// 热主题无法直接改布局，因此在极核全屏渲染完成后，先把右上角原“天气 + 时钟”区域恢复成
+/// 同一份壁纸/遮罩背景，再用原主题的白色字体重排为单行：
+/// `天气图标 20°C  12月29日 13:57`，并把天气整体左移，避免与日期时间重叠。
+private func drawHotThemeDateOverlay(
+    canvas: DashCanvas,
+    screen: DashScreenProfile,
+    snapshot: TelemetrySnapshot,
+    installId: String,
+    reactiveFX: ReactiveThemeState
+) {
+    let isUltra = installId == "hot.silencexsj.misport_ultra"
+    let isMiSport = installId == "hot.zyfzsi.misport"
+    guard isUltra || isMiSport, screen.isZeehoFullScreenViewport else { return }
+    let parts = Calendar.current.dateComponents([.month, .day], from: snapshot.timestamp)
+    guard let month = parts.month, let day = parts.day else { return }
+    let dateTimeText = "\(month)月\(day)日 \(snapshotClockText(snapshot))"
+
+    let width = screen.width
+    let height = screen.height
+    let u = width / 848.0
+    let isNav = isNavigationSessionActive(snapshot.navigation)
+    let anchorX: Double
+    let headerY: Double
+    let clockSize: Double
+
+    if isNav {
+        let geomScale = width / 848.0
+        let heightScale = height / 480.0
+        let edge = dClamp(width * 0.018, 10.0 * geomScale, 22.0 * geomScale)
+        let stageW = width - edge * 2.0
+        let navGap = dMax(10.0, 14.0 * geomScale)
+        let navW = stageW * 0.655
+        let rightX = edge + navW + navGap
+        let rightW = dMax(110.0, (width - edge) - rightX)
+        let navY = 6.0 * heightScale
+        let navH = dMax(120.0, (height - 6.0 * heightScale) - navY)
+        let headerH = dClamp(navH * 0.13, 30.0, 56.0 * geomScale)
+        anchorX = rightX + rightW - 4.0
+        headerY = navY + headerH * 0.45
+        clockSize = dClamp(headerH * 0.44, 14.0, 24.0 * geomScale)
+    } else if isMiSport {
+        // MiSport 走全屏无框布局：顶部状态栏位于上边距下方，右侧时钟与温度在栏内居中。
+        let edge = dClamp(width * 0.018, 10.0 * u, 22.0 * u)
+        let stageX = edge
+        let stageW = dMax(240.0, (width - edge) - stageX)
+        let topBarY = dMax(4.0, height * 0.022)
+        let topBarH = dClamp(height * 0.108, 36.0 * u, 58.0 * u)
+        let sc = dMin(u, dMin(stageW / 780.0, topBarH / 46.0))
+        anchorX = stageX + stageW
+        headerY = topBarY + topBarH * 0.42 + 1.0 * sc
+        clockSize = dMax(15.0, 21.5 * sc)
+    } else {
+        anchorX = width * 0.5 + 394.0 * u
+        headerY = 0.046 * height
+        clockSize = 20.0 * u
+    }
+
+    let weather = snapshot.weather
+    let showWeather = !isNav
+    let dateTimeSize = clockSize
+    // 保持两个主题各自原有的天气/温度字号比例。
+    let weatherSize = isUltra ? clockSize * 0.875 : clockSize * (19.5 / 21.5)
+    let tempText: String
+    if let temp = weather.temperatureC {
+        tempText = "\(Int(temp.rounded()))°C"
+    } else if weather.conditionText.isEmpty {
+        tempText = "—°"
+    } else {
+        tempText = ""
+    }
+
+    let dateWidth = hotApproxTextWidth(dateTimeText, size: dateTimeSize)
+    let tempWidth = hotApproxTextWidth(tempText, size: weatherSize)
+    let iconSlotW = weatherSize * 1.22
+    let weatherGroupW = iconSlotW + (tempText.isEmpty ? 0.0 : 2.0 + tempWidth)
+    let gap = 12.0 * u
+    let weatherRight = anchorX - dateWidth - gap
+    let weatherLeft = weatherRight - weatherGroupW
+
+    // 先恢复原天气/时钟所在的右上角背景，再按新布局重绘，避免留下旧文字残影。
+    let oldClockWidth = clockSize * 3.2
+    let restoreLeft = showWeather
+        ? dMin(weatherLeft, anchorX - oldClockWidth) - 10.0
+        : anchorX - oldClockWidth - 10.0
+    let restoreRight = anchorX + 8.0
+    let restoreTop = dMax(0.0, headerY - clockSize * 0.92 - 5.0)
+    let restoreH = clockSize * 1.84 + 10.0
+    redrawHotThemeBackdropRegion(
+        canvas: canvas,
+        screen: screen,
+        snapshot: snapshot,
+        reactiveFX: reactiveFX,
+        region: DashRect(
+            x: restoreLeft,
+            y: restoreTop,
+            width: restoreRight - restoreLeft,
+            height: restoreH
+        )
+    )
+
+    // 与原主题一致的白色粗体时钟：日期 + 时间同一行，右对齐在原时钟右边缘。
+    canvas.drawText(
+        text: dateTimeText,
+        x: anchorX,
+        y: headerY,
+        size: dateTimeSize,
+        weight: DashFontWeight.bold,
+        color: rgba(255.0, 255.0, 255.0, 0.96),
+        align: DashTextAlign.right,
+        monoDigits: true
+    )
+
+    if showWeather {
+        let iconColor: DashColor
+        if !weather.hasData {
+            iconColor = rgba(210.0, 222.0, 236.0, 0.72)
+        } else if weather.conditionText.contains("晴") && !weather.conditionText.contains("多云") {
+            iconColor = rgba(255.0, 229.0, 31.0, 0.95)
+        } else {
+            iconColor = rgba(164.0, 216.0, 255.0, 0.94)
+        }
+        let iconCenterX = weatherLeft + iconSlotW * 0.5
+        canvas.save()
+        canvas.translate(dx: iconCenterX, dy: headerY)
+        canvas.scale(sx: weatherSize / 18.0, sy: weatherSize / 18.0)
+        canvas.strokePath(
+            path: hotWeatherIconPath(for: weather.conditionText),
+            color: iconColor,
+            lineWidth: 2.15,
+            cap: DashLineCap.round,
+            join: DashLineJoin.round
+        )
+        canvas.restore()
+        if !tempText.isEmpty {
+            canvas.drawText(
+                text: tempText,
+                x: weatherLeft + iconSlotW + 2.0,
+                y: headerY,
+                size: weatherSize,
+                weight: DashFontWeight.bold,
+                color: weather.hasData
+                    ? rgba(255.0, 255.0, 255.0, 0.96)
+                    : rgba(210.0, 222.0, 236.0, 0.75),
+                align: DashTextAlign.left,
+                monoDigits: true
+            )
+        }
+    }
+}
+
+/// 把指定区域恢复成极核主题的底图 / 壁纸 + 与 `drawThemeBackdrop` 相同的遮罩层。
+private func redrawHotThemeBackdropRegion(
+    canvas: DashCanvas,
+    screen: DashScreenProfile,
+    snapshot: TelemetrySnapshot,
+    reactiveFX: ReactiveThemeState,
+    region: DashRect
+) {
+    let fullRect = DashRect(x: 0.0, y: 0.0, width: screen.width, height: screen.height)
+    canvas.save()
+    canvas.clipRect(rect: region)
+    if !canvas.hasCustomWallpaper {
+        canvas.fillRect(rect: fullRect, color: rgba(0.0, 0.0, 0.0, 1.0))
+        canvas.restore()
+        return
+    }
+
+    canvas.drawCustomWallpaper(rect: fullRect)
+
+    let wp = snapshot.wallpaper
+    let dim = dClamp(wp.dimStrength, 0.0, 0.85)
+    let veilScale = dClamp(dim / 0.38, 0.0, 1.0)
+    let lumaBoost = dClamp((wp.imageLuminance - 0.35) / 0.65, 0.0, 1.0) * 0.18 * veilScale
+    let rideAlpha = dClamp(dim + lumaBoost, 0.0, 0.88)
+    let parkedAlpha = dClamp(rideAlpha - 0.20 * veilScale, 0.0, 0.72)
+    let rideEase = wp.dynamicRidingVeil ? smoothstep(dClamp(reactiveFX.wallpaperRideMix, 0.0, 1.0)) : 1.0
+    let baseAlpha = dLerp(parkedAlpha, rideAlpha, rideEase)
+
+    if baseAlpha > 0.004 {
+        canvas.fillRect(rect: fullRect, color: rgba(4.0, 6.0, 12.0, baseAlpha))
+    }
+    if veilScale > 0.01 {
+        let topH = dMax(24.0, screen.height * 0.20)
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: 0.0, width: screen.width, height: topH),
+            x1: screen.width * 0.5, y1: 0.0,
+            x2: screen.width * 0.5, y2: topH,
+            colors: [
+                rgba(2.0, 4.0, 10.0, (0.26 + 0.10 * rideEase) * veilScale),
+                rgba(2.0, 4.0, 10.0, 0.0)
+            ]
+        )
+        let botH = dMax(32.0, screen.height * 0.28)
+        let botY = screen.height - botH
+        canvas.fillLinearGradient(
+            rect: DashRect(x: 0.0, y: botY, width: screen.width, height: botH),
+            x1: screen.width * 0.5, y1: botY,
+            x2: screen.width * 0.5, y2: screen.height,
+            colors: [
+                rgba(2.0, 4.0, 10.0, 0.0),
+                rgba(2.0, 4.0, 10.0, (0.28 + 0.14 * rideEase) * veilScale)
+            ]
+        )
+    }
+    let centerVeil = (0.16 * rideEase + 0.08 * lumaBoost) * veilScale
+    if centerVeil > 0.01 {
+        let rad = dMax(screen.width, screen.height) * 0.48
+        canvas.drawRadialGradient(
+            cx: screen.width * 0.5,
+            cy: screen.height * 0.48,
+            radius: rad,
+            colors: [
+                rgba(4.0, 6.0, 12.0, centerVeil),
+                rgba(4.0, 6.0, 12.0, centerVeil * 0.45),
+                rgba(4.0, 6.0, 12.0, 0.0)
+            ],
+            locations: [0.0, 0.55, 1.0]
+        )
+    }
+    canvas.restore()
+}
+
+/// 给右上角单行排版用的保守文本宽度估算（不依赖运行时字体测量）。
+private func hotApproxTextWidth(_ text: String, size: Double) -> Double {
+    var units = 0.0
+    for scalar in text.unicodeScalars {
+        let v = scalar.value
+        if v >= 0x4E00 {
+            units += 1.0
+        } else if v >= 48 && v <= 57 {
+            units += 0.62
+        } else if v == 32 {
+            units += 0.30
+        } else if v == 58 || v == 46 || v == 47 || v == 45 {
+            units += 0.32
+        } else if v == 176 {
+            units += 0.42
+        } else if v == 67 {
+            units += 0.68
+        } else {
+            units += 0.56
+        }
+    }
+    return units * size
+}
+
+private func hotWeatherIconPath(for condition: String) -> DashPath {
+    let kind: String
+    if condition.contains("雷") {
+        kind = "雷"
+    } else if condition.contains("雪") || condition.contains("冰雹") || condition.contains("冰粒") {
+        kind = "雪"
+    } else if condition.contains("雨") {
+        kind = "雨"
+    } else if condition.contains("雾") || condition.contains("霾") || condition.contains("沙") || condition.contains("尘") {
+        kind = "雾"
+    } else if condition.contains("多云") || condition.contains("少云") || condition.contains("晴间云") {
+        kind = "多云"
+    } else if condition.contains("阴") || condition.contains("云") {
+        kind = "阴"
+    } else if condition.contains("晴") {
+        kind = "晴"
+    } else if condition.contains("风") || condition.contains("飓") || condition.contains("龙卷") {
+        kind = "风"
+    } else {
+        kind = "气温"
+    }
+    return hotWeatherPath(kind)
+}
+
+private func hotWeatherPath(_ kind: String) -> DashPath {
+    let p = DashPath()
+    if kind == "晴" {
+        p.addRoundedRect(DashRect(x: -4.3, y: -4.3, width: 8.6, height: 8.6), 4.3)
+        for i in 0..<8 {
+            let a = Double(i) * Double.pi / 4.0
+            p.moveTo(7.4 * cos(a), 7.4 * sin(a))
+            p.lineTo(10.0 * cos(a), 10.0 * sin(a))
+        }
+    } else if kind == "风" {
+        p.moveTo(-9.5, -2.0)
+        p.lineTo(2.0, -2.0)
+        p.quadTo(11.0, -2.0, 7.0, -7.0)
+        p.quadTo(4.0, -10.0, 2.0, -6.4)
+        p.moveTo(-7.0, 2.5)
+        p.lineTo(4.0, 2.5)
+        p.quadTo(11.0, 2.5, 7.0, 7.0)
+        p.quadTo(5.0, 9.0, 3.0, 7.0)
+    } else if kind == "气温" {
+        p.moveTo(-2.5, 1.5)
+        p.lineTo(-2.5, -6.5)
+        p.quadTo(-2.5, -11.0, 1.2, -9.0)
+        p.quadTo(2.5, -8.2, 2.5, -6.5)
+        p.lineTo(2.5, 1.5)
+        p.quadTo(8.0, 9.5, 0.0, 9.5)
+        p.quadTo(-8.0, 9.5, -2.5, 1.5)
+        p.close()
+        p.moveTo(0.0, -2.0)
+        p.lineTo(0.0, 5.5)
+    } else {
+        let base = (kind == "阴" || kind == "多云") ? 5.5 : 1.5
+        p.moveTo(-5.8, base)
+        p.quadTo(-12.0, base - 0.2, -9.0, base - 5.0)
+        p.quadTo(-7.8, base - 7.0, -5.2, base - 6.2)
+        p.quadTo(-2.5, base - 13.8, 3.0, base - 10.0)
+        p.quadTo(5.0, base - 8.6, 5.1, base - 6.3)
+        p.quadTo(10.0, base - 6.5, 10.0, base - 2.8)
+        p.quadTo(9.8, base, 6.1, base)
+        p.close()
+        if kind == "多云" {
+            p.moveTo(1.6, -6.8)
+            p.quadTo(6.0, -12.5, 9.5, -3.6)
+            p.moveTo(5.2, -10.0)
+            p.lineTo(5.2, -11.3)
+            p.moveTo(9.1, -8.4)
+            p.lineTo(10.2, -9.4)
+        } else if kind == "雷" {
+            p.moveTo(1.7, 3.2)
+            p.lineTo(-2.5, 6.8)
+            p.lineTo(1.1, 6.8)
+            p.lineTo(-1.8, 10.2)
+        } else if kind == "雪" {
+            for i in 0..<3 {
+                let a = Double.pi * (0.5 + Double(i) / 3.0)
+                p.moveTo(-3.4 * cos(a), 7.0 - 3.4 * sin(a))
+                p.lineTo(3.4 * cos(a), 7.0 + 3.4 * sin(a))
+            }
+        } else if kind == "雨" {
+            for i in 0..<3 {
+                let x = -4.5 + 5.0 * Double(i)
+                p.moveTo(x, 4.5)
+                p.lineTo(x - 2.0, 8.8)
+            }
+        } else if kind == "雾" {
+            p.moveTo(-7.8, 5.0)
+            p.lineTo(5.3, 5.0)
+            p.moveTo(-4.7, 9.0)
+            p.lineTo(8.3, 9.0)
+        }
+    }
+    return p
+}
+
+/// MiSport / MiSport Ultra 极核全屏：不加胶囊，用主题原有的白色/灰色粗体文字直接显示控温。
+/// Ultra 放在顶部状态栏正中空白处；MiSport 放在 READY 与天气之间（紧贴天气左侧）。
+/// 导航模式下两者都放在右侧日期时间下方。
+private func drawHotThemeControllerTempText(
+    canvas: DashCanvas,
+    s: TelemetrySnapshot,
+    temp: Int,
+    installId: String
+) -> Bool {
+    let isUltra = installId == "hot.silencexsj.misport_ultra"
+    let isMiSport = installId == "hot.zyfzsi.misport"
+    let sp = canvas.screen
+    guard isUltra || isMiSport, sp.isZeehoFullScreenViewport else { return false }
+
+    let text = "控温 \(temp)℃"
+    let color: DashColor
+    if temp >= 90 {
+        color = rgba(255.0, 84.0, 84.0, 0.95)
+    } else if temp >= 75 {
+        color = rgba(255.0, 176.0, 32.0, 0.95)
+    } else {
+        color = rgba(218.0, 230.0, 244.0, 0.88)
+    }
+
+    let width = sp.width
+    let height = sp.height
+    let u = width / 848.0
+    let isNav = isNavigationSessionActive(s.navigation)
+    let anchorX: Double
+    let headerY: Double
+    let clockSize: Double
+
+    if isNav {
+        let geomScale = width / 848.0
+        let heightScale = height / 480.0
+        let edge = dClamp(width * 0.018, 10.0 * geomScale, 22.0 * geomScale)
+        let stageW = width - edge * 2.0
+        let navGap = dMax(10.0, 14.0 * geomScale)
+        let navW = stageW * 0.655
+        let rightX = edge + navW + navGap
+        let rightW = dMax(110.0, (width - edge) - rightX)
+        let navY = 6.0 * heightScale
+        let navH = dMax(120.0, (height - 6.0 * heightScale) - navY)
+        let headerH = dClamp(navH * 0.13, 30.0, 56.0 * geomScale)
+        anchorX = rightX + rightW - 4.0
+        headerY = navY + headerH * 0.45
+        clockSize = dClamp(headerH * 0.44, 14.0, 24.0 * geomScale)
+    } else if isMiSport {
+        let edge = dClamp(width * 0.018, 10.0 * u, 22.0 * u)
+        let stageX = edge
+        let stageW = dMax(240.0, (width - edge) - stageX)
+        let topBarY = dMax(4.0, height * 0.022)
+        let topBarH = dClamp(height * 0.108, 36.0 * u, 58.0 * u)
+        let sc = dMin(u, dMin(stageW / 780.0, topBarH / 46.0))
+        anchorX = stageX + stageW
+        headerY = topBarY + topBarH * 0.42 + 1.0 * sc
+        clockSize = dMax(15.0, 21.5 * sc)
+    } else {
+        anchorX = width * 0.5 + 394.0 * u
+        headerY = 0.046 * height
+        clockSize = 20.0 * u
+    }
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+    if isNav {
+        let size = dClamp(clockSize * 0.48, 12.0, 16.0)
+        canvas.drawText(
+            text: text,
+            x: anchorX,
+            y: headerY + clockSize * 0.80,
+            size: size,
+            weight: DashFontWeight.semibold,
+            color: color,
+            align: DashTextAlign.right,
+            monoDigits: true
+        )
+    } else {
+        // 巡航状态统一放在左上角；若左上角已有主题文字（如电池/航向），自动排到它右侧继续贴近左上区域。
+        let size = isUltra ? dClamp(clockSize * 0.80, 15.0, 20.0) : dClamp(clockSize * 0.62, 13.0, 17.0)
+        let leftStart: Double
+        if isUltra {
+            leftStart = width * 0.5 - 394.0 * u
+        } else {
+            leftStart = dClamp(width * 0.018, 10.0 * u, 22.0 * u)
+        }
+        let textW = hotApproxTextWidth(text, size: size) + 4.0
+        var x = leftStart
+        let limitX = width * 0.56
+        let probeH = size * 1.5
+        let probeY = headerY - probeH * 0.5
+        let painted = canvas.paintedContentRects.sorted { $0.x < $1.x }
+        for _ in 0..<4 {
+            let probe = DashRect(x: x - 3.0, y: probeY, width: textW, height: probeH)
+            var nextX = x
+            for rect in painted {
+                if rect.x > limitX { break }
+                if overlapArea(probe, rect) > 0.0 {
+                    nextX = dMax(nextX, rect.maxX + 8.0 * u)
+                    break
+                }
+            }
+            if nextX <= x + 0.1 { break }
+            x = nextX
+        }
+        if x + textW <= width * 0.60 {
+            canvas.drawText(
+                text: text,
+                x: x,
+                y: headerY,
+                size: size,
+                weight: DashFontWeight.bold,
+                color: color,
+                align: DashTextAlign.left,
+                monoDigits: true
+            )
+        } else {
+            canvas.drawText(
+                text: text,
+                x: width * 0.5,
+                y: headerY,
+                size: size,
+                weight: DashFontWeight.bold,
+                color: color,
+                align: DashTextAlign.center,
+                monoDigits: true
+            )
+        }
+    }
+    canvas.restore()
+    return true
+}
+
 /// 外接控制器（APT NeoPolo A8 / 远驱）MOS 温度徽标。
 ///
 /// 与雨情横幅同一层级画在所有主题之上，因此 24 个主题、4 种屏幕尺寸都自动生效，
@@ -1820,10 +2331,19 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 /// 摆放不再写死右下角：优先贴着底部信息带，但会避开主题已经画上屏的文字/卡片，
 /// 逐个候选位置打分（文字压盖面积 + 硬件禁绘区 + 越界），取分最低的一处；
 /// 底部整条都被占满时自动往上抬一行，所以任何主题都不会压到读数。
-private func drawControllerTempBadge(canvas: DashCanvas, s: TelemetrySnapshot, skipForNativeTempDisplay: Bool) {
+private func drawControllerTempBadge(
+    canvas: DashCanvas,
+    s: TelemetrySnapshot,
+    skipForNativeTempDisplay: Bool,
+    hotThemeInstallId: String? = nil
+) {
     guard let temp = s.controllerTempC else { return }
     // 主题已经把温度做进自带的底部状态行（如 MotoSport 的「控温」格）时不再叠加浮层。
     if skipForNativeTempDisplay { return }
+    if let hotId = hotThemeInstallId,
+       drawHotThemeControllerTempText(canvas: canvas, s: s, temp: temp, installId: hotId) {
+        return
+    }
     let sp = canvas.screen
     let h = dClamp(sp.height * 0.062, 20.0, 34.0)
     let text = "控温 \(temp)℃"
