@@ -518,7 +518,9 @@ public final class DashboardRenderer {
         let instance = store.executable(for: installId)
         if !nitroFullyOpaque {
             let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
-            let needsLegacyViewport = !needsZeehoViewport && !desc.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
+            let needsZeehoFullBleed = DashScreenProfile.isZeehoFullScreen(screenProfile)
+            let needsLegacyViewport = !needsZeehoViewport && !needsZeehoFullBleed && !desc.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
+            let needsZeehoFullBleedLegacyScale = needsZeehoFullBleed && !desc.capabilities.isReactiveLayout
             if needsZeehoViewport {
                 let srcW = Double(Self.width)
                 let srcH = Double(Self.height)
@@ -559,6 +561,27 @@ public final class DashboardRenderer {
                 canvas.translate(dx: fit.x, dy: fit.y)
                 canvas.scale(sx: s, sy: s)
                 canvas.screen = .fiveInch
+            } else if needsZeehoFullBleedLegacyScale {
+                let srcW = Double(Self.width)
+                let srcH = Double(Self.height)
+                let sx = Double(logicalW) / srcW
+                let sy = Double(logicalH) / srcH
+                let virtualProfile = DashScreenProfile(
+                    id: screenProfile.id,
+                    displayName: screenProfile.displayName,
+                    width: srcW,
+                    height: srcH,
+                    physicalInches: screenProfile.physicalInches,
+                    topInset: 0.0,
+                    floatingAnchor: .none,
+                    floatingKeepout: nil,
+                    brand: screenProfile.brand,
+                    screenSize: screenProfile.screenSize
+                )
+                canvas.save()
+                canvas.translate(dx: 0, dy: 0)
+                canvas.scale(sx: sx, sy: sy)
+                canvas.screen = virtualProfile
             }
 
             canvas.markContentReferenceFrame()
@@ -585,7 +608,7 @@ public final class DashboardRenderer {
             // placed by bestBadgeRect using the theme's painted content rects (no per-theme edits).
             drawControllerTempBadge(canvas: canvas, s: snapshot, skipForNativeTempDisplay: false)
 
-            if needsZeehoViewport || needsLegacyViewport {
+            if needsZeehoViewport || needsLegacyViewport || needsZeehoFullBleedLegacyScale {
                 canvas.restore()
                 canvas.screen = screenProfile
             }
@@ -714,7 +737,9 @@ public final class DashboardRenderer {
         }
         if !nitroFullyOpaque {
             let needsZeehoViewport = (screenProfile.id == DashScreenProfile.zeehoSixTwoInch.id)
-            let needsLegacyViewport = !needsZeehoViewport && !theme.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
+            let needsZeehoFullBleed = DashScreenProfile.isZeehoFullScreen(screenProfile)
+            let needsLegacyViewport = !needsZeehoViewport && !needsZeehoFullBleed && !theme.capabilities.isReactiveLayout && (logicalW != Self.width || logicalH != Self.height)
+            let needsZeehoFullBleedLegacyScale = needsZeehoFullBleed && !theme.capabilities.isReactiveLayout
             if needsZeehoViewport {
                 // Render themes in their native 16:9 reference coordinate space (848x480 with 48px top bar
                 // cropped away since ZEEHO 6.2" draws its own native top/bottom bars outside the 1024x480
@@ -762,6 +787,27 @@ public final class DashboardRenderer {
                 // policy across so a non-Ninebot device keeps its reclaimed upper-right corner.
                 let reclaimSlot = screenProfile.floatingKeepout == nil && screenProfile.floatingAnchor == .none
                 canvas.screen = DashScreenProfile.fiveInch.reclaimingNativeOverlaySlot(reclaimSlot)
+            } else if needsZeehoFullBleedLegacyScale {
+                let srcW = Double(Self.width)
+                let srcH = Double(Self.height)
+                let sx = Double(logicalW) / srcW
+                let sy = Double(logicalH) / srcH
+                let virtualProfile = DashScreenProfile(
+                    id: screenProfile.id,
+                    displayName: screenProfile.displayName,
+                    width: srcW,
+                    height: srcH,
+                    physicalInches: screenProfile.physicalInches,
+                    topInset: 0.0,
+                    floatingAnchor: .none,
+                    floatingKeepout: nil,
+                    brand: screenProfile.brand,
+                    screenSize: screenProfile.screenSize
+                )
+                canvas.save()
+                canvas.translate(dx: 0, dy: 0)
+                canvas.scale(sx: sx, sy: sy)
+                canvas.screen = virtualProfile
             }
 
             canvas.markContentReferenceFrame()
@@ -781,7 +827,7 @@ public final class DashboardRenderer {
                 skipForNativeTempDisplay: theme.rawValue == DashboardTheme.motoSport.rawValue
             )
 
-            if needsZeehoViewport || needsLegacyViewport {
+            if needsZeehoViewport || needsLegacyViewport || needsZeehoFullBleedLegacyScale {
                 canvas.restore()
                 canvas.screen = screenProfile
             }

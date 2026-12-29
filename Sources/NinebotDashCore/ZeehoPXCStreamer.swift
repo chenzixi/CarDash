@@ -1011,6 +1011,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
     private var activeConnection: ZeehoPXCConnection?
     private var currentStats = NinebotStreamStats()
     private var _acceptsVideoFrames = false
+    private var _negotiatedMediaSize: ZeehoFrameSize?
 
     public var onStats: ((NinebotStreamStats) -> Void)?
     public var onLog: ((String) -> Void)?
@@ -1028,6 +1029,11 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
 
     public var acceptsVideoFrames: Bool {
         stateLock.withLock { _acceptsVideoFrames }
+    }
+
+    /// Media size negotiated with the instrument for the active/current session (e.g. 1024×600).
+    public var currentMediaSize: ZeehoFrameSize? {
+        stateLock.withLock { _negotiatedMediaSize }
     }
 
     public func start(
@@ -1056,6 +1062,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         activeConnection = nil
         demandChanged = _acceptsVideoFrames != false
         _acceptsVideoFrames = false
+        _negotiatedMediaSize = nil
         let initialBitrate = bitrate ?? model.recommendedBitrate(forFps: clampedFps)
         currentStats = NinebotStreamStats(
             isRunning: true,
@@ -1144,6 +1151,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
         active = false
         demandChanged = _acceptsVideoFrames != false
         _acceptsVideoFrames = false
+        _negotiatedMediaSize = nil
         conn = activeConnection
         activeConnection = nil
         currentStats.isRunning = false
@@ -1344,6 +1352,7 @@ public final class ZeehoPXCStreamer: @unchecked Sendable {
             currentStats.portConflictDetected = false
             currentStats.portConflictMessage = nil
             currentStats.statusText = "极核已连接 (\(size)) · 等待仪表拉帧…"
+            _negotiatedMediaSize = size
         }
         publishStats()
         defer {

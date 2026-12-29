@@ -324,6 +324,26 @@ private final class RenderPipeline {
         return age <= 15.0 ? tel : nil
     }
 
+    private func resolvedScreenProfile(
+        model: NinebotDashboardModel,
+        streaming: Bool,
+        phoneProfile: DashScreenProfile?
+    ) -> DashScreenProfile {
+        if !streaming, let phoneProfile {
+            return phoneProfile
+        }
+        if streaming,
+           model.codec == .h264ZeehoTCP,
+           let media = streamer.zeehoNegotiatedSize,
+           media.width == 1024,
+           media.height == 600 {
+            // AE5i Pro / newer ZEEHO firmware negotiates 1024×600 full-screen output.
+            // Render natively at that size instead of the legacy 1024×480 letterbox profile.
+            return .zeehoFullScreen(width: Double(media.width), height: Double(media.height))
+        }
+        return model.screenProfile
+    }
+
     private func tickOnQueue() {
         let now = ProcessInfo.processInfo.systemUptime
         let dt = now - lastTickUptime
@@ -839,9 +859,11 @@ private final class RenderPipeline {
         let needRender = curForeground || needHTTPJPEG || shouldSendNinebot
         var cgImage: CGImage?
         if needRender {
-            let activeProfile = (!curStreaming && curPhoneProfile != nil)
-                ? curPhoneProfile!
-                : curModel.screenProfile
+            let activeProfile = resolvedScreenProfile(
+                model: curModel,
+                streaming: curStreaming,
+                phoneProfile: curPhoneProfile
+            )
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 selection: curSelection,
@@ -897,9 +919,11 @@ private final class RenderPipeline {
             }
             let stats = streamer.stats
             let snap = onDemandSnapshotOnQueue(now: now, stats: stats)
-            let activeProfile = (!curStreaming && curPhoneProfile != nil)
-                ? curPhoneProfile!
-                : curModel.screenProfile
+            let activeProfile = resolvedScreenProfile(
+                model: curModel,
+                streaming: curStreaming,
+                phoneProfile: curPhoneProfile
+            )
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 selection: curSelection,

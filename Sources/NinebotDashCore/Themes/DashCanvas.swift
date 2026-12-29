@@ -245,6 +245,32 @@ public struct DashScreenProfile: Equatable, Sendable {
         screenSize: .sixTwoInch
     )
 
+    /// ZEEHO 6.2-inch full-screen profile whose dimensions follow the negotiated media size
+    /// (e.g. AE5i Pro / newer firmware reports 1024×600). No Ninebot keepouts and no legacy
+    /// 1024×480 ZEEHO letterbox viewport, so reactive themes paint edge to edge.
+    public static let zeehoFullScreenIDPrefix = "zeeho_full_"
+
+    public static func zeehoFullScreen(width: Double, height: Double) -> DashScreenProfile {
+        let w = max(64.0, width.rounded())
+        let h = max(64.0, height.rounded())
+        return DashScreenProfile(
+            id: "\(zeehoFullScreenIDPrefix)\(Int(w))x\(Int(h))",
+            displayName: "极核全屏 (\(Int(w))×\(Int(h)))",
+            width: w,
+            height: h,
+            physicalInches: 6.2,
+            topInset: 0.0,
+            floatingAnchor: .none,
+            floatingKeepout: nil,
+            brand: .zeeho,
+            screenSize: .sixTwoInch
+        )
+    }
+
+    public static func isZeehoFullScreen(_ profile: DashScreenProfile) -> Bool {
+        profile.id.hasPrefix(zeehoFullScreenIDPrefix)
+    }
+
     /// ZEEHO AE3 5-inch TFT (`1600x770`, native full-canvas responsive layout without 6.2" top-bar crop).
     public static let zeehoAE3FiveInch = DashScreenProfile(
         id: "zeeho_ae3",

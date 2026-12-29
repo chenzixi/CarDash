@@ -190,6 +190,12 @@ public final class NinebotStreamer {
         return isZeeho ? zeehoStreamer.acceptsVideoFrames : lock.withLock { _acceptsVideoFrames }
     }
 
+    /// Negotiated frame size of the active ZEEHO PXC session (nil for other protocols or before handshake).
+    public var zeehoNegotiatedSize: ZeehoFrameSize? {
+        let isZeeho = lock.withLock { usingZeeho }
+        return isZeeho ? zeehoStreamer.currentMediaSize : nil
+    }
+
     /// Enables or disables Power Saving Mode video gating for 5-inch H.264/UDP dashboards.
     /// When enabled (default), 5-inch pauses rendering & H.264 encoding once startup grace expires
     /// with no 5013 heartbeat reply (unless a port conflict prevents receiving 5013 replies),
