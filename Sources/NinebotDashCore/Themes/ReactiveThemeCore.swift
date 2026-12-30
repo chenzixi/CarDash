@@ -53,7 +53,9 @@ public func computeScaleMetrics(screen: DashScreenProfile) -> DashScaleMetrics {
 public func dashboardSpeedText(_ snapshot: TelemetrySnapshot) -> String {
     let speed = iMax(0, roundInt(snapshot.speedKmh))
     if speed == 0 {
-        let gear = snapshot.vehicleGear.hasData ? snapshot.vehicleGear.label.uppercased() : ""
+        let gear = snapshot.vehicleGear.hasData
+            ? snapshot.vehicleGear.displayLabel.uppercased()
+            : ""
         if gear == "P" || gear == "H" || gear == "R" {
             return gear
         }

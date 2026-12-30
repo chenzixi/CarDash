@@ -64,7 +64,7 @@ fun computeScaleMetrics(screen: DashScreenProfile): DashScaleMetrics {
 fun dashboardSpeedText(snapshot: TelemetrySnapshot): String {
     val speed = iMax(0, roundInt(snapshot.speedKmh))
     if (speed == 0) {
-        val gear = if (snapshot.vehicleGear.hasData) snapshot.vehicleGear.label.uppercased() else ""
+        val gear = if (snapshot.vehicleGear.hasData) snapshot.vehicleGear.displayLabel.uppercased() else ""
         if (gear == "P" || gear == "H" || gear == "R") {
             return gear
         }

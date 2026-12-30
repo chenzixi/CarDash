@@ -508,7 +508,7 @@ private final class RenderPipeline {
                 let rpmText = ctrl.rawRpm.map(String.init) ?? "--"
                 let pwrText = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact: true)
                 onDiagnosticLog?(
-                    "APT 原始状态：gearByte=\(rawGearText)（低4位=\(lowNibble) 高4位=\(highNibble)）status=\(statusText) port=\(portText) fault=\(faultText) brake=\(brakeText) throttle=\(thrText)V rpm=\(rpmText) | 车辆档位=\(snap.vehicleGear.hasData ? snap.vehicleGear.label : "--") 车速=\(String(format: "%.1f", snap.speedKmh))km/h 功率=\(pwrText)",
+                    "APT 原始状态：gearByte=\(rawGearText)（低4位=\(lowNibble) 高4位=\(highNibble)）status=\(statusText) port=\(portText) fault=\(faultText) brake=\(brakeText) throttle=\(thrText)V rpm=\(rpmText) | 车辆档位=\(snap.vehicleGear.hasData ? snap.vehicleGear.displayLabel : "--") 车速=\(String(format: "%.1f", snap.speedKmh))km/h 功率=\(pwrText)",
                     "CTRL"
                 )
             }
@@ -563,13 +563,13 @@ private final class RenderPipeline {
         // 档位切换日志：便于确认 APT/九号上报的原始档位是否包含 P / H / R。
         let liveGear = snap.vehicleGear
         let gearKey = liveGear.hasData
-            ? "\(liveGear.label)#\(liveGear.rawValue.map { "\($0)" } ?? "-")#\(liveGear.source.rawValue)"
+            ? "\(liveGear.displayLabel)#\(liveGear.rawValue.map { "\($0)" } ?? "-")#\(liveGear.source.rawValue)"
             : "none"
         if gearKey != lastLoggedGearKey {
             lastLoggedGearKey = gearKey
             if liveGear.hasData {
                 let rawText = liveGear.rawValue.map { "\($0)" } ?? "--"
-                onDiagnosticLog?("车辆档位：\(liveGear.label)（原始=\(rawText)，来源=\(liveGear.source.rawValue)）", "CTRL")
+                onDiagnosticLog?("车辆档位：\(liveGear.displayLabel)（原始=\(rawText)，来源=\(liveGear.source.rawValue)）", "CTRL")
             } else {
                 onDiagnosticLog?("车辆档位：无数据", "CTRL")
             }
@@ -851,9 +851,9 @@ private final class RenderPipeline {
                     let thr = c.throttleVoltageVolts.map { String(format: "%.2f", $0) } ?? "--"
                     let brake = c.brakeActive == true ? "1" : "0"
                     let rpm = c.rawRpm.map(String.init) ?? "--"
-                    return " | 档位=\(snap.vehicleGear.label)(\(raw)) | rawGear=\(rawByte) status=\(status) port=\(port) brake=\(brake) thr=\(thr)V rpm=\(rpm)"
+                    return " | 档位=\(snap.vehicleGear.displayLabel)(\(raw)) | rawGear=\(rawByte) status=\(status) port=\(port) brake=\(brake) thr=\(thr)V rpm=\(rpm)"
                 }
-                return " | 档位=\(snap.vehicleGear.label)(\(raw))"
+                return " | 档位=\(snap.vehicleGear.displayLabel)(\(raw))"
             }()
             if isExtCtrlDiag {
                 let comp = compensatedSpeedForDiag ?? rawBLE
@@ -1276,7 +1276,7 @@ private final class RenderPipeline {
             rearTireBar: snap.tirePressure.rearPressureBar,
             frontTireTempC: snap.tirePressure.frontTemperatureC,
             rearTireTempC: snap.tirePressure.rearTemperatureC,
-            vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.label : nil,
+            vehicleGearLabel: snap.vehicleGear.hasData ? snap.vehicleGear.displayLabel : nil,
             vehicleGearRaw: snap.vehicleGear.rawValue,
             vehicleGearSource: snap.vehicleGear.source.rawValue,
             bleConnected: snap.bleConnected,
