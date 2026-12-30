@@ -57,14 +57,19 @@ fun computeScaleMetrics(screen: DashScreenProfile): DashScaleMetrics {
 }
 
 /// Current speed for the main dashboard readout, in whole km/h.
-/// P / H / R vehicle states follow the official instrument spec: the gear
-/// letter replaces the speed readout instead of showing a plain `0`.
+/// P / H / R vehicle states follow the official instrument spec: while the
+/// vehicle is stationary, the gear letter replaces the speed readout. Once the
+/// vehicle is actually moving, always show speed even if the controller still
+/// reports the hold/park flag (e.g. twisting throttle while in H state).
 fun dashboardSpeedText(snapshot: TelemetrySnapshot): String {
-    val gear = if (snapshot.vehicleGear.hasData) snapshot.vehicleGear.label.uppercased() else ""
-    if (gear == "P" || gear == "H" || gear == "R") {
-        return gear
+    val speed = iMax(0, roundInt(snapshot.speedKmh))
+    if (speed == 0) {
+        val gear = if (snapshot.vehicleGear.hasData) snapshot.vehicleGear.label.uppercased() else ""
+        if (gear == "P" || gear == "H" || gear == "R") {
+            return gear
+        }
     }
-    return "${iMax(0, roundInt(snapshot.speedKmh))}"
+    return "${speed}"
 }
 
 /// Scales a reference 848x480 geometric dimension proportionally without aspect distortion.
