@@ -99,6 +99,7 @@ private final class RenderPipeline {
     private var lastReportedNavStatus: NavigationStatus?
     private var lastBLEDiagLogUptime: Double = 0
     private var lastLoggedGearKey: String?
+    private var lastLoggedAPTStateKey: String?
     private var lastNinebotYieldMode: Bool = false
     private var loggedXiaohaBgHold: Bool = false
     private var lastSnapshot: TelemetrySnapshot?
@@ -483,6 +484,35 @@ private final class RenderPipeline {
             // 外接控制器 MOS/控制器温度：投屏仪表上的小徽标用它；断开后立即清空，避免残留旧读数。
             snap.controllerTempC = (curCtrlCfg.enabled && ctrlConnected) ? ctrl.controllerTempC : nil
 
+            // APT 原始状态位诊断：切换 P / H / R 时，若控制器状态位有变化，立即记录完整原始值。
+            let aptStateKey: String = {
+                let rb = ctrl.rawGearByte.map(String.init) ?? "-"
+                let sb = ctrl.statusBits.map(String.init) ?? "-"
+                let pb = ctrl.portBits.map(String.init) ?? "-"
+                let fb = ctrl.faultFlags.map(String.init) ?? "-"
+                let br = ctrl.brakeActive == true ? "1" : "0"
+                let g = ctrl.gear.map(String.init) ?? "-"
+                let rpmSign = (ctrl.rawRpm ?? 0) < 0 ? "neg" : "pos"
+                return "\(rb)|\(sb)|\(pb)|\(fb)|\(br)|\(g)|\(rpmSign)"
+            }()
+            if curCtrlCfg.enabled && ctrlConnected && aptStateKey != lastLoggedAPTStateKey {
+                lastLoggedAPTStateKey = aptStateKey
+                let rawGearText = ctrl.rawGearByte.map { String(format: "0x%02X", $0) } ?? "--"
+                let lowNibble = ctrl.rawGearByte.map { String($0 & 0x0F) } ?? "--"
+                let highNibble = ctrl.rawGearByte.map { String(($0 >> 4) & 0x0F) } ?? "--"
+                let statusText = ctrl.statusBits.map { String(format: "0x%04X", Int($0)) } ?? "--"
+                let portText = ctrl.portBits.map { String(format: "0x%04X", Int($0)) } ?? "--"
+                let faultText = ctrl.faultFlags.map { String(format: "0x%04X", Int($0)) } ?? "--"
+                let thrText = ctrl.throttleVoltageVolts.map { String(format: "%.2f", $0) } ?? "--"
+                let brakeText = ctrl.brakeActive == true ? "1" : "0"
+                let rpmText = ctrl.rawRpm.map(String.init) ?? "--"
+                let pwrText = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact: true)
+                onDiagnosticLog?(
+                    "APT 原始状态：gearByte=\(rawGearText)（低4位=\(lowNibble) 高4位=\(highNibble)）status=\(statusText) port=\(portText) fault=\(faultText) brake=\(brakeText) throttle=\(thrText)V rpm=\(rpmText) | 车辆档位=\(snap.vehicleGear.hasData ? snap.vehicleGear.label : "--") 车速=\(String(format: "%.1f", snap.speedKmh))km/h 功率=\(pwrText)",
+                    "CTRL"
+                )
+            }
+
             if arb.controllerOwnsSpeedAndPower != lastNinebotYieldMode {
                 lastNinebotYieldMode = arb.controllerOwnsSpeedAndPower
                 bleClient.setExternalControllerYieldMode(arb.controllerOwnsSpeedAndPower)
@@ -813,6 +843,16 @@ private final class RenderPipeline {
             let pwrStr = TelemetrySnapshot.formatPower(snap.vehiclePowerWatts, compact: true)
             let gearSuffix: String = {
                 guard snap.vehicleGear.hasData, let raw = snap.vehicleGear.rawValue else { return "" }
+                let c = externalControllerClient.telemetry
+                if curCtrlCfg.enabled {
+                    let rawByte = c.rawGearByte.map { String(format: "0x%02X", $0) } ?? "--"
+                    let status = c.statusBits.map { String(format: "0x%04X", Int($0)) } ?? "--"
+                    let port = c.portBits.map { String(format: "0x%04X", Int($0)) } ?? "--"
+                    let thr = c.throttleVoltageVolts.map { String(format: "%.2f", $0) } ?? "--"
+                    let brake = c.brakeActive == true ? "1" : "0"
+                    let rpm = c.rawRpm.map(String.init) ?? "--"
+                    return " | 档位=\(snap.vehicleGear.label)(\(raw)) | rawGear=\(rawByte) status=\(status) port=\(port) brake=\(brake) thr=\(thr)V rpm=\(rpm)"
+                }
                 return " | 档位=\(snap.vehicleGear.label)(\(raw))"
             }()
             if isExtCtrlDiag {

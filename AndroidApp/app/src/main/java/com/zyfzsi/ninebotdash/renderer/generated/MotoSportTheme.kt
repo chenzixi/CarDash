@@ -839,7 +839,7 @@ private fun drawMotoBottomCapsules(canvas: DashCanvas, rect: DashRect, ctx: Dash
     val _opt7 = s.controllerTempC
     if (_opt7 != null) {
         val temp = _opt7
-        val tempAccent = if (temp >= 90) rgba(255.0, 84.0, 84.0) else (if (temp >= 75) rgba(255.0, 176.0, 32.0) else pal.cyan)
+        val tempAccent = if (temp >= 55) rgba(255.0, 84.0, 84.0) else (if (temp >= 40) rgba(255.0, 176.0, 32.0) else pal.cyan)
         caps = caps + listOf(MotoCapsuleSpec(label = "控温", value = "${temp}", unit = "℃", accent = tempAccent))
     }
 

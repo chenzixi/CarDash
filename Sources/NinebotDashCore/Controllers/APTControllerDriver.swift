@@ -250,6 +250,8 @@ public struct APTA8RealtimeSample: Sendable, Equatable {
     public let phaseCurrentPeakAmps: Double
     public let throttleVoltageVolts: Double
     public let gear: Int?
+    /// 完整原始档位字节（含高 4 位），诊断 P/H/R 状态位用。
+    public let rawGearByte: Int?
     public let statusBits: UInt16
     public let faultBits: UInt16
     public let portBits: UInt16
@@ -482,6 +484,7 @@ public enum APTA8Codec {
             phaseCurrentPeakAmps: peak,
             throttleVoltageVolts: thrV,
             gear: gearByte.map { Int($0 & 0x0F) },
+            rawGearByte: gearByte.map { Int($0) },
             statusBits: statusBits,
             faultBits: faultBits,
             portBits: portBits,
@@ -1265,6 +1268,10 @@ public final class APTControllerDriver: ExternalControllerDriver {
             if let g = sample.gear {
                 telemetry.gear = g
             }
+            telemetry.rawGearByte = sample.rawGearByte
+            telemetry.statusBits = sample.statusBits
+            telemetry.portBits = sample.portBits
+            telemetry.throttleVoltageVolts = sample.throttleVoltageVolts
             telemetry.brakeActive = sample.brakeActive
             telemetry.faultFlags = sample.faultBits & 0x07FF
             telemetry.lastUpdatedAt = now
@@ -1348,6 +1355,10 @@ public final class APTControllerDriver: ExternalControllerDriver {
             telemetry.faultFlags = nowError
             telemetry.phaseACurrentAmps = Double(abs(iqAct))
             telemetry.gear = gear
+            telemetry.rawGearByte = Int(f[30])
+            telemetry.statusBits = nil
+            telemetry.portBits = nil
+            telemetry.throttleVoltageVolts = nil
             telemetry.lastUpdatedAt = now
 
             speedUpdated = true

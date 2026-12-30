@@ -1921,7 +1921,8 @@ private func drawHotThemeDateOverlay(
     let tempWidth = hotApproxTextWidth(tempText, size: weatherSize)
     let iconSlotW = weatherSize * 1.22
     let weatherGroupW = iconSlotW + (tempText.isEmpty ? 0.0 : 2.0 + tempWidth)
-    let gap = 12.0 * u
+    // 日期时间实际粗体宽度比估算值更宽；留出更明显的间隔，避免温度与日期贴在一起。
+    let gap = dMax(18.0, 26.0 * u)
     let weatherRight = anchorX - dateWidth - gap
     let weatherLeft = weatherRight - weatherGroupW
 
@@ -2204,13 +2205,16 @@ private func drawHotThemeControllerTempText(
     guard isUltra || isMiSport, sp.isZeehoFullScreenViewport else { return false }
 
     let text = "控温 \(temp)℃"
+    let normalColor: DashColor = isMiSport
+        ? rgba(248.0, 250.0, 252.0, 1.0)   // 与 MiSport 顶栏电量/公里数字一致
+        : rgba(216.0, 228.0, 242.0, 0.90) // 与 MiSport Ultra 公里数字一致
     let color: DashColor
-    if temp >= 90 {
+    if temp >= 55 {
         color = rgba(255.0, 84.0, 84.0, 0.95)
-    } else if temp >= 75 {
+    } else if temp >= 40 {
         color = rgba(255.0, 176.0, 32.0, 0.95)
     } else {
-        color = rgba(218.0, 230.0, 244.0, 0.88)
+        color = normalColor
     }
 
     let width = sp.width
@@ -2220,6 +2224,7 @@ private func drawHotThemeControllerTempText(
     let anchorX: Double
     let headerY: Double
     let clockSize: Double
+    var miSportTopBarScale = 1.0
 
     if isNav {
         let geomScale = width / 848.0
@@ -2243,6 +2248,7 @@ private func drawHotThemeControllerTempText(
         let topBarY = dMax(4.0, height * 0.022)
         let topBarH = dClamp(height * 0.108, 36.0 * u, 58.0 * u)
         let sc = dMin(u, dMin(stageW / 780.0, topBarH / 46.0))
+        miSportTopBarScale = sc
         anchorX = stageX + stageW
         headerY = topBarY + topBarH * 0.42 + 1.0 * sc
         clockSize = dMax(15.0, 21.5 * sc)
@@ -2268,7 +2274,13 @@ private func drawHotThemeControllerTempText(
         )
     } else {
         // 巡航状态统一放在左上角；若左上角已有主题文字（如电池/航向），自动排到它右侧继续贴近左上区域。
-        let size = isUltra ? dClamp(clockSize * 0.80, 15.0, 20.0) : dClamp(clockSize * 0.62, 13.0, 17.0)
+        let size: Double
+        if isUltra {
+            size = dClamp(clockSize * 0.80, 15.0, 20.0)
+        } else {
+            // 与 MiSport 顶栏电量/公里数 primarySize 保持一致。
+            size = dMax(14.5, 21.0 * miSportTopBarScale)
+        }
         let leftStart: Double
         if isUltra {
             leftStart = width * 0.5 - 394.0 * u
@@ -2354,9 +2366,9 @@ private func drawControllerTempBadge(
         width: w,
         height: h
     )
-    let accent = temp >= 90
+    let accent = temp >= 55
         ? rgba(255.0, 84.0, 84.0)
-        : (temp >= 75 ? rgba(255.0, 176.0, 32.0) : rgba(120.0, 205.0, 255.0))
+        : (temp >= 40 ? rgba(255.0, 176.0, 32.0) : rgba(120.0, 205.0, 255.0))
 
     canvas.save()
     canvas.clipOutKeepouts()

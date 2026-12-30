@@ -1328,7 +1328,7 @@ private func drawMotoBottomCapsules(
     // 外接控制器（APT A8 / 远驱）MOS 温度：有读数时在原行末尾多占一格，1:1 融入这一行，
     // 不叠加浮层、不遮挡「续航」数值；断开后自动消失。
     if let temp = s.controllerTempC {
-        let tempAccent = temp >= 90 ? rgba(255.0, 84.0, 84.0) : (temp >= 75 ? rgba(255.0, 176.0, 32.0) : pal.cyan)
+        let tempAccent = temp >= 55 ? rgba(255.0, 84.0, 84.0) : (temp >= 40 ? rgba(255.0, 176.0, 32.0) : pal.cyan)
         caps = caps + [MotoCapsuleSpec(label: "控温", value: "\(temp)", unit: "℃", accent: tempAccent)]
     }
 

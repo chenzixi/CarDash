@@ -494,6 +494,13 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
     public var gear: Int?
     public var brakeActive: Bool?
     public var faultFlags: UInt16?
+    /// 诊断用：控制器原始档位字节（高/低 4 位都保留），用于确认 P/H/R 状态位。
+    public var rawGearByte: Int?
+    /// 诊断用：A8 实时帧状态位 / IO 口位。
+    public var statusBits: UInt16?
+    public var portBits: UInt16?
+    /// 诊断用：A8 实时帧油门电压。
+    public var throttleVoltageVolts: Double?
 
     public var tripDistanceKm: Double = 0
     public var tripMaxSpeedKmh: Double = 0
@@ -534,6 +541,10 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
         gear = nil
         brakeActive = nil
         faultFlags = nil
+        rawGearByte = nil
+        statusBits = nil
+        portBits = nil
+        throttleVoltageVolts = nil
         lastSpeedUpdatedAt = nil
         lastSpeedUpdatedUptime = nil
     }
