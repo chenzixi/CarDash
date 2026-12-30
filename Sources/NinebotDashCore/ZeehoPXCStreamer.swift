@@ -656,7 +656,16 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 return try socket.readExactly(count, timeout: 10.0, waitForFirstByte: waitingFirstByte)
             }
             if request.command != 0x7000_0000 && request.command != 0x7000_0001 {
-                let preview = request.payload.isEmpty ? "" : " body=" + (String(data: request.payload.prefix(160), encoding: .utf8) ?? "<\(request.payload.count)B>")
+                let preview: String
+                if request.payload.isEmpty {
+                    preview = ""
+                } else if let text = String(data: request.payload.prefix(160), encoding: .utf8) {
+                    preview = " body=" + text
+                } else {
+                    // 车机按键可能以二进制帧从会话控制通道下发，保留原始字节方便确认格式。
+                    let hex = request.payload.prefix(64).map { String(format: "%02x", $0) }.joined(separator: " ")
+                    preview = " hex=\(hex)\(request.payload.count > 64 ? " …" : "")"
+                }
                 log("极核 PXC ← 0x\(String(format: "%06x", request.command)) payload=\(request.payload.count)B\(preview)")
             }
             var replyPayload = Data()
@@ -761,7 +770,7 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 defer { waitingFirstByte = false }
                 return try socket.readExactly(count, timeout: 10.0, waitForFirstByte: waitingFirstByte)
             }
-            if request.command != 0x40 {
+            if request.command != 0x40 && request.command != 0x20 {
                 log("极核媒体控制 ← 0x\(String(format: "%04x", request.command)) payload=\(request.payload.count)B token=\(request.token)")
             }
             // EasyConn 新固件的 Mirror Ctrl 走标准口 10921、帧尾 token 固定 0（请求通常 2015）；
@@ -870,6 +879,9 @@ public final class ZeehoPXCConnection: @unchecked Sendable {
                 responseCmd = 0x111
                 payload = Data("OK\u{0000}".utf8)
             case 0x20:
+                // 车机按键/触摸反控事件：只记诊断日志，不改变现有处理（不转发、不应答）。
+                let hex = request.payload.map { String(format: "%02x", $0) }.joined(separator: " ")
+                log("极核车机按键/触摸 ← 0x20 payload=\(request.payload.count)B token=\(request.token) hex=\(hex)")
                 continue
             default:
                 responseCmd = 0x7f02
