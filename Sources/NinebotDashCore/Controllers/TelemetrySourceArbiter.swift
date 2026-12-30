@@ -74,10 +74,14 @@ public enum TelemetrySourceArbiter {
         // motor controller (APT / 远驱), otherwise those builds would show no gear.
         if ninebotConnected, freshNinebot.gearRaw != nil {
             snap.vehicleGear = freshNinebot.gearReading
-        } else if activeControllerConnected,
-                  let ctrlGear = controllerTelemetry.gear.map({ VehicleGearReading.fromExternalControllerRaw($0) }),
-                  ctrlGear.hasData {
-            snap.vehicleGear = ctrlGear
+        } else if activeControllerConnected {
+            let ctrlGear = VehicleGearReading.fromAPTA8State(
+                gear: controllerTelemetry.gear,
+                rawGearByte: controllerTelemetry.rawGearByte,
+                statusBits: controllerTelemetry.statusBits,
+                portBits: controllerTelemetry.portBits
+            )
+            snap.vehicleGear = ctrlGear.hasData ? ctrlGear : VehicleGearReading()
         } else {
             snap.vehicleGear = VehicleGearReading()
         }

@@ -499,6 +499,39 @@ public struct VehicleGearReading: Equatable, Codable, Sendable {
             isSamplePreview: false
         )
     }
+
+    /// APT A8 的 P / H 驻车状态不在 gear 低 4 位里，而在 `gearByte` 高 4 位与 `statusBits` 中：
+    /// - `statusBits` bit9（0x0200）或 `gearByte` 高 4 位为 3（0x30）→ H 档（自动驻车）
+    /// - `statusBits` bit4（0x0010）→ P 档（驻车）
+    /// 两者都没有时回退原低 4 位档位（E / D / S / N 等）。
+    public static func fromAPTA8State(
+        gear: Int?,
+        rawGearByte: Int?,
+        statusBits: UInt16?,
+        portBits: UInt16?
+    ) -> VehicleGearReading {
+        if let status = statusBits {
+            let isHoldState = (status & 0x0200) != 0 || ((rawGearByte ?? 0) & 0xF0) == 0x30
+            if isHoldState {
+                return VehicleGearReading(
+                    rawValue: gear,
+                    label: "H",
+                    source: .externalController,
+                    isSamplePreview: false
+                )
+            }
+            if (status & 0x0010) != 0 {
+                return VehicleGearReading(
+                    rawValue: gear,
+                    label: "P",
+                    source: .externalController,
+                    isSamplePreview: false
+                )
+            }
+        }
+        guard let g = gear else { return VehicleGearReading() }
+        return fromExternalControllerRaw(g)
+    }
 }
 
 /// Per-theme persisted static wallpaper framing and riding-safety scrim configuration
