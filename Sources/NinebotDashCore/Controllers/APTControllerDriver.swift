@@ -1192,6 +1192,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
         var validCount = 0
         var speedUpdated = false
         var telUpdated = false
+        var speedSamples: [Double] = []
 
         for frame in frames {
             validCount += 1
@@ -1259,6 +1260,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
             let (rpm, kmh) = Self.computeSpeed(rawRpm: sample.rawRpm, config: config)
             telemetry.motorRpm = rpm
             telemetry.speedKmh = kmh
+            speedSamples.append(kmh)
             telemetry.lastSpeedUpdatedAt = now
             telemetry.lastSpeedUpdatedUptime = uptime
 
@@ -1293,7 +1295,8 @@ public final class APTControllerDriver: ExternalControllerDriver {
             telemetryUpdated: telUpdated,
             autoParamsUpdated: false,
             protocolLabel: telUpdated ? label : nil,
-            diagnosticMessage: diagMsg
+            diagnosticMessage: diagMsg,
+            speedSamples: speedSamples
         )
     }
 

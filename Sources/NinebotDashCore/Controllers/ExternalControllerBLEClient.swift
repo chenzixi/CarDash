@@ -485,7 +485,8 @@ public final class ExternalControllerBLEClient {
                 _droppedBytes &+= UInt64(decodedResult.droppedBytes)
             }
             if decodedResult.speedUpdated, let spd = _telemetry.speedKmh {
-                updateTripMetricsLocked(speedKmh: spd, uptime: nowUptime)
+                let samples = decodedResult.speedSamples.isEmpty ? [spd] : decodedResult.speedSamples
+                updateTripMetricsLocked(speedSamples: samples, uptime: nowUptime)
             }
             if decodedResult.telemetryUpdated {
                 snapshot = _telemetry
@@ -539,15 +540,19 @@ public final class ExternalControllerBLEClient {
         }
     }
 
-    private func updateTripMetricsLocked(speedKmh: Double, uptime: TimeInterval) {
-        if speedKmh > _telemetry.tripMaxSpeedKmh {
+    private func updateTripMetricsLocked(speedSamples: [Double], uptime: TimeInterval) {
+        guard !speedSamples.isEmpty else { return }
+        for speedKmh in speedSamples where speedKmh > _telemetry.tripMaxSpeedKmh {
             _telemetry.tripMaxSpeedKmh = speedKmh
         }
         if lastTripSpeedUptime > 0 {
-            let dt = min(max(uptime - lastTripSpeedUptime, 0.0), 2.0)
-            if speedKmh >= 0.8 {
-                _telemetry.tripDistanceKm += (speedKmh / 3600.0) * dt
-                tripActiveDurationSec += dt
+            let elapsed = min(max(uptime - lastTripSpeedUptime, 0.0), 2.0)
+            let dt = elapsed / Double(speedSamples.count)
+            let activeSamples = speedSamples.filter { $0 >= 0.8 }
+            if !activeSamples.isEmpty, dt > 0 {
+                let distance = activeSamples.reduce(0.0) { $0 + ($1 / 3600.0) * dt }
+                _telemetry.tripDistanceKm += distance
+                tripActiveDurationSec += dt * Double(activeSamples.count)
                 _telemetry.tripDurationSec = tripActiveDurationSec
                 if tripActiveDurationSec >= 1.0 {
                     _telemetry.tripAvgSpeedKmh = _telemetry.tripDistanceKm / (tripActiveDurationSec / 3600.0)

@@ -7376,6 +7376,60 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(decoded.lingboBondPassword, "")
     }
 
+    func testAPTA8BatchedFramesContributeToTripMetrics() {
+        let transport = MockControllerBLETransport()
+        let clockLock = NSLock()
+        var mockClock: TimeInterval = 100.0
+        let timing = ExternalControllerBLEClient.TimingConfig(
+            staleFrameTimeoutSec: 2.0,
+            watchdogTickSec: 0.05,
+            reconnectBaseDelaySec: 0.05,
+            reconnectMaxDelaySec: 0.1
+        )
+        let client = ExternalControllerBLEClient(
+            transport: transport,
+            timing: timing,
+            uptimeProvider: { clockLock.withLock { mockClock } }
+        )
+        let cfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .aptA8,
+            deviceNameHint: "APT_A8_LE",
+            wheelCircumferenceMeters: 1.42,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0
+        )
+        client.connect(config: cfg)
+        client.syncBarrier()
+        client.syncBarrier()
+
+        let frame: (Int) -> Data = { rpm in
+            MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+                prefixBytes: [0x24, 0x01, 0x1B],
+                littleEndian: false,
+                voltageVolts: 75.0,
+                busCurrentAmps: 25.0,
+                rpm: rpm,
+                mosTempC: 35,
+                motorTempC: 45,
+                phasePeakAmps: 50.0,
+                throttleVolts: 1.2
+            )
+        }
+        transport.simulateNotification(frame(500))
+        client.syncBarrier()
+
+        // 三次实时帧被打包进同一份 BLE 通知：逐帧都应参与峰值与里程积分
+        clockLock.withLock { mockClock = 100.24 }
+        transport.simulateNotification(frame(500) + frame(1500) + frame(500))
+        client.syncBarrier()
+
+        let expectedPeak = 1500.0 * 1.42 * 60.0 / 1000.0
+        let expectedDistance = (500.0 + 1500.0 + 500.0) * 1.42 * 60.0 / 1000.0 / 3600.0 * 0.08
+        XCTAssertEqual(client.telemetry.tripMaxSpeedKmh, expectedPeak, accuracy: 0.05)
+        XCTAssertEqual(client.telemetry.tripDistanceKm, expectedDistance, accuracy: 0.0002)
+    }
+
     func testLingBoAndAPTCodexReviewRegressions() throws {
         let now = Date()
 

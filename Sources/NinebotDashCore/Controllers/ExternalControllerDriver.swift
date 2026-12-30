@@ -14,6 +14,9 @@ public struct ControllerDecodeResult: Sendable, Equatable {
     public var autoParamsUpdated: Bool
     public var protocolLabel: String?
     public var diagnosticMessage: String?
+    /// 本次 BLE 通知里解码出的逐帧速度样本（按到达顺序）。用于当次里程积分和极速统计，
+    /// 避免一包包含多帧时只按最后一帧计算而丢掉中间里程/峰值。
+    public var speedSamples: [Double]
 
     public init(
         validFrames: Int = 0,
@@ -22,7 +25,8 @@ public struct ControllerDecodeResult: Sendable, Equatable {
         telemetryUpdated: Bool = false,
         autoParamsUpdated: Bool = false,
         protocolLabel: String? = nil,
-        diagnosticMessage: String? = nil
+        diagnosticMessage: String? = nil,
+        speedSamples: [Double] = []
     ) {
         self.validFrames = validFrames
         self.droppedBytes = droppedBytes
@@ -31,6 +35,7 @@ public struct ControllerDecodeResult: Sendable, Equatable {
         self.autoParamsUpdated = autoParamsUpdated
         self.protocolLabel = protocolLabel
         self.diagnosticMessage = diagnosticMessage
+        self.speedSamples = speedSamples
     }
 }
 
