@@ -10189,9 +10189,12 @@ final class NinebotDashCoreTests: XCTestCase {
         client.setGearPollingMode(.standard)
         client.connect(credentials: NinebotBLECredentials(sn: Self.vecSN, bleKeyHex: Self.vecBLEKeyHex16), profile: .defaultTwoWheeler)
 
-        let deadline = Date().addingTimeInterval(4.5)
+        let deadline = Date().addingTimeInterval(8.0)
         while Date() < deadline {
-            if client.readStats.ok >= 18 && client.telemetry.powerWatts != nil && client.telemetry.batteryPercent != nil {
+            if client.readStats.ok >= 18
+                && client.telemetry.powerWatts != nil
+                && client.telemetry.batteryPercent != nil
+                && client.telemetry.gearRaw != nil {
                 break
             }
             Thread.sleep(forTimeInterval: 0.03)
