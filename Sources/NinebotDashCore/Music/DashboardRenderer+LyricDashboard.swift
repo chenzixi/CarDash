@@ -1004,8 +1004,21 @@ extension DashboardRenderer {
         let prevY = H * 0.192
         let nextY = H * 0.600
 
-        let safeIndex = max(0, min(state.activeLineIndex, state.lines.count - 1))
-        let progress = min(max(state.activeLineProgress, 0.0), 1.0)
+        let safeIndex: Int
+        let progress: Double
+        if let liveTime = state.resolvedPlaybackTime(), !state.lines.isEmpty {
+            let resolvedIndex = state.activeLine(at: liveTime)
+            safeIndex = max(0, min(resolvedIndex, state.lines.count - 1))
+            let lineStart = state.lines[safeIndex].time
+            let nextStart = safeIndex + 1 < state.lines.count
+                ? state.lines[safeIndex + 1].time
+                : lineStart + 5.0
+            let lineDuration = max(nextStart - lineStart, 0.5)
+            progress = min(max((liveTime - lineStart) / lineDuration, 0.0), 1.0)
+        } else {
+            safeIndex = max(0, min(state.activeLineIndex, state.lines.count - 1))
+            progress = min(max(state.activeLineProgress, 0.0), 1.0)
+        }
         let currentLine = state.lines[safeIndex]
         let nextLine = safeIndex + 1 < state.lines.count ? state.lines[safeIndex + 1] : nil
         let nextTime = nextLine?.time ?? (currentLine.time + 5.0)
@@ -1110,9 +1123,9 @@ extension DashboardRenderer {
 
     private func drawLyricLeftFooter(canvas: DashCanvas, W: Double, H: Double, fs: Double, snapshot: TelemetrySnapshot) {
         let footerY = H * 0.951
-        let labelSize = 15 * fs
-        let valueSize = 23 * fs
-        let unitSize = 13.5 * fs
+        let labelSize = 17 * fs
+        let valueSize = 25 * fs
+        let unitSize = 15.5 * fs
         let darkGlow = lc(2, 10, 30, 0.80)
         let labelColor = lc(216, 232, 255, 0.84)
         let white = lc(255, 255, 255)
@@ -1129,9 +1142,9 @@ extension DashboardRenderer {
         drawLyricText(canvas, "%", x: fx, y: footerY + 3.5 * fs, size: unitSize, weight: .semibold, color: labelColor, align: .left, glow: darkGlow)
         fx += lyricEstimatedWidth("%", fontSize: unitSize) + 9 * fs
 
-        let segW = 6.4 * fs
-        let segH = 15.5 * fs
-        let segGap = 3.0 * fs
+        let segW = 7.0 * fs
+        let segH = 17.5 * fs
+        let segGap = 3.2 * fs
         let batteryPctClamped = max(0.0, min(100.0, batteryPct))
         let filledSegs = max(0, min(10, Int((batteryPctClamped / 10.0).rounded())))
         let lowBattery = batteryPctClamped <= 20
@@ -1141,7 +1154,7 @@ extension DashboardRenderer {
             let segRect = DashRect(x: sx, y: sy, width: segW, height: segH)
             if i < filledSegs {
                 let path = DashPath()
-                path.addRoundedRect(segRect, 1.8 * fs)
+                path.addRoundedRect(segRect, 2.0 * fs)
                 canvas.save()
                 canvas.clipPath(path: path, evenOdd: false)
                 if lowBattery {
@@ -1155,7 +1168,7 @@ extension DashboardRenderer {
                 canvas.strokePath(path: path, color: lowBattery ? lc(255, 198, 160, 0.55) : lc(176, 255, 214, 0.50), lineWidth: 0.8 * fs, cap: .butt, join: .miter, dash: nil)
             } else {
                 let path = DashPath()
-                path.addRoundedRect(segRect, 1.8 * fs)
+                path.addRoundedRect(segRect, 2.0 * fs)
                 canvas.fillPath(path: path, color: lc(32, 88, 178, 0.46))
                 canvas.strokePath(path: path, color: lc(112, 172, 255, 0.30), lineWidth: 0.8 * fs, cap: .butt, join: .miter, dash: nil)
             }
@@ -1218,9 +1231,9 @@ extension DashboardRenderer {
         drawLyricText(canvas, "极速 \(Int(snapshot.maxSpeedKmh.rounded())) km/h", x: rightX, y: H * 0.645, size: 17.5 * fs, weight: .semibold, color: softWhite.withAlpha(0.92), align: .right, glow: lc(2, 10, 30, 0.72))
 
         let footerY = H * 0.951
-        let labelSize = 15 * fs
-        let valueSize = 23 * fs
-        let unitSize2 = 13.5 * fs
+        let labelSize = 17 * fs
+        let valueSize = 25 * fs
+        let unitSize2 = 15.5 * fs
         let darkGlow = lc(2, 10, 30, 0.80)
         let labelColor = lc(216, 232, 255, 0.84)
         let tripValue = String(format: "%.1f", snapshot.displayedTripDistanceKm)

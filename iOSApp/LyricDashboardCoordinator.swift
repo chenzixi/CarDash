@@ -6,6 +6,7 @@
 import AVFoundation
 import Combine
 import Foundation
+import MediaPlayer
 import SwiftUI
 import UIKit
 
@@ -102,6 +103,13 @@ final class LyricDashboardCoordinator: ObservableObject {
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var itemStatusObservation: NSKeyValueObservation?
+    private var playbackStatusObservation: NSKeyValueObservation?
+    private var playbackAnchorUptime: Double = ProcessInfo.processInfo.systemUptime
+    private var timelineRate: Double = 0
+    private var nowPlayingArtwork: UIImage?
+    private var nowPlayingArtworkURL: String?
+    private var nowPlayingArtworkTask: Task<Void, Never>?
+    private var lastNowPlayingElapsedSync: Double = -1
     private var candidateURLs: [URL] = []
     private var candidateIndex: Int = 0
     private var qrTask: Task<Void, Never>?
@@ -120,6 +128,7 @@ final class LyricDashboardCoordinator: ObservableObject {
 
     private init() {
         self.isDashboardEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        configureRemoteCommands()
         publishRendererState()
         Task { [weak self] in
             guard let self else { return }
@@ -268,6 +277,7 @@ final class LyricDashboardCoordinator: ObservableObject {
         uin = ""
         avatarURL = ""
         errorMessage = nil
+        clearNowPlayingMetadata()
         Task { await service.logout() }
         publishRendererState()
     }
@@ -521,9 +531,16 @@ final class LyricDashboardCoordinator: ObservableObject {
         lyricLines = []
         lyricStatusText = "正在获取播放地址…"
         playbackTime = 0
+        playbackAnchorUptime = ProcessInfo.processInfo.systemUptime
+        timelineRate = 0
         duration = Double(track.durationSec)
         isPlaying = false
         errorMessage = nil
+        nowPlayingArtworkTask?.cancel()
+        nowPlayingArtwork = nil
+        nowPlayingArtworkURL = track.coverURL
+        lastNowPlayingElapsedSync = -1
+        refreshNowPlayingMetadata()
         publishRendererState()
 
         loadTask = Task { [weak self] in
@@ -541,8 +558,10 @@ final class LyricDashboardCoordinator: ObservableObject {
             } catch {
                 guard self.currentTrack?.songMID == track.songMID else { return }
                 self.isPlaying = false
+                self.timelineRate = 0
                 self.lyricStatusText = "播放失败"
                 self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.refreshNowPlayingMetadata()
                 self.publishRendererState()
             }
         }
@@ -553,17 +572,25 @@ final class LyricDashboardCoordinator: ObservableObject {
             if let track = currentTrack { loadAndPlay(track) }
             return
         }
-        if player.timeControlStatus == .playing {
+        if player.timeControlStatus == .playing || isPlaying {
             player.pause()
+            let current = player.currentTime().seconds
+            if current.isFinite {
+                playbackTime = max(0, current)
+            }
+            timelineRate = 0
             isPlaying = false
         } else {
             if duration > 0, playbackTime >= duration - 0.25 {
                 player.seek(to: .zero)
                 playbackTime = 0
             }
+            playbackAnchorUptime = ProcessInfo.processInfo.systemUptime
             player.play()
+            timelineRate = player.timeControlStatus == .playing ? 1 : 0
             isPlaying = true
         }
+        refreshNowPlayingMetadata()
         publishRendererState()
     }
 
@@ -573,6 +600,9 @@ final class LyricDashboardCoordinator: ObservableObject {
         let clamped = min(max(time, 0), max(upper, 0))
         player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
         playbackTime = clamped
+        playbackAnchorUptime = ProcessInfo.processInfo.systemUptime
+        timelineRate = player.timeControlStatus == .playing ? 1 : 0
+        refreshNowPlayingMetadata()
         publishRendererState()
     }
 
@@ -606,6 +636,7 @@ final class LyricDashboardCoordinator: ObservableObject {
             timeObserver = nil
         }
         itemStatusObservation = nil
+        playbackStatusObservation = nil
         player?.pause()
 
         let url = candidateURLs[candidateIndex]
@@ -621,6 +652,12 @@ final class LyricDashboardCoordinator: ObservableObject {
         let newPlayer = AVPlayer(playerItem: item)
         newPlayer.automaticallyWaitsToMinimizeStalling = true
         player = newPlayer
+        playbackStatusObservation = newPlayer.observe(\.timeControlStatus, options: [.new]) { [weak self] observedPlayer, _ in
+            let status = observedPlayer.timeControlStatus
+            Task { @MainActor [weak self] in
+                self?.handlePlaybackStatus(status)
+            }
+        }
 
         let token = newPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
@@ -645,6 +682,8 @@ final class LyricDashboardCoordinator: ObservableObject {
                     self.playNext()
                 } else {
                     self.isPlaying = false
+                    self.timelineRate = 0
+                    self.refreshNowPlayingMetadata()
                     self.publishRendererState()
                 }
             }
@@ -658,6 +697,8 @@ final class LyricDashboardCoordinator: ObservableObject {
             // 音频会话配置失败不阻断播放，AVPlayer 仍可尝试输出。
         }
 
+        playbackAnchorUptime = ProcessInfo.processInfo.systemUptime
+        timelineRate = 0
         newPlayer.play()
         isPlaying = true
     }
@@ -669,6 +710,8 @@ final class LyricDashboardCoordinator: ObservableObject {
             return
         }
         playbackTime = 0
+        playbackAnchorUptime = ProcessInfo.processInfo.systemUptime
+        timelineRate = 0
         player.seek(to: .zero)
         player.play()
         isPlaying = true
@@ -683,6 +726,7 @@ final class LyricDashboardCoordinator: ObservableObject {
 
     private func stopPlayback() {
         itemStatusObservation = nil
+        playbackStatusObservation = nil
         if let token = timeObserver, let player {
             player.removeTimeObserver(token)
         }
@@ -694,26 +738,190 @@ final class LyricDashboardCoordinator: ObservableObject {
         player?.pause()
         player = nil
         isPlaying = false
+        timelineRate = 0
         candidateURLs = []
         candidateIndex = 0
     }
 
     private func handleTick(_ seconds: Double) {
-        guard seconds.isFinite else { return }
-        playbackTime = max(0, seconds)
+        let currentSeconds = player?.currentTime().seconds ?? seconds
+        let resolvedSeconds = currentSeconds.isFinite ? currentSeconds : seconds
+        guard resolvedSeconds.isFinite else { return }
+
+        playbackTime = max(0, resolvedSeconds)
+        var didUpdateDuration = false
         if let item = player?.currentItem {
             let itemDuration = item.duration.seconds
-            if itemDuration.isFinite, itemDuration > 0 {
+            if itemDuration.isFinite, itemDuration > 0, abs(itemDuration - duration) > 0.5 {
                 duration = itemDuration
+                didUpdateDuration = true
             }
         }
+
+        let nowUptime = ProcessInfo.processInfo.systemUptime
         if let player {
             let playing = player.timeControlStatus == .playing
-            if playing != isPlaying {
-                isPlaying = playing
+            timelineRate = playing ? 1 : 0
+            if playing {
+                isPlaying = true
+                playbackAnchorUptime = nowUptime
+            } else if player.timeControlStatus == .paused, isPlaying {
+                isPlaying = false
             }
         }
+        if didUpdateDuration || abs(playbackTime - lastNowPlayingElapsedSync) >= 5.0 {
+            lastNowPlayingElapsedSync = playbackTime
+            refreshNowPlayingMetadata()
+        }
         publishRendererState()
+    }
+
+    private func handlePlaybackStatus(_ status: AVPlayer.TimeControlStatus) {
+        if status == .playing {
+            let currentSeconds = player?.currentTime().seconds ?? playbackTime
+            if currentSeconds.isFinite {
+                playbackTime = max(0, currentSeconds)
+            }
+            playbackAnchorUptime = ProcessInfo.processInfo.systemUptime
+            timelineRate = 1
+            if !isPlaying { isPlaying = true }
+        } else if status == .paused {
+            let currentSeconds = player?.currentTime().seconds ?? playbackTime
+            if currentSeconds.isFinite {
+                playbackTime = max(0, currentSeconds)
+            }
+            timelineRate = 0
+            if isPlaying { isPlaying = false }
+        } else {
+            // waitingToPlayAtSpecifiedRate 多为 seek/缓冲瞬间：冻结歌词时钟，但保留播放 UI 态。
+            timelineRate = 0
+        }
+        refreshNowPlayingMetadata()
+        publishRendererState()
+    }
+
+    // MARK: - Lock Screen / Control Center
+
+    private func configureRemoteCommands() {
+        let commands = MPRemoteCommandCenter.shared()
+
+        commands.playCommand.isEnabled = true
+        commands.pauseCommand.isEnabled = true
+        commands.togglePlayPauseCommand.isEnabled = true
+        commands.nextTrackCommand.isEnabled = true
+        commands.previousTrackCommand.isEnabled = true
+        commands.changePlaybackPositionCommand.isEnabled = true
+
+        commands.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.handleRemotePlay() }
+            return .success
+        }
+        commands.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.handleRemotePause() }
+            return .success
+        }
+        commands.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.togglePlayPause() }
+            return .success
+        }
+        commands.nextTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.playNext() }
+            return .success
+        }
+        commands.previousTrackCommand.addTarget { [weak self] _ in
+            Task { @MainActor [weak self] in self?.playPrevious() }
+            return .success
+        }
+        commands.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let positionEvent = event as? MPChangePlaybackPositionCommandEvent else {
+                return .commandFailed
+            }
+            let position = positionEvent.positionTime
+            Task { @MainActor [weak self] in self?.seek(to: position) }
+            return .success
+        }
+    }
+
+    private func handleRemotePlay() {
+        if player == nil {
+            if let track = currentTrack {
+                loadAndPlay(track)
+            }
+        } else if !isPlaying {
+            togglePlayPause()
+        }
+    }
+
+    private func handleRemotePause() {
+        if isPlaying {
+            togglePlayPause()
+        }
+    }
+
+    private func refreshNowPlayingMetadata() {
+        guard let track = currentTrack else { return }
+
+        let safeDuration = max(duration > 0 ? duration : Double(track.durationSec), 0.1)
+        let safeElapsed = min(max(playbackTime, 0), safeDuration)
+        var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
+        info[MPMediaItemPropertyTitle] = track.name
+        info[MPMediaItemPropertyArtist] = track.artist
+        info[MPMediaItemPropertyAlbumTitle] = track.album
+        info[MPMediaItemPropertyPlaybackDuration] = safeDuration
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = safeElapsed
+        info[MPNowPlayingInfoPropertyPlaybackRate] = timelineRate > 0 ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        info[MPNowPlayingInfoPropertyMediaType] = MPNowPlayingInfoMediaType.audio.rawValue
+
+        if let image = nowPlayingArtwork, nowPlayingArtworkURL == track.coverURL {
+            let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            info[MPMediaItemPropertyArtwork] = artwork
+        }
+
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        loadNowPlayingArtworkIfNeeded(for: track)
+    }
+
+    private func clearNowPlayingMetadata() {
+        nowPlayingArtworkTask?.cancel()
+        nowPlayingArtworkTask = nil
+        nowPlayingArtwork = nil
+        nowPlayingArtworkURL = nil
+        lastNowPlayingElapsedSync = -1
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+    }
+
+    private func loadNowPlayingArtworkIfNeeded(for track: QQMusicTrack) {
+        guard let rawURL = track.coverURL,
+              let url = highResolutionArtworkURL(from: rawURL) else { return }
+        guard nowPlayingArtworkURL != rawURL || nowPlayingArtwork == nil else { return }
+
+        nowPlayingArtworkURL = rawURL
+        nowPlayingArtworkTask?.cancel()
+        nowPlayingArtworkTask = Task { [weak self] in
+            do {
+                let (data, _) = try await URLSession.shared.data(from: url)
+                guard !Task.isCancelled, let image = UIImage(data: data) else { return }
+                guard let self, self.currentTrack?.coverURL == rawURL else { return }
+                self.nowPlayingArtwork = image
+                self.refreshNowPlayingMetadata()
+            } catch {
+                // 封面加载失败不影响播放和控制中心基础信息。
+            }
+        }
+    }
+
+    private func highResolutionArtworkURL(from rawValue: String) -> URL? {
+        let upgraded = rawValue.replacingOccurrences(
+            of: #"T002R\d+x\d+M000"#,
+            with: "T002R800x800M000",
+            options: .regularExpression
+        )
+        guard var components = URLComponents(string: upgraded) else { return URL(string: rawValue) }
+        if components.scheme?.lowercased() == "http" {
+            components.scheme = "https"
+        }
+        return components.url ?? URL(string: upgraded)
     }
 
     // MARK: - Renderer snapshot
@@ -743,7 +951,10 @@ final class LyricDashboardCoordinator: ObservableObject {
             activeLineIndex: index,
             activeLineProgress: progress,
             isPlaying: isPlaying,
-            statusText: lyricStatusText
+            statusText: lyricStatusText,
+            playbackTime: playbackTime,
+            timelineAnchorUptime: playbackAnchorUptime,
+            timelineRate: timelineRate
         )
         lyricRendererStateBox.set(state)
     }

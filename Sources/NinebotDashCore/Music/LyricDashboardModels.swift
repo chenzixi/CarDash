@@ -111,6 +111,12 @@ public struct LyricDashboardState: Equatable, Sendable {
     public var activeLineProgress: Double
     public var isPlaying: Bool
     public var statusText: String
+    /// 最近一次播放器回调的音频时间；与 `timelineAnchorUptime` 配合在渲染线程做时钟插值。
+    public var playbackTime: Double?
+    /// 写入 `playbackTime` 时的 `ProcessInfo.systemUptime`，跨线程使用同一单调时钟。
+    public var timelineAnchorUptime: Double?
+    /// 播放时钟速率：正常播放为 1，暂停、seek 后缓冲或网络卡顿时为 0。
+    public var timelineRate: Double?
 
     public init(
         enabled: Bool = false,
@@ -122,7 +128,10 @@ public struct LyricDashboardState: Equatable, Sendable {
         activeLineIndex: Int = -1,
         activeLineProgress: Double = 0.0,
         isPlaying: Bool = false,
-        statusText: String = ""
+        statusText: String = "",
+        playbackTime: Double? = nil,
+        timelineAnchorUptime: Double? = nil,
+        timelineRate: Double? = nil
     ) {
         self.enabled = enabled
         self.trackTitle = trackTitle
@@ -134,6 +143,9 @@ public struct LyricDashboardState: Equatable, Sendable {
         self.activeLineProgress = activeLineProgress
         self.isPlaying = isPlaying
         self.statusText = statusText
+        self.playbackTime = playbackTime
+        self.timelineAnchorUptime = timelineAnchorUptime
+        self.timelineRate = timelineRate
     }
 
     /// 主题列表预览「音乐仪表」主题时使用的示例状态（不影响真实播放）。
@@ -184,6 +196,21 @@ public struct LyricDashboardState: Equatable, Sendable {
             }
         }
         return found
+    }
+
+    /// 渲染帧到达时估算真实播放时间，避免歌词只按 10Hz 播放器回调和掉帧后的旧快照推进。
+    /// 暂停、seek 或缓冲等待时由 App 层刷新锚点；这里对异常长的未回调间隔做上限保护。
+    public func resolvedPlaybackTime(
+        atUptime now: TimeInterval = ProcessInfo.processInfo.systemUptime
+    ) -> Double? {
+        guard let playbackTime, playbackTime.isFinite,
+              let anchor = timelineAnchorUptime, anchor.isFinite else {
+            return nil
+        }
+        let rate = timelineRate ?? (isPlaying ? 1.0 : 0.0)
+        guard rate > 0 else { return max(0, playbackTime) }
+        let elapsed = max(0, now - anchor)
+        return max(0, playbackTime + min(elapsed, 2.0) * rate)
     }
 }
 
