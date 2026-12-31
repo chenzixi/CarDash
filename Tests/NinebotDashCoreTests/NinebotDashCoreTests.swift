@@ -7480,7 +7480,8 @@ final class NinebotDashCoreTests: XCTestCase {
         // 再按一次 P 按键切回基础 D 档
         XCTAssertEqual(feed(0x03DF).displayLabel, "D")
         XCTAssertFalse(tel.aptParkLatched)
-        // 锁存 P 后车辆开始行驶自动退出 P
+        // 锁存 P 后需先松开按键，再次按下才会切回 P；随后车辆开始行驶自动退出 P
+        XCTAssertEqual(feed(0x03FF).displayLabel, "D")
         XCTAssertEqual(feed(0x03DF).displayLabel, "P")
         XCTAssertEqual(feed(0x03FF, rpm: 500).displayLabel, "D")
         XCTAssertFalse(tel.aptParkLatched)
