@@ -301,7 +301,9 @@
 		78DB1537013D590A6AA9B058 /* LiquidGlassBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A00D81B27612BAEF95E7E6 /* LiquidGlassBar.swift */; };
 		9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */; };
 		B44A00883C0BEB7DB6FA2B6B /* LyricDashboardCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D0943A1D4545DF967A2A179 /* LyricDashboardCoordinator.swift */; };
+		51246007C13BF8BD4EF27C3F /* LyricMusicRecommendView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE735A6314CB1D21B6E63F26 /* LyricMusicRecommendView.swift */; };
 		BDCDA20C2BBA157656101258 /* LyricMusicSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDB0ECC8D7DB191923232145 /* LyricMusicSettingsView.swift */; };
+		3629B4EDEB8A0139BC4BB4A9 /* MusicModuleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 22BAFD34A1DD1A5B8FE5FCCE /* MusicModuleView.swift */; };
 		E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */; };
 		F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */; };
 		BB115A9B95179F86621AE9C3 /* PhoneFullScreenDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */; };
@@ -740,7 +742,9 @@
 		13A00D81B27612BAEF95E7E6 /* LiquidGlassBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LiquidGlassBar.swift"; path = "iOSApp/LiquidGlassBar.swift"; sourceTree = "<group>"; };
 		EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocationMotionProvider.swift"; path = "iOSApp/LocationMotionProvider.swift"; sourceTree = "<group>"; };
 		1D0943A1D4545DF967A2A179 /* LyricDashboardCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricDashboardCoordinator.swift"; path = "iOSApp/LyricDashboardCoordinator.swift"; sourceTree = "<group>"; };
+		BE735A6314CB1D21B6E63F26 /* LyricMusicRecommendView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricMusicRecommendView.swift"; path = "iOSApp/LyricMusicRecommendView.swift"; sourceTree = "<group>"; };
 		DDB0ECC8D7DB191923232145 /* LyricMusicSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricMusicSettingsView.swift"; path = "iOSApp/LyricMusicSettingsView.swift"; sourceTree = "<group>"; };
+		22BAFD34A1DD1A5B8FE5FCCE /* MusicModuleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "MusicModuleView.swift"; path = "iOSApp/MusicModuleView.swift"; sourceTree = "<group>"; };
 		3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NavigationSheetView.swift"; path = "iOSApp/NavigationSheetView.swift"; sourceTree = "<group>"; };
 		5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotDashApp.swift"; path = "iOSApp/NinebotDashApp.swift"; sourceTree = "<group>"; };
 		66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhoneFullScreenDashboardView.swift"; path = "iOSApp/PhoneFullScreenDashboardView.swift"; sourceTree = "<group>"; };
@@ -1327,7 +1331,9 @@
 				13A00D81B27612BAEF95E7E6 /* LiquidGlassBar.swift */,
 				EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */,
 				1D0943A1D4545DF967A2A179 /* LyricDashboardCoordinator.swift */,
+				BE735A6314CB1D21B6E63F26 /* LyricMusicRecommendView.swift */,
 				DDB0ECC8D7DB191923232145 /* LyricMusicSettingsView.swift */,
+				22BAFD34A1DD1A5B8FE5FCCE /* MusicModuleView.swift */,
 				3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */,
 				5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */,
 				66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */,
@@ -1859,7 +1865,9 @@
 				78DB1537013D590A6AA9B058 /* LiquidGlassBar.swift in Sources */,
 				9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */,
 				B44A00883C0BEB7DB6FA2B6B /* LyricDashboardCoordinator.swift in Sources */,
+				51246007C13BF8BD4EF27C3F /* LyricMusicRecommendView.swift in Sources */,
 				BDCDA20C2BBA157656101258 /* LyricMusicSettingsView.swift in Sources */,
+				3629B4EDEB8A0139BC4BB4A9 /* MusicModuleView.swift in Sources */,
 				E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */,
 				F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */,
 				BB115A9B95179F86621AE9C3 /* PhoneFullScreenDashboardView.swift in Sources */,
@@ -1925,7 +1933,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 58;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -1954,7 +1962,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 57;
+				CURRENT_PROJECT_VERSION = 58;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

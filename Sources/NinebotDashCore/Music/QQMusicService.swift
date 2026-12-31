@@ -23,6 +23,7 @@ public actor QQMusicService {
 
     private static let chromeUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     private static let firefoxUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:80.0) Gecko/20100101 Firefox/80.0"
+    private static let mobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 QQMusic/9.0.5"
     private static let musicuURL = URL(string: "https://u.y.qq.com/cgi-bin/musicu.fcg")!
     private static let defaultsKey = "nd_qq_music_session_v1"
     private static let guidKey = "nd_qq_music_guid_v1"
@@ -60,6 +61,7 @@ public actor QQMusicService {
         cookies = [:]
         nickname = ""
         qrSessions.removeAll()
+        Self.clearSharedQQCookies()
         defaults.removeObject(forKey: Self.defaultsKey)
     }
 
@@ -91,11 +93,12 @@ public actor QQMusicService {
     /// 获取 QQ 登录二维码（图像原始字节由服务端返回，直接可解码为 UIImage）。
     public func startQRLogin() async throws -> QQMusicQRLogin {
         var jar: [String: String] = [:]
+        Self.clearSharedQQCookies()
 
         // 预热 xlogin 页面，获取 pt_login_sig 等必要 Cookie。
         if let preURL = URL(string: "https://xui.ptlogin2.qq.com/cgi-bin/xlogin?appid=716027609&daid=383&style=33&login_text=%E7%99%BB%E5%BD%95&hide_title_bar=1&hide_border=1&target=self&s_url=https%3A%2F%2Fgraph.qq.com%2Foauth2.0%2Flogin_jump&pt_3rd_aid=100497308&theme=2&verify_theme=") {
             let req = makeRequest(url: preURL, method: "GET", headers: ["Referer": "https://xui.ptlogin2.qq.com/"], jar: jar)
-            if let result = try? await perform(req, jar: jar, followRedirects: true) {
+            if let result = try? await perform(req, jar: jar, followRedirects: true, captureSharedCookies: true) {
                 jar = result.cookies
             }
         }
@@ -111,7 +114,7 @@ public actor QQMusicService {
             headers: ["Referer": "https://xui.ptlogin2.qq.com/"],
             jar: jar
         )
-        let qrResult = try await perform(qrReq, jar: jar, followRedirects: true)
+        let qrResult = try await perform(qrReq, jar: jar, followRedirects: true, captureSharedCookies: true)
         jar = qrResult.cookies
         let imageData = qrResult.data
         let qrResponse = qrResult.response
@@ -173,7 +176,7 @@ public actor QQMusicService {
         )
 
         do {
-            let pollResult = try await perform(req, jar: session.cookies, followRedirects: true)
+            let pollResult = try await perform(req, jar: session.cookies, followRedirects: true, captureSharedCookies: true)
             session.cookies = pollResult.cookies
             let data = pollResult.data
             let response = pollResult.response
@@ -233,7 +236,7 @@ public actor QQMusicService {
     private func completeQQOAuth(session: QRSession, redirectURL: String) async throws -> QRSession {
         var session = session
         var current = redirectURL
-        for _ in 0..<6 {
+        for _ in 0..<10 {
             guard let url = URL(string: current), let host = url.host else {
                 throw QQMusicError.server("QQ 登录跳转地址无效，请重新扫码")
             }
@@ -246,7 +249,7 @@ public actor QQMusicService {
                 headers: ["Referer": "https://xui.ptlogin2.qq.com/"],
                 jar: session.cookies
             )
-            let pageResult = try await perform(req, jar: session.cookies, followRedirects: false)
+            let pageResult = try await perform(req, jar: session.cookies, followRedirects: false, captureSharedCookies: true)
             session.cookies = pageResult.cookies
             let response = pageResult.response
             if response.statusCode >= 400 {
@@ -260,8 +263,10 @@ public actor QQMusicService {
             current = next.absoluteString
         }
 
+        Self.mergeSharedCookies(into: &session.cookies)
         guard let graphKey = session.cookies["p_skey"] ?? session.cookies["skey"], !graphKey.isEmpty else {
-            throw QQMusicError.server("QQ 扫码已确认，但未取得授权会话，请重新扫码")
+            let names = session.cookies.keys.sorted().joined(separator: ",")
+            throw QQMusicError.server("QQ 扫码已确认，但未取得授权会话，请重新扫码（Cookie: \(names)）")
         }
 
         let fields: [String: String] = [
@@ -293,21 +298,17 @@ public actor QQMusicService {
             body: body,
             jar: session.cookies
         )
-        let authResult = try await perform(authReq, jar: session.cookies, followRedirects: false)
+        let authResult = try await perform(authReq, jar: session.cookies, followRedirects: false, captureSharedCookies: true)
         session.cookies = authResult.cookies
         let authResponse = authResult.response
         let resolvedLocation = authResponse.value(forHTTPHeaderField: "Location")
             .flatMap { URL(string: $0, relativeTo: authURL)?.absoluteURL }
-        let code: String? = {
-            guard let resolvedLocation,
-                  let items = URLComponents(url: resolvedLocation, resolvingAgainstBaseURL: false)?.queryItems else {
-                return nil
-            }
-            return items.first(where: { $0.name == "code" })?.value
-        }()
-        guard (300..<400).contains(authResponse.statusCode),
-              let code,
-              !code.isEmpty else {
+        func codeFromURL(_ url: URL) -> String? {
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                .queryItems?.first(where: { $0.name == "code" })?.value
+        }
+        let code = resolvedLocation.flatMap(codeFromURL) ?? authResponse.url.flatMap(codeFromURL)
+        guard let code, !code.isEmpty else {
             throw QQMusicError.server("QQ 授权未返回凭证，请重新扫码")
         }
         return try await exchangeQQCode(session: session, code: code)
@@ -339,7 +340,7 @@ public actor QQMusicService {
             body: body,
             jar: session.cookies
         )
-        let loginResult = try await perform(req, jar: session.cookies, followRedirects: true)
+        let loginResult = try await perform(req, jar: session.cookies, followRedirects: true, captureSharedCookies: true)
         session.cookies = loginResult.cookies
         let data = loginResult.data
         let response = loginResult.response
@@ -426,33 +427,214 @@ public actor QQMusicService {
               let list = songObj["list"] as? [[String: Any]] else {
             return []
         }
-        return list.compactMap { item -> QQMusicTrack? in
-            let songMID = Self.stringValue(item["songmid"]) ?? ""
-            guard !songMID.isEmpty else { return nil }
-            let songID = Self.int64Value(item["songid"]) ?? 0
-            let name = Self.stringValue(item["songname"]) ?? "未知歌曲"
-            let album = Self.stringValue(item["albumname"]) ?? ""
-            let albumMID = Self.stringValue(item["albummid"])
-            let mediaMID = Self.stringValue(item["media_mid"])
-            let duration = Int(Self.int64Value(item["interval"]) ?? 0)
-            let singers = (item["singer"] as? [[String: Any]])?.compactMap { Self.stringValue($0["name"]) } ?? []
-            let artist = singers.isEmpty ? "未知歌手" : singers.joined(separator: " / ")
-            let cover: String? = {
-                guard let mid = albumMID, !mid.isEmpty else { return nil }
-                return "https://y.gtimg.cn/music/photo_new/T002R300x300M000\(mid).jpg"
-            }()
-            return QQMusicTrack(
-                songID: songID,
-                songMID: songMID,
-                name: Self.decodeHTMLEntities(name),
-                artist: Self.decodeHTMLEntities(artist),
-                album: Self.decodeHTMLEntities(album),
-                albumMID: albumMID,
-                mediaMID: mediaMID,
-                durationSec: duration,
-                coverURL: cover
-            )
+        return list.compactMap { Self.mapTrack($0) }
+    }
+
+    // MARK: - Recommendations
+
+    /// 获取 QQ 音乐歌曲推荐：综合推荐混合热歌/新歌/飙升榜，榜单分类直接读取对应榜单。
+    public func fetchRecommendedSongs(category: QQMusicRecommendCategory, limit: Int = 30) async throws -> [QQMusicTrack] {
+        let maxCount = max(1, min(limit, 60))
+        if let topID = category.topListID {
+            return try await fetchTopListSongs(topID: topID, limit: maxCount)
         }
+
+        let perList = max(8, (maxCount + 2) / 3)
+        var lists: [[QQMusicTrack]] = []
+        var lastError: Error?
+        for topID in [26, 27, 62] {
+            do {
+                lists.append(try await fetchTopListSongs(topID: topID, limit: perList))
+            } catch {
+                lastError = error
+            }
+        }
+        guard !lists.isEmpty else {
+            throw lastError ?? QQMusicError.invalidResponse("QQ 音乐推荐数据异常")
+        }
+
+        var seen = Set<String>()
+        var output: [QQMusicTrack] = []
+        var index = 0
+        while output.count < maxCount {
+            var addedAny = false
+            for list in lists where index < list.count {
+                let track = list[index]
+                if seen.insert(track.songMID).inserted {
+                    output.append(track)
+                    addedAny = true
+                    if output.count >= maxCount { break }
+                }
+            }
+            if !addedAny && lists.allSatisfy({ index >= $0.count }) { break }
+            index += 1
+        }
+        guard !output.isEmpty else {
+            throw QQMusicError.invalidResponse("QQ 音乐推荐暂无歌曲")
+        }
+        return output
+    }
+
+    /// 获取 QQ 音乐推荐歌单（公开接口，不依赖个人收藏设备凭证）。
+    public func fetchRecommendedPlaylists(limit: Int = 12) async throws -> [QQMusicPlaylist] {
+        let size = max(1, min(limit, 30))
+        let payload: [String: Any] = [
+            "comm": [
+                "ct": 24,
+                "cv": 0,
+                "uin": 0,
+                "g_tk": 5381,
+                "platform": "yqq"
+            ],
+            "req_1": [
+                "module": "music.playlist.PlaylistSquare",
+                "method": "GetRecommendFeed",
+                "param": ["From": 0, "Size": size]
+            ]
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let req = makeRequest(
+            url: Self.musicuURL,
+            method: "POST",
+            headers: [
+                "Content-Type": "application/json",
+                "User-Agent": Self.mobileUA,
+                "Referer": "https://y.qq.com/"
+            ],
+            body: body,
+            jar: cookies
+        )
+        let result = try await perform(req, jar: cookies, followRedirects: true)
+        guard result.response.statusCode == 200, let json = Self.parseJSONObject(result.data) else {
+            throw QQMusicError.invalidResponse("QQ 音乐推荐歌单响应异常")
+        }
+        let block = json["req_1"] as? [String: Any]
+        if let code = Self.intValue(block?["code"]), code != 0 {
+            throw QQMusicError.server("QQ 音乐推荐歌单请求失败（\(code)）")
+        }
+        guard let data = block?["data"] as? [String: Any],
+              let list = data["List"] as? [[String: Any]] else {
+            return []
+        }
+        var playlists: [QQMusicPlaylist] = []
+        var seen = Set<String>()
+        for entry in list {
+            let playlistObject = entry["Playlist"] as? [String: Any] ?? entry
+            let basic = playlistObject["basic"] as? [String: Any] ?? playlistObject
+            guard let id = Self.optionalString(basic["tid"]) ?? Self.optionalString(basic["dissid"]) ?? Self.optionalString(basic["id"]),
+                  !id.isEmpty,
+                  !seen.contains(id) else { continue }
+            let title = Self.optionalString(basic["title"]) ?? Self.optionalString(basic["dissname"]) ?? "推荐歌单"
+            let creatorObject = basic["creator"] as? [String: Any]
+            let creator = Self.optionalString(creatorObject?["nick"]) ?? Self.optionalString(basic["nickname"]) ?? ""
+            let coverObject = basic["cover"] as? [String: Any]
+            let cover = Self.optionalString(coverObject?["medium_url"])
+                ?? Self.optionalString(coverObject?["big_url"])
+                ?? Self.optionalString(coverObject?["small_url"])
+                ?? Self.optionalString(coverObject?["default_url"])
+                ?? Self.optionalString(basic["cover"])
+            let playCount = Self.int64Value(basic["play_cnt"]) ?? Self.int64Value(basic["listennum"]) ?? 0
+            let trackCount = Int(Self.int64Value(basic["song_cnt"]) ?? Self.int64Value(basic["songnum"]) ?? 0)
+            seen.insert(id)
+            playlists.append(QQMusicPlaylist(
+                id: id,
+                title: Self.decodeHTMLEntities(title),
+                coverURL: cover,
+                creator: Self.decodeHTMLEntities(creator),
+                playCount: playCount,
+                trackCount: trackCount
+            ))
+            if playlists.count >= size { break }
+        }
+        return playlists
+    }
+
+    /// 读取公开歌单内的歌曲列表。
+    public func fetchPlaylistTracks(id: String, limit: Int = 120) async throws -> [QQMusicTrack] {
+        let cleanID = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty else { return [] }
+        let loginUin = hasUsableAccount ? uin : "0"
+        var components = URLComponents(string: "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg")
+        components?.queryItems = [
+            URLQueryItem(name: "type", value: "1"),
+            URLQueryItem(name: "json", value: "1"),
+            URLQueryItem(name: "utf8", value: "1"),
+            URLQueryItem(name: "onlysong", value: "0"),
+            URLQueryItem(name: "new_format", value: "1"),
+            URLQueryItem(name: "disstid", value: cleanID),
+            URLQueryItem(name: "loginUin", value: loginUin),
+            URLQueryItem(name: "hostUin", value: "0"),
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "inCharset", value: "utf8"),
+            URLQueryItem(name: "outCharset", value: "utf-8"),
+            URLQueryItem(name: "notice", value: "0"),
+            URLQueryItem(name: "platform", value: "yqq.json"),
+            URLQueryItem(name: "needNewCode", value: "0")
+        ]
+        guard let url = components?.url else {
+            throw QQMusicError.invalidResponse("歌单地址无效")
+        }
+        let jar = cookies
+        let req = makeRequest(
+            url: url,
+            method: "GET",
+            headers: ["Referer": "https://y.qq.com/n/yqq/playlist"],
+            jar: jar
+        )
+        let result = try await perform(req, jar: jar, followRedirects: true)
+        guard result.response.statusCode == 200, let json = Self.parseJSONObject(result.data) else {
+            throw QQMusicError.invalidResponse("QQ 音乐歌单响应异常")
+        }
+        guard let cdlist = json["cdlist"] as? [[String: Any]],
+              let detail = cdlist.first,
+              let songList = detail["songlist"] as? [[String: Any]] else {
+            throw QQMusicError.invalidResponse("QQ 音乐歌单暂无歌曲")
+        }
+        var tracks: [QQMusicTrack] = []
+        var seen = Set<String>()
+        for item in songList {
+            let raw = (item["track_info"] as? [String: Any]) ?? item
+            guard let track = Self.mapTrack(raw), !seen.contains(track.songMID) else { continue }
+            seen.insert(track.songMID)
+            tracks.append(track)
+            if tracks.count >= max(1, limit) { break }
+        }
+        guard !tracks.isEmpty else {
+            throw QQMusicError.invalidResponse("QQ 音乐歌单暂无歌曲")
+        }
+        return tracks
+    }
+
+    private func fetchTopListSongs(topID: Int, limit: Int) async throws -> [QQMusicTrack] {
+        var components = URLComponents(string: "https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg")
+        components?.queryItems = [
+            URLQueryItem(name: "format", value: "json"),
+            URLQueryItem(name: "page", value: "detail"),
+            URLQueryItem(name: "type", value: "top"),
+            URLQueryItem(name: "topid", value: String(topID)),
+            URLQueryItem(name: "song_begin", value: "0"),
+            URLQueryItem(name: "song_num", value: String(max(1, limit)))
+        ]
+        guard let url = components?.url else {
+            throw QQMusicError.invalidResponse("QQ 音乐榜单地址无效")
+        }
+        let jar = cookies
+        let req = makeRequest(
+            url: url,
+            method: "GET",
+            headers: ["Referer": "https://y.qq.com/"],
+            jar: jar
+        )
+        let result = try await perform(req, jar: jar, followRedirects: true)
+        guard result.response.statusCode == 200, let json = Self.parseJSONObject(result.data) else {
+            throw QQMusicError.invalidResponse("QQ 音乐榜单响应异常")
+        }
+        let list = json["songlist"] as? [[String: Any]] ?? []
+        let tracks = list.compactMap { Self.mapTrack($0) }
+        guard !tracks.isEmpty else {
+            throw QQMusicError.invalidResponse("QQ 音乐榜单暂无歌曲")
+        }
+        return tracks
     }
 
     // MARK: - Lyrics
@@ -714,11 +896,27 @@ public actor QQMusicService {
     private func perform(
         _ request: URLRequest,
         jar: [String: String],
-        followRedirects: Bool
+        followRedirects: Bool,
+        captureSharedCookies: Bool = false
     ) async throws -> (data: Data, response: HTTPURLResponse, cookies: [String: String]) {
         let data: Data
         let response: URLResponse
-        if followRedirects {
+        if captureSharedCookies {
+            let config = URLSessionConfiguration.ephemeral
+            config.httpShouldSetCookies = true
+            config.httpCookieStorage = HTTPCookieStorage.shared
+            config.httpCookieAcceptPolicy = .always
+            config.timeoutIntervalForRequest = 20
+            config.timeoutIntervalForResource = 25
+            let session: URLSession
+            if followRedirects {
+                session = URLSession(configuration: config)
+            } else {
+                session = URLSession(configuration: config, delegate: NoRedirectDelegate(), delegateQueue: nil)
+            }
+            defer { session.finishTasksAndInvalidate() }
+            (data, response) = try await session.data(for: request)
+        } else if followRedirects {
             (data, response) = try await plainSession.data(for: request)
         } else {
             let delegate = NoRedirectDelegate()
@@ -737,6 +935,9 @@ public actor QQMusicService {
         }
         var merged = jar
         Self.mergeSetCookies(from: http, into: &merged)
+        if captureSharedCookies {
+            Self.mergeSharedCookies(into: &merged)
+        }
         return (data, http, merged)
     }
 
@@ -766,8 +967,16 @@ public actor QQMusicService {
         if let url = response.url {
             var fields: [String: String] = [:]
             for (rawKey, rawValue) in response.allHeaderFields {
-                let key = String(describing: rawKey)
-                let value = String(describing: rawValue)
+                let rawName = String(describing: rawKey)
+                let key = rawName.lowercased() == "set-cookie" ? "Set-Cookie" : rawName
+                let value: String
+                if let string = rawValue as? String {
+                    value = string
+                } else if let array = rawValue as? [Any] {
+                    value = array.map { String(describing: $0) }.joined(separator: "\n")
+                } else {
+                    value = String(describing: rawValue)
+                }
                 if let existing = fields[key] {
                     fields[key] = existing + "\n" + value
                 } else {
@@ -779,20 +988,125 @@ public actor QQMusicService {
             }
         }
         for (rawKey, rawValue) in response.allHeaderFields {
-            guard String(describing: rawKey).lowercased() == "set-cookie", let value = rawValue as? String else { continue }
-            let split = value.replacingOccurrences(
-                of: ",(?=\\s*[A-Za-z0-9_\\-]+=)",
-                with: "\n",
-                options: .regularExpression
-            )
-            for piece in split.components(separatedBy: "\n") {
-                let first = piece.split(separator: ";", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? ""
-                guard let eq = first.firstIndex(of: "=") else { continue }
+            guard String(describing: rawKey).lowercased() == "set-cookie" else { continue }
+            let pieces: [String]
+            if let value = rawValue as? String {
+                pieces = value.replacingOccurrences(
+                    of: ",(?=\\s*[A-Za-z0-9_\\-]+=)",
+                    with: "\n",
+                    options: .regularExpression
+                ).components(separatedBy: "\n")
+            } else if let values = rawValue as? [Any] {
+                pieces = values.flatMap { value -> [String] in
+                    String(describing: value).replacingOccurrences(
+                        of: ",(?=\\s*[A-Za-z0-9_\\-]+=)",
+                        with: "\n",
+                        options: .regularExpression
+                    ).components(separatedBy: "\n")
+                }
+            } else {
+                pieces = String(describing: rawValue).components(separatedBy: "\n")
+            }
+            for piece in pieces {
+                let parts = piece.split(separator: ";", omittingEmptySubsequences: true).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                guard let first = parts.first, let eq = first.firstIndex(of: "=") else { continue }
                 let name = first[..<eq].trimmingCharacters(in: .whitespacesAndNewlines)
                 let val = first[first.index(after: eq)...].trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { jar[name] = val }
+                guard !name.isEmpty else { continue }
+                let attributes = parts.dropFirst().joined(separator: ";").lowercased()
+                // 扁平 Cookie 字典不区分域名：忽略删除指令，避免 qq.com 的过期 p_skey 覆盖 graph.qq.com 的有效 p_skey。
+                let isDeletion = val.isEmpty
+                    || attributes.contains("max-age=0")
+                    || attributes.contains("expires=thu, 01 jan 1970")
+                    || attributes.contains("expires=fri, 01 jan 1970")
+                if isDeletion { continue }
+                jar[name] = val
             }
         }
+    }
+
+    private static func isQQHost(_ host: String) -> Bool {
+        let value = host.lowercased()
+        return value == "qq.com" || value.hasSuffix(".qq.com")
+    }
+
+    private static func clearSharedQQCookies() {
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] where cookie.domain.lowercased().contains("qq.com") {
+            HTTPCookieStorage.shared.deleteCookie(cookie)
+        }
+    }
+
+    private static func mergeSharedCookies(into jar: inout [String: String]) {
+        for cookie in HTTPCookieStorage.shared.cookies ?? [] {
+            var domain = cookie.domain.lowercased()
+            if domain.hasPrefix(".") { domain.removeFirst() }
+            guard isQQHost(domain) else { continue }
+            if !cookie.name.isEmpty && !cookie.value.isEmpty {
+                jar[cookie.name] = cookie.value
+            }
+        }
+    }
+
+    private static func unwrapSongItem(_ item: [String: Any]) -> [String: Any] {
+        if item["songmid"] != nil || item["mid"] != nil || item["songname"] != nil || item["name"] != nil {
+            return item
+        }
+        for key in ["songInfo", "songinfo", "track_info", "trackInfo", "data", "song"] {
+            if let nested = item[key] as? [String: Any] {
+                let unwrapped = unwrapSongItem(nested)
+                if unwrapped["songmid"] != nil || unwrapped["mid"] != nil || unwrapped["songname"] != nil || unwrapped["name"] != nil {
+                    return unwrapped
+                }
+            }
+        }
+        return item
+    }
+
+    private static func optionalString(_ value: Any?) -> String? {
+        guard let string = stringValue(value)?.trimmingCharacters(in: .whitespacesAndNewlines), !string.isEmpty else {
+            return nil
+        }
+        return string
+    }
+
+    private static func mapTrack(_ rawItem: [String: Any]) -> QQMusicTrack? {
+        let item = unwrapSongItem(rawItem)
+        guard let songMID = optionalString(item["songmid"]) ?? optionalString(item["mid"]), !songMID.isEmpty else {
+            return nil
+        }
+        let songID = int64Value(item["songid"]) ?? int64Value(item["id"]) ?? 0
+        let name = optionalString(item["songname"]) ?? optionalString(item["name"]) ?? optionalString(item["title"]) ?? "未知歌曲"
+        let albumObject = item["album"] as? [String: Any]
+        let album = optionalString(item["albumname"]) ?? optionalString(albumObject?["name"]) ?? optionalString(item["albumName"]) ?? ""
+        let albumMID = optionalString(item["albummid"]) ?? optionalString(albumObject?["mid"]) ?? optionalString(item["albumMID"])
+        let fileObject = item["file"] as? [String: Any]
+        let mediaMID = optionalString(item["media_mid"])
+            ?? optionalString(item["strMediaMid"])
+            ?? optionalString(item["mediaMid"])
+            ?? optionalString(fileObject?["media_mid"])
+        let duration = Int(int64Value(item["interval"]) ?? int64Value(item["duration"]) ?? 0)
+
+        let singerObjects = (item["singer"] as? [[String: Any]]) ?? (item["songer"] as? [[String: Any]]) ?? []
+        var singers = singerObjects.compactMap { optionalString($0["name"]) }
+        if singers.isEmpty, let singerNames = item["singer"] as? [String] {
+            singers = singerNames.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        }
+        if singers.isEmpty, let singer = optionalString(item["singer"]) {
+            singers = [singer]
+        }
+        let artist = singers.isEmpty ? "未知歌手" : singers.joined(separator: " / ")
+        let cover: String? = albumMID.map { "https://y.gtimg.cn/music/photo_new/T002R300x300M000\($0).jpg" }
+        return QQMusicTrack(
+            songID: songID,
+            songMID: songMID,
+            name: decodeHTMLEntities(name),
+            artist: decodeHTMLEntities(artist),
+            album: decodeHTMLEntities(album),
+            albumMID: albumMID,
+            mediaMID: mediaMID,
+            durationSec: duration,
+            coverURL: cover
+        )
     }
 
     private static func parseJSONObject(_ data: Data) -> [String: Any]? {

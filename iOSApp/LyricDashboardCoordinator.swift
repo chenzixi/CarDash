@@ -28,6 +28,18 @@ final class LyricDashboardCoordinator: ObservableObject {
         }
     }
     @Published var searchKeyword: String = ""
+    @Published var recommendCategory: QQMusicRecommendCategory = .forYou {
+        didSet {
+            guard oldValue != recommendCategory else { return }
+            loadRecommendations(category: recommendCategory)
+        }
+    }
+    @Published private(set) var recommendedTracks: [QQMusicTrack] = []
+    @Published private(set) var isRecommendLoading: Bool = false
+    @Published private(set) var recommendErrorMessage: String?
+    @Published private(set) var recommendedPlaylists: [QQMusicPlaylist] = []
+    @Published private(set) var isPlaylistLoading: Bool = false
+    @Published private(set) var playlistErrorMessage: String?
     @Published private(set) var isLoggedIn: Bool = false
     @Published private(set) var nickname: String = ""
     @Published private(set) var uin: String = ""
@@ -39,6 +51,8 @@ final class LyricDashboardCoordinator: ObservableObject {
     @Published private(set) var searchResults: [QQMusicTrack] = []
     @Published private(set) var isSearching: Bool = false
     @Published private(set) var currentTrack: QQMusicTrack?
+    @Published private(set) var playQueue: [QQMusicTrack] = []
+    @Published private(set) var playQueueIndex: Int = 0
     @Published private(set) var lyricLines: [LyricLine] = []
     @Published private(set) var lyricStatusText: String = ""
     @Published private(set) var isPlaying: Bool = false
@@ -56,6 +70,9 @@ final class LyricDashboardCoordinator: ObservableObject {
     private var qrTask: Task<Void, Never>?
     private var qrKey: String?
     private var loadTask: Task<Void, Never>?
+    private var recommendTask: Task<Void, Never>?
+    private var recommendCache: [QQMusicRecommendCategory: [QQMusicTrack]] = [:]
+    private var playlistTask: Task<Void, Never>?
 
     private init() {
         self.isDashboardEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
@@ -176,6 +193,8 @@ final class LyricDashboardCoordinator: ObservableObject {
         lyricLines = []
         lyricStatusText = ""
         searchResults = []
+        playQueue = []
+        playQueueIndex = 0
         playbackTime = 0
         duration = 0
         isLoggedIn = false
@@ -187,6 +206,88 @@ final class LyricDashboardCoordinator: ObservableObject {
     }
 
     // MARK: - Search & Playback
+
+    func loadRecommendationsIfNeeded() {
+        if recommendedTracks.isEmpty || recommendCache[recommendCategory] == nil {
+            loadRecommendations(category: recommendCategory)
+        }
+    }
+
+    func refreshRecommendations() {
+        loadRecommendations(category: recommendCategory, force: true)
+    }
+
+    func loadRecommendedPlaylistsIfNeeded() {
+        guard recommendedPlaylists.isEmpty, !isPlaylistLoading else { return }
+        loadRecommendedPlaylists()
+    }
+
+    func loadRecommendedPlaylists(force: Bool = false) {
+        if !force, !recommendedPlaylists.isEmpty { return }
+        playlistTask?.cancel()
+        isPlaylistLoading = true
+        playlistErrorMessage = nil
+        playlistTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let playlists = try await self.service.fetchRecommendedPlaylists(limit: 12)
+                guard !Task.isCancelled else { return }
+                self.recommendedPlaylists = playlists
+                self.isPlaylistLoading = false
+                if playlists.isEmpty {
+                    self.playlistErrorMessage = "暂时没有获取到推荐歌单"
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.recommendedPlaylists = []
+                self.playlistErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.isPlaylistLoading = false
+            }
+        }
+    }
+
+    func refreshMusicHome() {
+        loadRecommendations(category: recommendCategory, force: true)
+        loadRecommendedPlaylists(force: true)
+    }
+
+    func playlistTracks(for playlist: QQMusicPlaylist) async throws -> [QQMusicTrack] {
+        try await service.fetchPlaylistTracks(id: playlist.id, limit: 120)
+    }
+
+    func loadRecommendations(category: QQMusicRecommendCategory, force: Bool = false) {
+        if !force, let cached = recommendCache[category], !cached.isEmpty {
+            if recommendCategory == category {
+                recommendedTracks = cached
+                recommendErrorMessage = nil
+                isRecommendLoading = false
+            }
+            return
+        }
+        recommendTask?.cancel()
+        isRecommendLoading = true
+        recommendErrorMessage = nil
+        if recommendCategory == category, recommendCache[category] == nil {
+            recommendedTracks = []
+        }
+        recommendTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let tracks = try await self.service.fetchRecommendedSongs(category: category, limit: 30)
+                guard !Task.isCancelled else { return }
+                self.recommendCache[category] = tracks
+                guard self.recommendCategory == category else { return }
+                self.recommendedTracks = tracks
+                self.isRecommendLoading = false
+                self.recommendErrorMessage = nil
+            } catch {
+                guard !Task.isCancelled, self.recommendCategory == category else { return }
+                self.recommendedTracks = []
+                self.recommendErrorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.isRecommendLoading = false
+            }
+        }
+    }
 
     func searchSongs() {
         let keyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -213,7 +314,45 @@ final class LyricDashboardCoordinator: ObservableObject {
         }
     }
 
-    func play(_ track: QQMusicTrack) {
+    var canPlayNext: Bool {
+        playQueueIndex + 1 < playQueue.count
+    }
+
+    var canPlayPrevious: Bool {
+        playQueueIndex > 0
+    }
+
+    func play(_ track: QQMusicTrack, queue: [QQMusicTrack]? = nil) {
+        if let queue, !queue.isEmpty {
+            playQueue = queue
+            playQueueIndex = queue.firstIndex(where: { $0.songMID == track.songMID }) ?? 0
+        } else {
+            playQueue = [track]
+            playQueueIndex = 0
+        }
+        loadAndPlay(track)
+    }
+
+    func playNext() {
+        guard canPlayNext else { return }
+        playQueueIndex += 1
+        loadAndPlay(playQueue[playQueueIndex])
+    }
+
+    func playPrevious() {
+        if playbackTime > 3.0, currentTrack != nil {
+            seek(to: 0)
+            return
+        }
+        guard canPlayPrevious else {
+            seek(to: 0)
+            return
+        }
+        playQueueIndex -= 1
+        loadAndPlay(playQueue[playQueueIndex])
+    }
+
+    private func loadAndPlay(_ track: QQMusicTrack) {
         loadTask?.cancel()
         stopPlayback()
         currentTrack = track
@@ -249,7 +388,7 @@ final class LyricDashboardCoordinator: ObservableObject {
 
     func togglePlayPause() {
         guard let player else {
-            if let track = currentTrack { play(track) }
+            if let track = currentTrack { loadAndPlay(track) }
             return
         }
         if player.timeControlStatus == .playing {
@@ -338,8 +477,12 @@ final class LyricDashboardCoordinator: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                self.isPlaying = false
-                self.publishRendererState()
+                if self.canPlayNext {
+                    self.playNext()
+                } else {
+                    self.isPlaying = false
+                    self.publishRendererState()
+                }
             }
         }
 

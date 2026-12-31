@@ -95,11 +95,12 @@ private struct PanelWindowAppearance: UIViewRepresentable {
 
 // MARK: - Home
 
-/// 底部 Tab 三个大模块：CarDash（自绘仪表）、行程（单次骑行记录）与 CarPlay（CarWithin 投屏）。
+/// 底部 Tab 四个大模块：CarDash（自绘仪表）、行程（单次骑行记录）、音乐（独立 QQ 音乐）与 CarPlay（CarWithin 投屏）。
 /// 各模块的设置、主题、按钮都留在自己的模块里，切换 Tab 不干预任何连接。
 private enum AppTab: String, CaseIterable, Identifiable {
     case carDash
     case ride
+    case music
     case carWithin
 
     var id: String { rawValue }
@@ -108,6 +109,7 @@ private enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .carDash: return "CarDash"
         case .ride: return "行程"
+        case .music: return "音乐"
         case .carWithin: return "CarPlay"
         }
     }
@@ -116,6 +118,7 @@ private enum AppTab: String, CaseIterable, Identifiable {
         switch self {
         case .carDash: return "speedometer"
         case .ride: return "bicycle"
+        case .music: return "music.note"
         case .carWithin: return "airplayvideo"
         }
     }
@@ -153,6 +156,7 @@ struct ContentView: View {
     @State private var primaryTab: HomePrimaryTab = .dashboard
     @State private var hasVisitedThemesTab = false
     @State private var hasVisitedCastTab = false
+    @State private var hasVisitedMusicTab = false
     @Namespace private var primaryTabNamespace
     @State private var showSettings = false
     @State private var vehicleBluetoothPage: BLESettingsView.Page?
@@ -173,6 +177,9 @@ struct ContentView: View {
         guard activeTab != tab else { return }
         if tab == .carWithin {
             hasVisitedCastTab = true
+        }
+        if tab == .music {
+            hasVisitedMusicTab = true
         }
         UISelectionFeedbackGenerator().selectionChanged()
         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
@@ -428,6 +435,18 @@ struct ContentView: View {
                     Label(AppTab.ride.title, systemImage: AppTab.ride.iconName)
                 }
                 .tag(AppTab.ride)
+
+            Group {
+                if hasVisitedMusicTab {
+                    MusicModuleView()
+                } else {
+                    Color.clear
+                }
+            }
+            .tabItem {
+                Label(AppTab.music.title, systemImage: AppTab.music.iconName)
+            }
+            .tag(AppTab.music)
 
             castModule
                 .tabItem {

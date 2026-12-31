@@ -116,6 +116,19 @@ struct LyricMusicSettingsView: View {
                 }
             }
 
+            Section("发现音乐") {
+                NavigationLink {
+                    LyricMusicRecommendView()
+                } label: {
+                    lyricSettingLabel(
+                        title: "歌曲推荐",
+                        subtitle: "直接读取 QQ 音乐热歌、新歌与飙升榜，点击即播并同步歌词",
+                        icon: "sparkles",
+                        tint: DS.accent
+                    )
+                }
+            }
+
             Section("搜索并播放") {
                 HStack(spacing: 8) {
                     TextField("歌名 / 歌手", text: $music.searchKeyword)
@@ -146,7 +159,7 @@ struct LyricMusicSettingsView: View {
 
                 ForEach(music.searchResults) { track in
                     Button {
-                        music.play(track)
+                        music.play(track, queue: music.searchResults)
                     } label: {
                         HStack(alignment: .center, spacing: 10) {
                             VStack(alignment: .leading, spacing: 3) {
