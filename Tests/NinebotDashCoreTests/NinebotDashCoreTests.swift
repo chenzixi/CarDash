@@ -10503,7 +10503,7 @@ final class QQMusicLyricTests: XCTestCase {
         XCTAssertEqual(state.activeLine(at: 99.0), 2)
     }
 
-    func testLyricTimelineInterpolationAndStallFreeze() {
+    func testLyricTimelineInterpolationAndStallFreeze() throws {
         var state = LyricDashboardState(
             enabled: true,
             isPlaying: true,
@@ -10511,13 +10511,13 @@ final class QQMusicLyricTests: XCTestCase {
             timelineAnchorUptime: 100.0,
             timelineRate: 1.0
         )
-        XCTAssertEqual(state.resolvedPlaybackTime(atUptime: 100.5), 10.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(state.resolvedPlaybackTime(atUptime: 100.5)), 10.5, accuracy: 0.001)
 
         state.timelineRate = 0
-        XCTAssertEqual(state.resolvedPlaybackTime(atUptime: 101.5), 10.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(state.resolvedPlaybackTime(atUptime: 101.5)), 10.0, accuracy: 0.001)
 
         state.timelineRate = 1
-        XCTAssertEqual(state.resolvedPlaybackTime(atUptime: 110.0), 12.0, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(state.resolvedPlaybackTime(atUptime: 110.0)), 12.0, accuracy: 0.001)
     }
 }
 
