@@ -524,6 +524,20 @@ struct ContentView: View {
 
                 liveTelemetrySection
 
+                SectionHeader(title: "音乐仪表")
+                GroupCard {
+                    SwitchRow(
+                        title: "投屏显示音乐仪表",
+                        subtitle: activeLyricMusic.isDashboardEnabled
+                            ? "歌词、专辑封面与播放信息已接入投屏画面"
+                            : "开启后在投屏中显示歌词音乐界面，可在底部「音乐」中选歌",
+                        icon: "music.note.list",
+                        tint: DS.accent,
+                        accent: DS.accent,
+                        isOn: $activeLyricMusic.isDashboardEnabled
+                    )
+                }
+
                 SectionHeader(title: "车辆与导航")
                 GroupCard {
                     navigationRow

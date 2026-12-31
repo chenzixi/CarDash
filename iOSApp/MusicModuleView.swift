@@ -612,8 +612,8 @@ private struct MusicLibraryContentView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 accountCard
+                lyricSettingsSection
                 queueSection
-                moreSection
                 Color.clear.frame(height: 8)
             }
             .padding(.horizontal, 16)
@@ -712,40 +712,35 @@ private struct MusicLibraryContentView: View {
         }
     }
 
-    private var moreSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("更多")
-                .font(.headline)
-                .foregroundStyle(DS.textPrimary)
-            NavigationLink {
-                LyricMusicSettingsView()
-                    .toolbar(.visible, for: .navigationBar)
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "music.note.list")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(DS.accentText)
-                        .frame(width: 36, height: 36)
-                        .background(DS.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("歌词仪表设置")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(DS.textPrimary)
-                        Text("投屏歌词主题、QQ 扫码登录与搜索播放")
-                            .font(.caption)
-                            .foregroundStyle(DS.textSecondary)
-                            .lineLimit(2)
-                    }
-                    Spacer(minLength: 6)
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(DS.textTertiary)
+    private var lyricSettingsSection: some View {
+        NavigationLink {
+            LyricMusicSettingsView()
+                .toolbar(.visible, for: .navigationBar)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "music.note.list")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(DS.accentText)
+                    .frame(width: 36, height: 36)
+                    .background(DS.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("歌词仪表设置")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(DS.textPrimary)
+                    Text("投屏歌词主题、QQ 扫码登录与搜索播放")
+                        .font(.caption)
+                        .foregroundStyle(DS.textSecondary)
+                        .lineLimit(2)
                 }
-                .padding(14)
-                .background(DS.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                Spacer(minLength: 6)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(DS.textTertiary)
             }
-            .buttonStyle(.plain)
+            .padding(14)
+            .background(DS.surface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
+        .buttonStyle(.plain)
     }
 }
 
@@ -894,11 +889,11 @@ private struct MusicMiniPlayerBar: View {
 
     var body: some View {
         if let track = music.currentTrack {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
                 Button(action: openNowPlaying) {
-                    HStack(spacing: 10) {
-                        MusicArtworkView(urlString: track.coverURL, size: 44, cornerRadius: 10)
-                        VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 9) {
+                        MusicArtworkView(urlString: track.coverURL, size: 38, cornerRadius: 9)
+                        VStack(alignment: .leading, spacing: 1) {
                             Text(track.name)
                                 .font(.footnote.weight(.semibold))
                                 .foregroundStyle(DS.textPrimary)
@@ -921,9 +916,9 @@ private struct MusicMiniPlayerBar: View {
                     music.playPrevious()
                 } label: {
                     Image(systemName: "backward.fill")
-                        .font(.system(size: 16))
+                        .font(.system(size: 14))
                         .foregroundStyle(DS.textPrimary)
-                        .frame(width: 34, height: 40)
+                        .frame(width: 30, height: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -933,9 +928,9 @@ private struct MusicMiniPlayerBar: View {
                     music.togglePlayPause()
                 } label: {
                     Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 20))
+                        .font(.system(size: 17))
                         .foregroundStyle(DS.textPrimary)
-                        .frame(width: 38, height: 42)
+                        .frame(width: 34, height: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -945,26 +940,26 @@ private struct MusicMiniPlayerBar: View {
                     music.playNext()
                 } label: {
                     Image(systemName: "forward.fill")
-                        .font(.system(size: 16))
+                        .font(.system(size: 14))
                         .foregroundStyle(DS.textPrimary.opacity(music.canPlayNext ? 1.0 : 0.32))
-                        .frame(width: 34, height: 40)
+                        .frame(width: 30, height: 34)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!music.canPlayNext)
                 .accessibilityLabel("下一首")
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
             .adaptiveGlassSurface(
                 Capsule(style: .continuous),
                 accent: DS.accent,
                 depth: 0.95,
                 interactive: true
             )
-            .padding(.horizontal, 14)
-            .padding(.top, 6)
-            .padding(.bottom, 8)
+            .padding(.horizontal, 21)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
     }
 }
