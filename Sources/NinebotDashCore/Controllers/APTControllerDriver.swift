@@ -1273,6 +1273,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
             telemetry.rawGearByte = sample.rawGearByte
             telemetry.statusBits = sample.statusBits
             telemetry.portBits = sample.portBits
+            Self.updateAPTParkLatch(sample: sample, telemetry: &telemetry)
             telemetry.throttleVoltageVolts = sample.throttleVoltageVolts
             telemetry.brakeActive = sample.brakeActive
             telemetry.faultFlags = sample.faultBits & 0x07FF
@@ -1298,6 +1299,39 @@ public final class APTControllerDriver: ExternalControllerDriver {
             diagnosticMessage: diagMsg,
             speedSamples: speedSamples
         )
+    }
+
+    /// APT A8 的 P 档按键只在按下瞬间把 `portBits` bit5 拉低（0x03DF → 0x03FF），
+    /// 松开后控制器仍保持 P，但遥测里不再有常驻的 P 位。这里用下降沿切换 App 侧 P 锁存：
+    /// - 静止时按下 P 按键：P ↔ 基础档位切换；
+    /// - 行驶（rpm≠0）、进入 H 档或基础档位改变时自动退出 P；
+    /// - 单捏刹车不改变 P 锁存。
+    private static func updateAPTParkLatch(
+        sample: APTA8RealtimeSample,
+        telemetry: inout ExternalControllerTelemetry
+    ) {
+        guard let currentGear = sample.gear else { return }
+        let parkButtonDown = (sample.portBits & 0x0020) == 0
+        let risingPress = parkButtonDown && !telemetry.aptLastParkButtonDown
+        telemetry.aptLastParkButtonDown = parkButtonDown
+
+        let confirmedHold = ((sample.rawGearByte ?? 0) & 0xF0) == 0x30
+        let moving = sample.rawRpm != 0
+        if telemetry.aptParkLatched {
+            if moving || confirmedHold || telemetry.aptParkBaseGear != currentGear {
+                telemetry.aptParkLatched = false
+                telemetry.aptParkBaseGear = nil
+            }
+        }
+        if risingPress && !moving && !confirmedHold {
+            if telemetry.aptParkLatched {
+                telemetry.aptParkLatched = false
+                telemetry.aptParkBaseGear = nil
+            } else {
+                telemetry.aptParkLatched = true
+                telemetry.aptParkBaseGear = currentGear
+            }
+        }
     }
 
     // MARK: - Legacy / AUSI APT 32-Byte Binary Decode Path

@@ -499,6 +499,11 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
     /// 诊断用：A8 实时帧状态位 / IO 口位。
     public var statusBits: UInt16?
     public var portBits: UInt16?
+    /// APT A8 的 P 档按键（port bit5=0）是瞬时脉冲，需在 App 侧锁存，
+    /// 直到再次按键、切入 H 档/基础档位或车辆开始行驶。
+    public var aptParkLatched: Bool = false
+    public var aptParkBaseGear: Int?
+    public var aptLastParkButtonDown: Bool = false
     /// 诊断用：A8 实时帧油门电压。
     public var throttleVoltageVolts: Double?
 
@@ -544,6 +549,9 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
         rawGearByte = nil
         statusBits = nil
         portBits = nil
+        aptParkLatched = false
+        aptParkBaseGear = nil
+        aptLastParkButtonDown = false
         throttleVoltageVolts = nil
         lastSpeedUpdatedAt = nil
         lastSpeedUpdatedUptime = nil

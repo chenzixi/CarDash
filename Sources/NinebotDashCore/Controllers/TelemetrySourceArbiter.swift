@@ -79,7 +79,8 @@ public enum TelemetrySourceArbiter {
                 gear: controllerTelemetry.gear,
                 rawGearByte: controllerTelemetry.rawGearByte,
                 statusBits: controllerTelemetry.statusBits,
-                portBits: controllerTelemetry.portBits
+                portBits: controllerTelemetry.portBits,
+                parkLatched: controllerTelemetry.aptParkLatched
             )
             snap.vehicleGear = ctrlGear.hasData ? ctrlGear : VehicleGearReading()
         } else {

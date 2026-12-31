@@ -7430,6 +7430,71 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(client.telemetry.tripDistanceKm, expectedDistance, accuracy: 0.0002)
     }
 
+    func testAPTA8ParkButtonPulseLatchesUntilSecondPressOrMotion() {
+        let cfg = ExternalControllerConfig(
+            enabled: true,
+            kind: .aptA8,
+            deviceNameHint: "APT_A8_PARK",
+            wheelCircumferenceMeters: 1.42,
+            gearRatio: 1.0,
+            speedCalibrationFactor: 1.0
+        )
+        let driver = APTControllerDriver(kind: .aptA8)
+        var tel = ExternalControllerTelemetry()
+        let frame: (UInt16, UInt16, Int) -> Data = { port, status, rpm in
+            MockAPTFrameBuilder.buildA8BinaryRealtimeFrame(
+                prefixBytes: [0x24, 0x01, 0x1B],
+                littleEndian: false,
+                voltageVolts: 75.0,
+                busCurrentAmps: 10.0,
+                rpm: rpm,
+                mosTempC: 35,
+                motorTempC: 45,
+                phasePeakAmps: 30.0,
+                throttleVolts: 0.9,
+                gear: 2,
+                statusBits: status,
+                portBits: port
+            )
+        }
+        var uptime = 100.0
+        func feed(_ port: UInt16, _ status: UInt16 = 0x0003, rpm: Int = 0) -> VehicleGearReading {
+            uptime += 0.08
+            _ = driver.ingestNotification(frame(port, status, rpm), into: &tel, config: cfg, now: Date(), uptime: uptime)
+            return VehicleGearReading.fromAPTA8State(
+                gear: tel.gear,
+                rawGearByte: tel.rawGearByte,
+                statusBits: tel.statusBits,
+                portBits: tel.portBits,
+                parkLatched: tel.aptParkLatched
+            )
+        }
+
+        XCTAssertEqual(feed(0x03FF).displayLabel, "D")
+        // 按键按下瞬间 bit5=0，App 锁存 P；松开回到 0x03FF 后仍应保持 P
+        XCTAssertEqual(feed(0x03DF, 0x0002).displayLabel, "P")
+        XCTAssertTrue(tel.aptParkLatched)
+        XCTAssertEqual(feed(0x03FF).displayLabel, "P")
+        // 仅捏刹车不改变 P
+        XCTAssertEqual(feed(0x01FD, 0x0013).displayLabel, "P")
+        // 再按一次 P 按键切回基础 D 档
+        XCTAssertEqual(feed(0x03DF).displayLabel, "D")
+        XCTAssertFalse(tel.aptParkLatched)
+        // 锁存 P 后车辆开始行驶自动退出 P
+        XCTAssertEqual(feed(0x03DF).displayLabel, "P")
+        XCTAssertEqual(feed(0x03FF, rpm: 500).displayLabel, "D")
+        XCTAssertFalse(tel.aptParkLatched)
+
+        // R 档倒车静止时 gearByte 高 4 位可能同时为 0x30，port bit2=0 必须优先显示 R，不能先闪 H
+        let rAtStandstill = VehicleGearReading.fromAPTA8State(
+            gear: 2,
+            rawGearByte: 0x32,
+            statusBits: 0x0214,
+            portBits: 0x00F9
+        )
+        XCTAssertEqual(rAtStandstill.displayLabel, "R")
+    }
+
     func testLingBoAndAPTCodexReviewRegressions() throws {
         let now = Date()
 

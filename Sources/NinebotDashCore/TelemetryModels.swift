@@ -514,29 +514,32 @@ public struct VehicleGearReading: Equatable, Codable, Sendable {
     /// APT A8 的 P / H / R 档不在 gear 低 4 位里：
     /// - `gearByte` 高 4 位为 3（0x30，实测 0x32）→ H 档（自动驻车）
     /// - `portBits` bit2 为 0（实测 0x00F9 / 0x02FB，R 时 0x01FD→0x00F9）→ R 档
-    /// - `portBits` bit6 为 0（实测 0x03BF / 0x01BD）或 bit5 为 0（按键切 P 时实测 0x03DF，D 空闲 0x03FF）→ P 档
+    /// - `portBits` bit6 为 0（实测 0x03BF / 0x01BD）→ P 档；`portBits` bit5 为 0（0x03DF）是按键脉冲，
+    ///   由 `APTControllerDriver` 在 App 侧锁存后通过 `parkLatched` 传入，不能直接按单帧判定，否则只闪一下。
     /// - `statusBits` bit9（0x0200）且 R / P 端口位均未命中 → H 档（H 过渡阶段，档位高 4 位尚未置 3）
     /// 注意：`statusBits` bit4（0x0010）是刹车信号，不能当作 R 档。
-    /// 刹车日志（0x03BF/0x01BD、0x00F9/0x02FB、0x01FD）中 bit5 始终为 1，因此 bit5=0 不会把普通刹车误判为 P。
-    /// 优先级：H（高 4 位）→ R（port bit2=0）→ P（port bit6=0 或 bit5=0）→ H（bit9 过渡）→ 低 4 位档位。
+    /// 刹车日志（0x03BF/0x01BD、0x00F9/0x02FB、0x01FD）中 bit5 始终为 1，按键脉冲锁存不会被普通刹车误触发。
+    /// 优先级：R（port bit2=0）→ H（高 4 位=0x30）→ P（port bit6=0 或按键锁存）→ H（bit9 过渡）→ 低 4 位档位。
+    /// R 档倒车时 gear 高 4 位也可能同时为 0x30，必须先判 R，否则静止时会先误显示 H，行驶后才变数字。
     public static func fromAPTA8State(
         gear: Int?,
         rawGearByte: Int?,
         statusBits: UInt16?,
-        portBits: UInt16?
+        portBits: UInt16?,
+        parkLatched: Bool = false
     ) -> VehicleGearReading {
         guard let g = gear else { return VehicleGearReading() }
         let base = fromExternalControllerRaw(g)
         guard base.hasData else { return VehicleGearReading() }
         let confirmedHold = ((rawGearByte ?? 0) & 0xF0) == 0x30
         let isReverse = portBits.map { ($0 & 0x0004) == 0 } ?? false
-        let isPark = portBits.map { ($0 & 0x0040) == 0 || ($0 & 0x0020) == 0 } ?? false
+        let isPark = parkLatched || (portBits.map { ($0 & 0x0040) == 0 } ?? false)
         let isHoldTransition = ((statusBits ?? 0) & 0x0200) != 0
         let override: String?
-        if confirmedHold {
-            override = "H"
-        } else if isReverse {
+        if isReverse {
             override = "R"
+        } else if confirmedHold {
+            override = "H"
         } else if isPark {
             override = "P"
         } else if isHoldTransition {
