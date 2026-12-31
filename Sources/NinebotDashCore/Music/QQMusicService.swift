@@ -52,7 +52,7 @@ public actor QQMusicService {
     // MARK: - Session
 
     public func sessionSummary() -> QQMusicSessionSummary {
-        let loggedIn = hasUsableAccount() && !loginKey.isEmpty
+        let loggedIn = hasUsableAccount && !loginKey.isEmpty
         return QQMusicSessionSummary(isLoggedIn: loggedIn, nickname: nickname, uin: uin)
     }
 
@@ -543,7 +543,7 @@ public actor QQMusicService {
 
     /// 返回可尝试的音频地址候选列表（优先 320k MP3，回退 128k MP3）。
     public func playURLs(for track: QQMusicTrack) async throws -> [URL] {
-        guard hasUsableAccount() && !loginKey.isEmpty else {
+        guard hasUsableAccount && !loginKey.isEmpty else {
             throw QQMusicError.notLoggedIn
         }
         let uid = uin

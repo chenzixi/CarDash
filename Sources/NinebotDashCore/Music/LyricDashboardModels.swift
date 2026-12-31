@@ -85,13 +85,13 @@ public enum QQLyricParser {
         let parts = tag.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
         guard parts.count == 2, let minutes = Double(parts[0]) else { return nil }
         let secPart = String(parts[1])
-        let secPieces = secPart.split(whereSeparator: { $0 == "." || $0 == ":" }, maxSplits: 1, omittingEmptySubsequences: false)
+        let secPieces = secPart.split(maxSplits: 1, omittingEmptySubsequences: false) { $0 == "." || $0 == ":" }
         guard let seconds = Double(secPieces[0]) else { return nil }
-        var fraction = 0.0
+        var fraction: Double = 0.0
         if secPieces.count == 2 {
             let fracText = String(secPieces[1])
             guard let fracValue = Double(fracText) else { return nil }
-            let scale = pow(10.0, Double(fracText.count))
+            let scale: Double = pow(10.0, Double(fracText.count))
             fraction = fracValue / scale
         }
         return minutes * 60.0 + seconds + fraction
