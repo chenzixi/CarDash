@@ -82,6 +82,13 @@ public final class DashboardRenderer {
         cache.totalCostLimit = 48 * 1024 * 1024
         return cache
     }()
+    /// 歌词背景中的极光/星点属于慢速动画，用独立的小容量低分辨率帧缓存，避免淘汰唱臂、唱片等静态层。
+    private let lyricAmbientLayers: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 4
+        cache.totalCostLimit = 16 * 1024 * 1024
+        return cache
+    }()
     private let lyricArtworkCache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
         cache.countLimit = 64
@@ -306,9 +313,11 @@ public final class DashboardRenderer {
         pixelHeight: Int,
         scaleX: Double,
         scaleY: Double,
+        cache: NSCache<NSString, CGImage>? = nil,
         draw: (DashCanvas) -> Void
     ) -> CGImage? {
-        if let cached = lyricGeneratedLayers.object(forKey: name as NSString) {
+        let targetCache = cache ?? lyricGeneratedLayers
+        if let cached = targetCache.object(forKey: name as NSString) {
             return cached
         }
         guard pixelWidth > 0, pixelHeight > 0, scaleX > 0, scaleY > 0 else { return nil }
@@ -346,8 +355,30 @@ public final class DashboardRenderer {
         draw(canvas)
         guard let image = ctx.makeImage() else { return nil }
         let cost = max(1, image.bytesPerRow * image.height)
-        lyricGeneratedLayers.setObject(image, forKey: name as NSString, cost: cost)
+        targetCache.setObject(image, forKey: name as NSString, cost: cost)
         return image
+    }
+
+    /// 歌词慢速环境动画层使用独立缓存；调用方仍传入逻辑坐标，栅格分辨率可低于主缓冲。
+    func renderLyricAmbientLayer(
+        named name: String,
+        screen: DashScreenProfile,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        scaleX: Double,
+        scaleY: Double,
+        draw: (DashCanvas) -> Void
+    ) -> CGImage? {
+        renderLyricGeneratedLayer(
+            named: name,
+            screen: screen,
+            pixelWidth: pixelWidth,
+            pixelHeight: pixelHeight,
+            scaleX: scaleX,
+            scaleY: scaleY,
+            cache: lyricAmbientLayers,
+            draw: draw
+        )
     }
 
     static let lyricArtworkDrawPrefix = "__lyric_album__/"
@@ -440,6 +471,7 @@ public final class DashboardRenderer {
             scaledImageCacheBytes = 0
         }
         lyricGeneratedLayers.removeAllObjects()
+        lyricAmbientLayers.removeAllObjects()
         lyricArtworkCache.removeAllObjects()
         lyricArtworkLock.withLock {
             lyricArtworkTasks.values.forEach { $0.cancel() }
@@ -1400,6 +1432,9 @@ public final class DashboardRenderer {
         }
         if let generated = lyricGeneratedLayers.object(forKey: name as NSString) {
             return generated
+        }
+        if let ambient = lyricAmbientLayers.object(forKey: name as NSString) {
+            return ambient
         }
         if name.hasPrefix(Self.lyricArtworkDrawPrefix) {
             let rawURL = String(name.dropFirst(Self.lyricArtworkDrawPrefix.count))
