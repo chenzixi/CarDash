@@ -480,7 +480,7 @@ private func drawHyperReactor(
     )
 
     // Chrome gradient Hero Speed
-    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let speedText = dashboardSpeedText(s)
     let baseDigitPt = strLen(speedText) >= 3 ? 88.0 : 110.0
     let digitSz = dMax(mSp(m, 40.0), baseDigitPt * rs)
     let glowCol = hyperSpeedColor(frac, pal: hp)

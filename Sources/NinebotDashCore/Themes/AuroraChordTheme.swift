@@ -382,8 +382,7 @@ private func drawAuroraMinimalHero(
     )
 
     // 2. Spacious Sculptural Hero Speed (zero side clutter)
-    let speedVal = iMax(0, roundInt(s.speedKmh))
-    let speedText = "\(speedVal)"
+    let speedText = dashboardSpeedText(s)
     let isThreeDigit = strLen(speedText) >= 3
     let baseSpeedPt = isThreeDigit ? 120.0 : 154.0
     let speedPt = dMin(

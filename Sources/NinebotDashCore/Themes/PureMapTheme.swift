@@ -831,8 +831,7 @@ private func drawPureMapSpeedAndHeader(
     )
 
     // 2. Permanent Upper-Left Hero Speed ("左边本来放车速的地方显示速度")
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let speedStr = "\(speedInt)"
+    let speedStr = dashboardSpeedText(s)
     let isThreeDigit = strLen(speedStr) >= 3
     let baseHeroPt = isThreeDigit ? 88.0 : 112.0
     let maxByWidth = hud.width / (isThreeDigit ? 2.28 : 1.56)

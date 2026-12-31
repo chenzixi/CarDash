@@ -318,7 +318,7 @@ private func drawPinkWormholeSpeedCore(
         }
     }
     // 大号速度数字
-    let speedNum = "\(iMax(0, roundInt(s.speedKmh)))"
+    let speedNum = dashboardSpeedText(s)
     let basePt = strLen(speedNum) >= 3 ? 94.0 : 122.0
     let digitSz = dMax(mSp(m, 40.0), basePt * rs)
     let bottomTint = fx.redlineGlow > 0.20

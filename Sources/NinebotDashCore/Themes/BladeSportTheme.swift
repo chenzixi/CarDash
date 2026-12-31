@@ -266,13 +266,14 @@ private func drawBladeDynamicUpperCockpit(
     )
 
     // Slanted Hero Speed + Shared Power/G Readout inside `hero`
-    let v = iMax(0, roundInt(s.speedKmh))
-    let speedFontPt = dLerp(v >= 100 ? 136.0 : 154.0, v >= 100 ? 106.0 : 122.0, ease)
+    let speedText = dashboardSpeedText(s)
+    let isThreeDigitSpeed = strLen(speedText) >= 3
+    let speedFontPt = dLerp(isThreeDigitSpeed ? 136.0 : 154.0, isThreeDigitSpeed ? 106.0 : 122.0, ease)
     let speedSz = mSp(m, speedFontPt)
     let speedRightX = hero.minX + hero.width * dLerp(0.57, 0.54, ease)
     let speedY = hero.minY + hero.height * 0.58
 
-    bladeText(canvas, "\(v)", speedRightX, speedY, speedSz, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.16)
+    bladeText(canvas, speedText, speedRightX, speedY, speedSz, DashFontWeight.heavy, BLADE_WHITE, DashTextAlign.right, 0.16)
     bladeText(canvas, "km/h", speedRightX + mWx(m, dLerp(28.0, 14.0, ease)), speedY - speedSz * 0.27, mSp(m, dLerp(18.0, 14.5, ease)), DashFontWeight.semibold, BLADE_GREY, DashTextAlign.left, 0.16)
 
     // Power (W) <-> Longitudinal G Readout + Peak positioned cleanly on the right side of `hero`

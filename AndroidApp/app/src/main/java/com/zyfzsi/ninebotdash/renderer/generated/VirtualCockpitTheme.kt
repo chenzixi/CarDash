@@ -484,9 +484,9 @@ private fun drawCockpitMainDial(canvas: DashCanvas, cx: Double, cy: Double, oute
     canvas.drawText( text = "km/h", x = cx, y = cy - 40.0 * ds, size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.CENTER, kern = 1.2 * ds )
 
     // Metallic chrome-gradient Hero Digital Speed
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val speedPt = if (speedInt >= 100) 86.0 else 100.0
-    canvas.drawGradientText( text = "${speedInt}", x = cx, y = cy + 8.0 * ds, size = dMax(mSp(m, 38.0), speedPt * ds), colors = listOf(rgba(255.0, 255.0, 255.0), rgba(244.0, 248.0, 255.0), rgba(196.0, 208.0, 226.0)), glowColor = rgba(210.0, 228.0, 255.0, 0.26), skew = 0.0, align = DashTextAlign.CENTER )
+    val speedText = dashboardSpeedText(s)
+    val speedPt = if (strLen(speedText) >= 3) 86.0 else 100.0
+    canvas.drawGradientText( text = speedText, x = cx, y = cy + 8.0 * ds, size = dMax(mSp(m, 38.0), speedPt * ds), colors = listOf(rgba(255.0, 255.0, 255.0), rgba(244.0, 248.0, 255.0), rgba(196.0, 208.0, 226.0)), glowColor = rgba(210.0, 228.0, 255.0, 0.26), skew = 0.0, align = DashTextAlign.CENTER )
 
     // Lower hub slot: when Navigating (`navEase > 0.15`), seamlessly displays Live Power (`W`) <-> Longitudinal `G`
     // because the upper-side Power Dial has swapped to the Map! In Cruise, shows Sport Mode tag.

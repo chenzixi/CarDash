@@ -831,8 +831,7 @@ private func drawGearShiftHeroCluster(
     let afterBoost = anim.afterglow
 
     // L1 Monumental Upright Speed Readout — sized to generously fill vertical space between gear rail and km/h
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let speedStr = "\(speedInt)"
+    let speedStr = dashboardSpeedText(s)
     let digitCount = strLen(speedStr)
     let isThreeDigits = digitCount >= 3
 

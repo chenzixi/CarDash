@@ -209,13 +209,14 @@ private fun drawBladeDynamicUpperCockpit(canvas: DashCanvas, stage: ResponsiveSt
     canvas.fillLinearGradient( rect = DashRect(x = hero.minX, y = divY, width = hero.width, height = mLine(m, 2.5)), x1 = hero.minX, y1 = divY, x2 = hero.maxX, y2 = divY, colors = listOf(withAlpha(BLADE_ORANGE, 0.0), withAlpha(BLADE_ORANGE, 0.95), withAlpha(BLADE_ORANGE, 0.0)), locations = listOf(0.0, 0.60, 1.0) )
 
     // Slanted Hero Speed + Shared Power/G Readout inside `hero`
-    val v = iMax(0, roundInt(s.speedKmh))
-    val speedFontPt = dLerp(if (v >= 100) 136.0 else 154.0,if (v >= 100) 106.0 else 122.0, ease)
+    val speedText = dashboardSpeedText(s)
+    val isThreeDigitSpeed = strLen(speedText) >= 3
+    val speedFontPt = dLerp(if (isThreeDigitSpeed) 136.0 else 154.0,if (isThreeDigitSpeed) 106.0 else 122.0, ease)
     val speedSz = mSp(m, speedFontPt)
     val speedRightX = hero.minX + hero.width * dLerp(0.57, 0.54, ease)
     val speedY = hero.minY + hero.height * 0.58
 
-    bladeText(canvas, "${v}", speedRightX, speedY, speedSz, DashFontWeight.HEAVY, BLADE_WHITE, DashTextAlign.RIGHT, 0.16)
+    bladeText(canvas, speedText, speedRightX, speedY, speedSz, DashFontWeight.HEAVY, BLADE_WHITE, DashTextAlign.RIGHT, 0.16)
     bladeText(canvas, "km/h", speedRightX + mWx(m, dLerp(28.0, 14.0, ease)), speedY - speedSz * 0.27, mSp(m, dLerp(18.0, 14.5, ease)), DashFontWeight.SEMIBOLD, BLADE_GREY, DashTextAlign.LEFT, 0.16)
 
     // Power (W) <-> Longitudinal G Readout + Peak positioned cleanly on the right side of `hero`

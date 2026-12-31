@@ -749,8 +749,7 @@ private fun fgDrawWallpaperSpeedSignature(canvas: DashCanvas, anchorX: Double, s
     }
     val m = ctx.metrics
     val s = ctx.s
-    val speedInt = iClamp(roundInt(dMax(0.0, s.speedKmh)), 0, 999)
-    val speedStr = "${speedInt}"
+    val speedStr = dashboardSpeedText(s)
 
     val baseSz = dLerp(mSp(m, 92.0), mSp(m, 62.0), compactNav)
     val speedSz = dClamp(dMin(baseSz, maxWidth * 0.56), mSp(m, 44.0), mSp(m, 114.0))
@@ -1775,8 +1774,7 @@ fun drawFreedomNitroEffect(canvas: DashCanvas, ctx: NitroEffectContext) {
         val speedY = h * 0.69
         canvas.drawRadialGradient( cx = cx, cy = speedY + mHy(m, 10.0), radius = dMin(w * 0.36, h * 0.32), colors = listOf(rgba(4.0, 8.0, 22.0, 0.82 * voidAlpha), rgba(4.0, 8.0, 22.0, 0.0)), locations = listOf(0.0, 1.0) )
 
-        val speedInt = iClamp(roundInt(dMax(0.0, ctx.s.speedKmh)), 0, 999)
-        val speedStr = "${speedInt}"
+        val speedStr = dashboardSpeedText(ctx.s)
         val speedSz = dClamp(dMin(h * 0.28, w * 0.18), mSp(m, 60.0), mSp(m, 132.0))
         canvas.drawGradientText( text = speedStr, x = cx, y = speedY, size = speedSz, colors = listOf(pal.armorWhite, lightenColor(if (isFiring) pal.plasmaCyan else pal.opticMint, 0.42), pal.armorWhite), glowColor = withAlpha(if (isFiring) pal.wingMagenta else pal.plasmaCyan, 0.82 * voidAlpha), skew = -0.08, align = DashTextAlign.CENTER, kern = -1.0, horizontal = false )
 

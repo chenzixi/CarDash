@@ -520,7 +520,7 @@ private fun asukaSpeed(c: DashCanvas, ctx: DashThemeContext, box: DashRect, mapM
     val faceH = box.height - railH
     val cy = box.minY + railH + faceH * 0.44
     asukaPowerArc(c, ctx, box, cy, faceH, railLight)
-    val speed = fmt0(dMax(0.0, ctx.s.speedKmh))
+    val speed = dashboardSpeedText(ctx.s)
     val nudge = dMin(mWx(m, 7.0), box.width * 0.031)
     val speedX = box.minX + box.width * 0.59 + (if (speedOnLeft) -nudge else nudge)
     val size = dMin(faceH * dLerp(0.56, 0.67, mapMix), box.width * (if (strLen(speed) > 2) 0.40 else 0.58))

@@ -495,8 +495,7 @@ private fun drawApexMasterDial(canvas: DashCanvas, lay: ApexLayout, pulse: Doubl
     // 8. Calm Monochrome Center Typography (Pure White L1 Speed + Platinum Labels, ZERO rainbow!)
     canvas.drawText( text = "SPEED", x = cx, y = cy - outerR * 0.395, size = dMax(mSp(m, 11.0), 13.5 * ds), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.CENTER, kern = mPx(m, 2.6) )
 
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val speedText = "${speedInt}"
+    val speedText = dashboardSpeedText(s)
     val baseSpeedPt = if (strLen(speedText) >= 3) 108.0 else 132.0
     val speedPt = dMin(dMax(mSp(m, 44.0), baseSpeedPt * ds), outerR * (if (strLen(speedText) >= 3) 0.54 else 0.65))
     val speedGlow = if (redGlow > 0.25) withAlpha(pal.accentDanger, 0.36 * redGlow) else rgba(255.0, 255.0, 255.0, 0.12)

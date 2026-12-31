@@ -234,7 +234,8 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
     private var thumbGeneration: UInt64 = 0
     private var simTimer: DispatchSourceTimer?
     private var lastSimTick: TimeInterval = 0
-    private var activeSimConfig: (selection: ThemeSelection, scenario: GalleryPreviewScenario, screen: GalleryPreviewScreen, keepout: Bool, maxScaleKmh: Double, requestID: UInt64)?
+    private var simMusicStart: TimeInterval = 0
+    private var activeSimConfig: (selection: ThemeSelection, scenario: GalleryPreviewScenario, screen: GalleryPreviewScreen, keepout: Bool, maxScaleKmh: Double, requestID: UInt64, musicMode: Bool)?
     private var boundLiveWallpaperKey: String = ""
 
     private static var referenceThumbnailDate: Date {
@@ -313,11 +314,12 @@ private final class ThemeGalleryPreviewEngine: ObservableObject {
         keepoutGuides: Bool,
         simulateRide: Bool,
         wallpaperStore: CustomWallpaperStore,
-        maxScaleKmh: Double
+        maxScaleKmh: Double,
+        musicMode: Bool = false
     ) {
         requestID &+= 1
         let currentID = requestID
-if previewMaxScaleKmh != maxScaleKmh {
+        if previewMaxScaleKmh != maxScaleKmh {
             previewMaxScaleKmh = maxScaleKmh
             previewImage = nil
         }
@@ -325,10 +327,12 @@ if previewMaxScaleKmh != maxScaleKmh {
 
         queue.async { [weak self] in
             guard let self else { return }
-            self.activeSimConfig = (descriptor.selection, scenario, screen, keepoutGuides, maxScaleKmh, currentID)
-            self.bindWallpaperOnQueue(renderer: self.liveRenderer, descriptor: descriptor, store: wallpaperStore, trackLiveCache: true)
+            self.activeSimConfig = (descriptor.selection, scenario, screen, keepoutGuides, maxScaleKmh, currentID, musicMode)
+            self.liveRenderer.lyricDashboardState = musicMode ? LyricDashboardState.galleryPreviewSample : nil
+            self.bindWallpaperOnQueue(renderer: self.liveRenderer, descriptor: descriptor, store: wallpaperStore, trackLiveCache: !musicMode)
 
             if simulateRide {
+                self.simMusicStart = ProcessInfo.processInfo.systemUptime
                 self.ensureSimulationTimerOnQueue()
                 var snap = scenario.makeSimulatedSnapshot(using: self.simulator, dt: 1.0 / 60.0)
                 snap.maxScaleKmh = maxScaleKmh
@@ -456,6 +460,11 @@ if previewMaxScaleKmh != maxScaleKmh {
             let now = ProcessInfo.processInfo.systemUptime
             let dt = min(max(now - self.lastSimTick, 0.016), 0.12)
             self.lastSimTick = now
+            if cfg.musicMode {
+                self.liveRenderer.lyricDashboardState = LyricDashboardState.galleryPreviewState(
+                    elapsed: now - self.simMusicStart
+                )
+            }
             var snap = cfg.scenario.makeSimulatedSnapshot(using: self.simulator, dt: dt)
             snap.maxScaleKmh = cfg.maxScaleKmh
             guard let pb = self.liveRenderer.renderPixelBuffer(
@@ -491,10 +500,12 @@ struct ThemeGalleryView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var controller: DashboardController
+    @ObservedObject private var lyricMusic = LyricDashboardCoordinator.shared
     var isActiveTab: Bool = true
 
     @StateObject private var previewEngine = ThemeGalleryPreviewEngine()
     @State private var inspectedSelection: ThemeSelection
+    @State private var inspectMusicTheme: Bool = false
     @State private var selectedCategory: GalleryCategory = .all
     @State private var selectedStyleTag: ThemeStyleTag? = nil
     @State private var previewScenario: GalleryPreviewScenario = .blePower
@@ -546,11 +557,20 @@ struct ThemeGalleryView: View {
     }
 
     private var positionLabel: String {
+        if inspectMusicTheme { return "" }
         guard let idx = inspectedIndex else { return "" }
         return "\(idx + 1) / \(filteredThemes.count)"
     }
 
+    private var inspectedTitle: String {
+        inspectMusicTheme ? "音乐仪表" : inspectedDescriptor.displayName
+    }
+
     private var canStep: Bool { filteredThemes.count > 1 }
+
+    private var showsMusicThemeEntry: Bool {
+        (selectedCategory == .all || selectedCategory == .official) && (selectedStyleTag == nil || selectedStyleTag == .scifi)
+    }
 
     private var previewAspectRatio: CGFloat {
         let p = previewScreen.profile
@@ -589,6 +609,15 @@ struct ThemeGalleryView: View {
     private func stepTheme(_ delta: Int) {
         let list = filteredThemes
         guard !list.isEmpty else { return }
+        if inspectMusicTheme {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                inspectMusicTheme = false
+                if let first = list.first {
+                    inspectedSelection = first.selection
+                }
+            }
+            return
+        }
         let base = inspectedIndex ?? 0
         let count = list.count
         let next = ((base + delta) % count + count) % count
@@ -651,6 +680,10 @@ struct ThemeGalleryView: View {
         }
         .onAppear {
             previewEngine.attachHotThemeStore(controller.hotThemeStore)
+            if lyricMusic.isDashboardEnabled {
+                inspectMusicTheme = true
+                inspectedSelection = controller.activeThemeSelection
+            }
             refreshPreviewAndThumbnails()
         }
         .onChange(of: isActiveTab) { active in
@@ -672,6 +705,17 @@ struct ThemeGalleryView: View {
             if !isActiveTab {
                 inspectedSelection = activeSelection
             }
+            if lyricMusic.isDashboardEnabled {
+                inspectMusicTheme = true
+            } else if inspectMusicTheme {
+                inspectMusicTheme = false
+            }
+        }
+        .onChange(of: lyricMusic.isDashboardEnabled) { enabled in
+            withAnimation(.easeInOut(duration: 0.16)) {
+                inspectMusicTheme = enabled
+            }
+            refreshPreviewAndThumbnails()
         }
         .onChange(of: controller.hotThemeChangeCounter) { _ in
             previewEngine.invalidateHotThumbnails()
@@ -681,6 +725,7 @@ struct ThemeGalleryView: View {
             refreshPreviewAndThumbnails()
         }
         .onChange(of: inspectedSelection) { _ in syncPreviewState() }
+        .onChange(of: inspectMusicTheme) { _ in syncPreviewState() }
         .onChange(of: isSimulatingRide) { _ in syncPreviewState() }
         .onChange(of: previewScenario) { _ in refreshPreviewAndThumbnails() }
         .onChange(of: previewScreen) { _ in refreshPreviewAndThumbnails() }
@@ -781,7 +826,8 @@ struct ThemeGalleryView: View {
             keepoutGuides: showKeepoutGuides,
             simulateRide: shouldRunSimulation,
             wallpaperStore: controller.wallpaperStore,
-            maxScaleKmh: galleryMaxScaleKmh
+            maxScaleKmh: galleryMaxScaleKmh,
+            musicMode: inspectMusicTheme
         )
     }
 
@@ -811,7 +857,8 @@ struct ThemeGalleryView: View {
 
     private func previewStage(maxPreviewHeight: CGFloat) -> some View {
         let inspected = inspectedDescriptor
-        let hotRuntimeError = inspected.isHotLoaded ? controller.hotThemeStore.lastRuntimeError(for: inspected.id) : nil
+        let isMusic = inspectMusicTheme
+        let hotRuntimeError = (!isMusic && inspected.isHotLoaded) ? controller.hotThemeStore.lastRuntimeError(for: inspected.id) : nil
         return VStack(alignment: .leading, spacing: 8) {
             previewCanvas
                 .frame(maxWidth: max(140, maxPreviewHeight * previewAspectRatio))
@@ -821,66 +868,80 @@ struct ThemeGalleryView: View {
             HStack(alignment: .center, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 5) {
-                        Text(inspected.displayName)
+                        Text(inspectedTitle)
                             .font(.headline.weight(.bold))
                             .foregroundStyle(DS.textPrimary)
                             .lineLimit(1)
-                        if inspected.isHotLoaded {
-                            GalleryBadge(text: "热加载 v\(inspected.version ?? "1.0")", color: DS.purple)
-                        }
-                        if inspected.selection == controller.activeThemeSelection {
-                            GalleryBadge(text: "使用中", color: DS.green)
-                        }
-                        GalleryFavoriteButton(
-                            isFavorite: controller.isFavorite(id: inspected.id),
-                            themeName: inspected.displayName,
-                            size: 28
-                        ) {
-                            toggleFavorite(inspected)
-                        }
-                        Button {
-                            showDetailSheet = true
-                        } label: {
-                            Image(systemName: "info.circle")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(DS.textSecondary)
-                                .frame(width: 26, height: 26)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("查看主题简介与适配详情")
-                        if inspected.isHotLoaded {
+                        if isMusic {
+                            GalleryBadge(text: "官方", color: DS.accent)
+                            if lyricMusic.isDashboardEnabled {
+                                GalleryBadge(text: "使用中", color: DS.green)
+                            }
+                        } else {
+                            if inspected.isHotLoaded {
+                                GalleryBadge(text: "热加载 v\(inspected.version ?? "1.0")", color: DS.purple)
+                            }
+                            if !lyricMusic.isDashboardEnabled && inspected.selection == controller.activeThemeSelection {
+                                GalleryBadge(text: "使用中", color: DS.green)
+                            }
+                            GalleryFavoriteButton(
+                                isFavorite: controller.isFavorite(id: inspected.id),
+                                themeName: inspected.displayName,
+                                size: 28
+                            ) {
+                                toggleFavorite(inspected)
+                            }
                             Button {
-                                confirmDeleteInspectedHotTheme = true
+                                showDetailSheet = true
                             } label: {
-                                Image(systemName: "trash")
+                                Image(systemName: "info.circle")
                                     .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(DS.red)
+                                    .foregroundStyle(DS.textSecondary)
                                     .frame(width: 26, height: 26)
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("删除此热加载主题")
-                        }
-                    }
-
-                    Button {
-                        showDetailSheet = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            let badge = inspected.isHotLoaded ? (inspected.sourceKind?.displayName ?? "热加载") : inspected.tier.shortBadge
-                            Text("\(previewScreen.subtitleLabel) · \(badge) · \(inspected.author)")
-                                .font(.caption)
-                                .foregroundStyle(DS.textSecondary)
-                                .lineLimit(1)
-                            if inspected.authorURL != nil || inspected.isHotLoaded {
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .foregroundStyle(DS.textTertiary)
+                            .accessibilityLabel("查看主题简介与适配详情")
+                            if inspected.isHotLoaded {
+                                Button {
+                                    confirmDeleteInspectedHotTheme = true
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(DS.red)
+                                        .frame(width: 26, height: 26)
+                                        .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("删除此热加载主题")
                             }
                         }
                     }
-                    .buttonStyle(.plain)
+
+                    if isMusic {
+                        Text("\(previewScreen.subtitleLabel) · 深蓝歌词座舱 · QQ 音乐歌词 / 音乐推荐")
+                            .font(.caption)
+                            .foregroundStyle(DS.textSecondary)
+                            .lineLimit(1)
+                    } else {
+                        Button {
+                            showDetailSheet = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                let badge = inspected.isHotLoaded ? (inspected.sourceKind?.displayName ?? "热加载") : inspected.tier.shortBadge
+                                Text("\(previewScreen.subtitleLabel) · \(badge) · \(inspected.author)")
+                                    .font(.caption)
+                                    .foregroundStyle(DS.textSecondary)
+                                    .lineLimit(1)
+                                if inspected.authorURL != nil || inspected.isHotLoaded {
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .foregroundStyle(DS.textTertiary)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
                 }
 
                 Spacer(minLength: 4)
@@ -959,7 +1020,7 @@ struct ThemeGalleryView: View {
                 screenPickerMenu
             }
 
-            if inspected.capabilities.supportsCustomWallpaper {
+            if !isMusic && inspected.capabilities.supportsCustomWallpaper {
                 let hasWallpaper = controller.hasCustomWallpaperImage(for: inspected)
                 let activeWallpaper = controller.isCustomWallpaperActive(for: inspected)
                 Button {
@@ -1016,7 +1077,7 @@ struct ThemeGalleryView: View {
         .onTapGesture { isZoomed = true }
         .gesture(themeSwipeGesture)
         .overlay(alignment: .topLeading) {
-            if !isInspectedCompatibleWithPreviewScreen {
+            if !inspectMusicTheme && !isInspectedCompatibleWithPreviewScreen {
                 let previewBrand = previewScreen.profile.brand
                 let label: String = {
                     if let b = previewBrand, !inspectedDescriptor.compatibility.supports(brand: b) {
@@ -1026,7 +1087,7 @@ struct ThemeGalleryView: View {
                 }()
                 GalleryOverlayChip(text: label, dotColor: DS.amber)
                     .padding(8)
-            } else if isAdaptedNinebotOnly(inspectedDescriptor, screenBrand: previewScreen.profile.brand),
+            } else if !inspectMusicTheme && isAdaptedNinebotOnly(inspectedDescriptor, screenBrand: previewScreen.profile.brand),
                       previewScreen.profile.brand == .zeeho {
                 GalleryOverlayChip(text: "已适配极核 + APT", dotColor: DS.green)
                     .padding(8)
@@ -1212,9 +1273,14 @@ struct ThemeGalleryView: View {
     }
 
     private func alignInspectionWithFilteredList() {
+        if inspectMusicTheme && !showsMusicThemeEntry {
+            inspectMusicTheme = false
+        }
         let list = filteredThemes
         if let first = list.first, !list.contains(where: { $0.selection == inspectedSelection }) {
-            inspectedSelection = first.selection
+            if !inspectMusicTheme {
+                inspectedSelection = first.selection
+            }
         }
     }
 
@@ -1227,6 +1293,12 @@ struct ThemeGalleryView: View {
         ]
         return ScrollViewReader { proxy in
             ScrollView {
+                if showsMusicThemeEntry {
+                    musicThemeEntryCard
+                        .padding(.horizontal, horizontalPadding)
+                        .padding(.top, 2)
+                        .padding(.bottom, 8)
+                }
                 if filteredThemes.isEmpty {
                     VStack(spacing: 8) {
                         if selectedCategory == .installed {
@@ -1249,12 +1321,13 @@ struct ThemeGalleryView: View {
                                 descriptor: desc,
                                 thumbnail: previewEngine.thumbnails[thumbKey],
                                 aspectRatio: previewAspectRatio,
-                                isInspected: desc.selection == inspectedDescriptor.selection,
-                                isActive: desc.selection == controller.activeThemeSelection,
+                                isInspected: !inspectMusicTheme && desc.selection == inspectedDescriptor.selection,
+                                isActive: !lyricMusic.isDashboardEnabled && desc.selection == controller.activeThemeSelection,
                                 isFavorite: controller.isFavorite(id: desc.id),
                                 isCompatible: isModelCompatible(desc, model: controller.dashboardModel),
                                 onTap: {
                                     withAnimation(.easeInOut(duration: 0.16)) {
+                                        inspectMusicTheme = false
                                         inspectedSelection = desc.selection
                                     }
                                 },
@@ -1275,6 +1348,7 @@ struct ThemeGalleryView: View {
                 }
             }
             .onChange(of: inspectedSelection) { _ in
+                guard !inspectMusicTheme else { return }
                 DispatchQueue.main.async {
                     withAnimation(.easeInOut(duration: 0.2)) {
                         proxy.scrollTo(inspectedDescriptor.id)
@@ -1282,6 +1356,83 @@ struct ThemeGalleryView: View {
                 }
             }
         }
+    }
+
+    private var musicThemeEntryCard: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                inspectMusicTheme = true
+            }
+        } label: {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.03, green: 0.10, blue: 0.26), Color(red: 0.05, green: 0.28, blue: 0.56)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                    VStack(spacing: 2) {
+                        Image(systemName: "music.note")
+                            .font(.title3.weight(.bold))
+                            .foregroundStyle(Color(red: 0.42, green: 0.80, blue: 1.0))
+                        Text("歌词 · 音乐")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(Color.white.opacity(0.72))
+                    }
+                }
+                .frame(width: 86, height: 54)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(inspectMusicTheme ? DS.accent : DS.border, lineWidth: inspectMusicTheme ? 1.8 : 1)
+                )
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 5) {
+                        Text("音乐仪表")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(inspectMusicTheme ? DS.accentText : DS.textPrimary)
+                            .lineLimit(1)
+                        Text("官方")
+                            .font(.caption2.weight(.bold))
+                            .foregroundStyle(DS.accentText)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(DS.accent.opacity(0.16))
+                            .clipShape(Capsule())
+                        if lyricMusic.isDashboardEnabled {
+                            Text("使用中")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(DS.green)
+                        } else if inspectMusicTheme {
+                            Text("预览中")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(DS.accentText)
+                        }
+                    }
+                    Text("深蓝歌词座舱 · QQ 音乐歌词 / 音乐推荐")
+                        .font(.caption)
+                        .foregroundStyle(DS.textSecondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(DS.textTertiary)
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(inspectMusicTheme ? DS.accent.opacity(0.08) : DS.surface)
+            .clipShape(RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: DS.innerRadius, style: .continuous)
+                    .stroke(inspectMusicTheme ? DS.accent : DS.border, lineWidth: inspectMusicTheme ? 1.8 : 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("音乐仪表主题")
     }
 
     private var installedHotEmptyStateCard: some View {
@@ -1430,7 +1581,7 @@ struct ThemeGalleryView: View {
             }
             VStack {
                 HStack(spacing: 8) {
-                    Text(inspectedDescriptor.displayName)
+                    Text(inspectedTitle)
                         .font(.headline.weight(.bold))
                         .foregroundStyle(.white)
                     Text(positionLabel)
@@ -1462,16 +1613,24 @@ struct ThemeGalleryView: View {
 
     private var bottomApplyBar: some View {
         let inspected = inspectedDescriptor
-        let isAlreadyActive = inspected.selection == controller.activeThemeSelection
-        let isBlockedByBrand = inspected.capabilities.requiresNinebotBLE
+        let isMusicTheme = inspectMusicTheme
+        let isAlreadyActive = isMusicTheme
+            ? lyricMusic.isDashboardEnabled
+            : (!lyricMusic.isDashboardEnabled && inspected.selection == controller.activeThemeSelection)
+        let isBlockedByBrand = !isMusicTheme && inspected.capabilities.requiresNinebotBLE
             && !inspected.compatibility.supports(brand: controller.dashboardModel.brand)
             && !isAdaptedNinebotOnly(inspected, screenBrand: controller.dashboardModel.brand)
         let isDisabled = isAlreadyActive || isBlockedByBrand
+        let themeName = isMusicTheme ? "音乐仪表" : inspected.displayName
         return Button {
             guard !isDisabled else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             withAnimation(.easeInOut(duration: 0.16)) {
-                controller.selectThemeSelection(inspected.selection)
+                if isMusicTheme {
+                    controller.activateMusicDashboardTheme()
+                } else {
+                    controller.selectThemeSelection(inspected.selection)
+                }
             }
         } label: {
             HStack(spacing: 8) {
@@ -1485,7 +1644,7 @@ struct ThemeGalleryView: View {
                 Text(
                     isBlockedByBrand
                         ? "仅支持九号蓝牙车型，不支持\(controller.dashboardModel.brand.displayName)"
-                        : (isAlreadyActive ? "当前已使用「\(inspected.displayName)」" : "应用「\(inspected.displayName)」")
+                        : (isAlreadyActive ? "当前已使用「\(themeName)」" : "应用「\(themeName)」")
                 )
                     .font(.headline)
                     .lineLimit(1)

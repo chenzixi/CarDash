@@ -417,8 +417,7 @@ private fun drawGearShiftHeroCluster(canvas: DashCanvas, ctx: DashThemeContext, 
     val afterBoost = anim.afterglow
 
     // L1 Monumental Upright Speed Readout — sized to generously fill vertical space between gear rail and km/h
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val speedStr = "${speedInt}"
+    val speedStr = dashboardSpeedText(s)
     val digitCount = strLen(speedStr)
     val isThreeDigits = digitCount >= 3
 

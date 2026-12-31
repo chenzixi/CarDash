@@ -185,16 +185,25 @@ public func drawTrackProTheme(
     let splitX = speedPanel.minX + speedPanel.width * (isCompactHero ? 0.54 : 0.56)
     let numCy = speedPanel.midY + mHy(m, 8.0)
 
-    canvas.drawText(
-        text: fmtInt2(whole), x: splitX, y: numCy,
-        size: mainSz, weight: DashFontWeight.heavy, color: pal.textPrimary,
-        align: DashTextAlign.right, monoDigits: true
-    )
-    canvas.drawText(
-        text: ".\(fracDigit)", x: splitX + mWx(m, 6.0), y: numCy + mainSz * 0.18,
-        size: decSz, weight: DashFontWeight.bold, color: pal.accentPrimary,
-        align: DashTextAlign.left, monoDigits: true
-    )
+    let gearText = dashboardSpeedText(s)
+    if gearText == "P" || gearText == "H" || gearText == "R" {
+        canvas.drawText(
+            text: gearText, x: speedPanel.minX + speedPanel.width * 0.47, y: numCy,
+            size: mainSz, weight: DashFontWeight.heavy, color: pal.textPrimary,
+            align: DashTextAlign.center, monoDigits: true
+        )
+    } else {
+        canvas.drawText(
+            text: fmtInt2(whole), x: splitX, y: numCy,
+            size: mainSz, weight: DashFontWeight.heavy, color: pal.textPrimary,
+            align: DashTextAlign.right, monoDigits: true
+        )
+        canvas.drawText(
+            text: ".\(fracDigit)", x: splitX + mWx(m, 6.0), y: numCy + mainSz * 0.18,
+            size: decSz, weight: DashFontWeight.bold, color: pal.accentPrimary,
+            align: DashTextAlign.left, monoDigits: true
+        )
+    }
     canvas.drawText(
         text: "KM/H", x: speedPanel.maxX - mWx(m, 20.0), y: speedPanel.minY + mHy(m, 54.0),
         size: mSp(m, 19.0), weight: DashFontWeight.heavy, color: pal.textMuted, align: DashTextAlign.right

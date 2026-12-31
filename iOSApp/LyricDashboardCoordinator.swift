@@ -9,6 +9,28 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum MusicRepeatMode: String {
+    case off
+    case all
+    case one
+
+    var title: String {
+        switch self {
+        case .off: return "顺序播放"
+        case .all: return "列表循环"
+        case .one: return "单曲循环"
+        }
+    }
+
+    var next: MusicRepeatMode {
+        switch self {
+        case .off: return .all
+        case .all: return .one
+        case .one: return .off
+        }
+    }
+}
+
 /// 歌词仪表与 QQ 音乐播放的 App 层状态中心。
 /// 负责：扫码登录会话、搜索、取流播放、歌词同步，以及把只读状态写入投屏渲染器的线程安全状态盒。
 @MainActor
@@ -25,6 +47,18 @@ final class LyricDashboardCoordinator: ObservableObject {
         didSet {
             UserDefaults.standard.set(isDashboardEnabled, forKey: Self.enabledKey)
             publishRendererState()
+        }
+    }
+    @Published var isShuffleEnabled: Bool = UserDefaults.standard.bool(forKey: "nd_music_shuffle") {
+        didSet {
+            UserDefaults.standard.set(isShuffleEnabled, forKey: "nd_music_shuffle")
+        }
+    }
+    @Published var repeatMode: MusicRepeatMode = MusicRepeatMode(
+        rawValue: UserDefaults.standard.string(forKey: "nd_music_repeat_mode") ?? ""
+    ) ?? .off {
+        didSet {
+            UserDefaults.standard.set(repeatMode.rawValue, forKey: "nd_music_repeat_mode")
         }
     }
     @Published var searchKeyword: String = ""
@@ -50,6 +84,8 @@ final class LyricDashboardCoordinator: ObservableObject {
     @Published private(set) var isQRLoginActive: Bool = false
     @Published private(set) var searchResults: [QQMusicTrack] = []
     @Published private(set) var isSearching: Bool = false
+    @Published private(set) var isLoadingMoreSearch: Bool = false
+    @Published private(set) var hasMoreSearchResults: Bool = false
     @Published private(set) var currentTrack: QQMusicTrack?
     @Published private(set) var playQueue: [QQMusicTrack] = []
     @Published private(set) var playQueueIndex: Int = 0
@@ -71,8 +107,14 @@ final class LyricDashboardCoordinator: ObservableObject {
     private var qrKey: String?
     private var loadTask: Task<Void, Never>?
     private var recommendTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+    private var activeSearchKeyword: String = ""
+    private var searchPage: Int = 0
+    private let searchPageSize = 30
     private var recommendCache: [QQMusicRecommendCategory: [QQMusicTrack]] = [:]
     private var playlistTask: Task<Void, Never>?
+    private var shufflePool: [Int] = []
+    private var shuffleHistory: [Int] = []
 
     private init() {
         self.isDashboardEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
@@ -291,35 +333,97 @@ final class LyricDashboardCoordinator: ObservableObject {
 
     func searchSongs() {
         let keyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !keyword.isEmpty else {
+        searchTask?.cancel()
+        searchTask = nil
+        isLoadingMoreSearch = false
+        if keyword.isEmpty {
+            activeSearchKeyword = ""
             searchResults = []
+            hasMoreSearchResults = false
+            searchPage = 0
+            isSearching = false
             errorMessage = "请输入歌名或歌手"
             return
         }
+        activeSearchKeyword = keyword
+        searchPage = 0
+        hasMoreSearchResults = false
+        searchResults = []
         isSearching = true
         errorMessage = nil
-        Task { [weak self] in
-            guard let self else { return }
-            do {
-                let results = try await self.service.searchSongs(keyword: keyword, limit: 20)
-                self.searchResults = results
-                self.isSearching = false
-                if results.isEmpty {
-                    self.errorMessage = "没有搜索到相关歌曲"
+        searchTask = Task { [weak self] in
+            await self?.loadSearchPage(page: 1, append: false)
+        }
+    }
+
+    func loadMoreSearchResults() {
+        guard !isSearching, !isLoadingMoreSearch, hasMoreSearchResults, !activeSearchKeyword.isEmpty else { return }
+        isLoadingMoreSearch = true
+        let nextPage = searchPage + 1
+        searchTask = Task { [weak self] in
+            await self?.loadSearchPage(page: nextPage, append: true)
+        }
+    }
+
+    private func loadSearchPage(page: Int, append: Bool) async {
+        let keyword = activeSearchKeyword
+        guard !keyword.isEmpty else { return }
+        do {
+            let results = try await service.searchSongs(keyword: keyword, limit: searchPageSize, page: page)
+            guard !Task.isCancelled else { return }
+            searchPage = page
+            if append {
+                var seen = Set(searchResults.map(\.songMID))
+                for track in results where seen.insert(track.songMID).inserted {
+                    searchResults.append(track)
                 }
-            } catch {
-                self.isSearching = false
-                self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            } else {
+                var seen = Set<String>()
+                searchResults = results.filter { seen.insert($0.songMID).inserted }
+            }
+            hasMoreSearchResults = results.count >= searchPageSize
+            isSearching = false
+            isLoadingMoreSearch = false
+            if searchResults.isEmpty, !append {
+                errorMessage = "没有搜索到相关歌曲"
+            }
+        } catch {
+            guard !Task.isCancelled else { return }
+            isSearching = false
+            isLoadingMoreSearch = false
+            if !append {
+                errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             }
         }
     }
 
     var canPlayNext: Bool {
-        playQueueIndex + 1 < playQueue.count
+        guard !playQueue.isEmpty else { return false }
+        if isShuffleEnabled {
+            if !shufflePool.isEmpty { return true }
+            return repeatMode == .all
+        }
+        if playQueueIndex + 1 < playQueue.count { return true }
+        return repeatMode == .all
     }
 
     var canPlayPrevious: Bool {
-        playQueueIndex > 0
+        if isShuffleEnabled, !shuffleHistory.isEmpty { return true }
+        return playQueueIndex > 0
+    }
+
+    func toggleShuffle() {
+        isShuffleEnabled.toggle()
+        shuffleHistory = []
+        if isShuffleEnabled {
+            shufflePool = playQueue.indices.filter { $0 != playQueueIndex }.shuffled()
+        } else {
+            shufflePool = []
+        }
+    }
+
+    func cycleRepeatMode() {
+        repeatMode = repeatMode.next
     }
 
     func play(_ track: QQMusicTrack, queue: [QQMusicTrack]? = nil) {
@@ -330,12 +434,34 @@ final class LyricDashboardCoordinator: ObservableObject {
             playQueue = [track]
             playQueueIndex = 0
         }
+        shuffleHistory = []
+        shufflePool = isShuffleEnabled ? playQueue.indices.filter { $0 != playQueueIndex }.shuffled() : []
         loadAndPlay(track)
     }
 
     func playNext() {
-        guard canPlayNext else { return }
-        playQueueIndex += 1
+        guard !playQueue.isEmpty else { return }
+        if isShuffleEnabled {
+            if shufflePool.isEmpty {
+                guard repeatMode == .all else { return }
+                shufflePool = playQueue.indices.filter { $0 != playQueueIndex }.shuffled()
+                if shufflePool.isEmpty { shufflePool = [playQueueIndex] }
+            }
+            guard let nextIndex = shufflePool.popLast(), playQueue.indices.contains(nextIndex) else { return }
+            if playQueue.indices.contains(playQueueIndex) {
+                shuffleHistory.append(playQueueIndex)
+            }
+            playQueueIndex = nextIndex
+            loadAndPlay(playQueue[nextIndex])
+            return
+        }
+        if playQueueIndex + 1 < playQueue.count {
+            playQueueIndex += 1
+        } else if repeatMode == .all {
+            playQueueIndex = 0
+        } else {
+            return
+        }
         loadAndPlay(playQueue[playQueueIndex])
     }
 
@@ -344,11 +470,22 @@ final class LyricDashboardCoordinator: ObservableObject {
             seek(to: 0)
             return
         }
-        guard canPlayPrevious else {
+        if isShuffleEnabled, let previousIndex = shuffleHistory.popLast(), playQueue.indices.contains(previousIndex) {
+            if playQueue.indices.contains(playQueueIndex) {
+                shufflePool.append(playQueueIndex)
+            }
+            playQueueIndex = previousIndex
+            loadAndPlay(playQueue[previousIndex])
+            return
+        }
+        if playQueueIndex > 0 {
+            playQueueIndex -= 1
+        } else if repeatMode == .all, let lastIndex = playQueue.indices.last {
+            playQueueIndex = lastIndex
+        } else {
             seek(to: 0)
             return
         }
-        playQueueIndex -= 1
         loadAndPlay(playQueue[playQueueIndex])
     }
 
@@ -477,7 +614,9 @@ final class LyricDashboardCoordinator: ObservableObject {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                if self.canPlayNext {
+                if self.repeatMode == .one {
+                    self.replayCurrentTrack()
+                } else if self.canPlayNext {
                     self.playNext()
                 } else {
                     self.isPlaying = false
@@ -496,6 +635,19 @@ final class LyricDashboardCoordinator: ObservableObject {
 
         newPlayer.play()
         isPlaying = true
+    }
+
+    private func replayCurrentTrack() {
+        guard let track = currentTrack else { return }
+        guard let player else {
+            loadAndPlay(track)
+            return
+        }
+        playbackTime = 0
+        player.seek(to: .zero)
+        player.play()
+        isPlaying = true
+        publishRendererState()
     }
 
     private func handleCandidateFailure() {

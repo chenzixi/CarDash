@@ -229,10 +229,11 @@ private func drawAeroSpeedMonument(
     canvas.fillPath(path: rTri, color: pal.textPrimary)
 
     // Hero Speed Readout (auto-fits corridor width & compact screens)
-    let speedInt = iMax(0, roundInt(ctx.s.speedKmh))
+    let speedText = dashboardSpeedText(ctx.s)
+    let isThreeDigitSpeed = strLen(speedText) >= 3
     let innerCorridorW = dMax(60.0, rightX - leftX - mPx(m, 44.0))
-    let baseHeroPt = speedInt >= 100 ? 128.0 : 160.0
-    let widthCappedPt = innerCorridorW / (speedInt >= 100 ? 2.15 : 1.55)
+    let baseHeroPt = isThreeDigitSpeed ? 128.0 : 160.0
+    let widthCappedPt = innerCorridorW / (isThreeDigitSpeed ? 2.15 : 1.55)
     let fontSize = dMin(mSp(m, baseHeroPt) * slot.scale, widthCappedPt)
 
     let speedColor = isRegen
@@ -240,7 +241,7 @@ private func drawAeroSpeedMonument(
         : mixColor(pal.textPrimary, rgba(255.0, 218.0, 226.0), fx.redlineGlow * 0.78)
 
     canvas.drawText(
-        text: "\(speedInt)",
+        text: speedText,
         x: cx - mPx(m, 3.0),
         y: r.minY + r.height * 0.52,
         size: fontSize,

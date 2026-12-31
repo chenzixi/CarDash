@@ -212,8 +212,7 @@ private fun drawAuroraMinimalHero(canvas: DashCanvas, ctx: DashThemeContext, sta
     canvas.drawText( text = snapshotClockText(s), x = hero.maxX, y = headerY, size = clockPt, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.RIGHT, monoDigits = true )
 
     // 2. Spacious Sculptural Hero Speed (zero side clutter)
-    val speedVal = iMax(0, roundInt(s.speedKmh))
-    val speedText = "${speedVal}"
+    val speedText = dashboardSpeedText(s)
     val isThreeDigit = strLen(speedText) >= 3
     val baseSpeedPt = if (isThreeDigit) 120.0 else 154.0
     val speedPt = dMin( mSp(m, baseSpeedPt), dMin(hero.height * 0.67, hero.width * (if (isThreeDigit) 0.46 else 0.56)) )

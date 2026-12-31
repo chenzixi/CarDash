@@ -1181,8 +1181,7 @@ private func hmDrawReactorDial(
     canvas.drawArc(cx: cx, cy: cy, radius: innerR * 0.88, startDeg: rotRing, endDeg: rotRing + 54.0, color: withAlpha(pal.secondary, 0.34), lineWidth: mLine(m, 1.4), cap: DashLineCap.round)
     canvas.drawArc(cx: cx, cy: cy, radius: innerR * 0.88, startDeg: rotRing + 180.0, endDeg: rotRing + 234.0, color: withAlpha(pal.primary, 0.34), lineWidth: mLine(m, 1.4), cap: DashLineCap.round)
 
-    let spdInt = iMax(0, roundInt(s.speedKmh))
-    let spdStr = "\(spdInt)"
+    let spdStr = dashboardSpeedText(s)
     let digits = strLen(spdStr)
     let baseHero = ringR * (digits >= 3 ? 0.64 : 0.76)
     let heroSize = dClamp(baseHero, mSp(m, 46.0), mSp(m, 96.0))

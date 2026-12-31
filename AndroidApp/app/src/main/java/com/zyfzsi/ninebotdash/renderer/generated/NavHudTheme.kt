@@ -175,15 +175,16 @@ private fun drawAeroSpeedMonument(canvas: DashCanvas, slot: SlotPlacement, ctx: 
     canvas.fillPath(path = rTri, color = pal.textPrimary)
 
     // Hero Speed Readout (auto-fits corridor width & compact screens)
-    val speedInt = iMax(0, roundInt(ctx.s.speedKmh))
+    val speedText = dashboardSpeedText(ctx.s)
+    val isThreeDigitSpeed = strLen(speedText) >= 3
     val innerCorridorW = dMax(60.0, rightX - leftX - mPx(m, 44.0))
-    val baseHeroPt = if (speedInt >= 100) 128.0 else 160.0
-    val widthCappedPt = innerCorridorW / (if (speedInt >= 100) 2.15 else 1.55)
+    val baseHeroPt = if (isThreeDigitSpeed) 128.0 else 160.0
+    val widthCappedPt = innerCorridorW / (if (isThreeDigitSpeed) 2.15 else 1.55)
     val fontSize = dMin(mSp(m, baseHeroPt) * slot.scale, widthCappedPt)
 
     val speedColor = if (isRegen) mixColor(pal.textPrimary, lightenColor(pal.accentRegen, 0.35), 0.35) else mixColor(pal.textPrimary, rgba(255.0, 218.0, 226.0), fx.redlineGlow * 0.78)
 
-    canvas.drawText( text = "${speedInt}", x = cx - mPx(m, 3.0), y = r.minY + r.height * 0.52, size = fontSize, weight = DashFontWeight.HEAVY, color = speedColor, align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(accent, 0.44 + fx.redlineGlow * 0.30), skew = 0.13, kern = mPx(m, -2.2) )
+    canvas.drawText( text = speedText, x = cx - mPx(m, 3.0), y = r.minY + r.height * 0.52, size = fontSize, weight = DashFontWeight.HEAVY, color = speedColor, align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(accent, 0.44 + fx.redlineGlow * 0.30), skew = 0.13, kern = mPx(m, -2.2) )
 
     canvas.drawText( text = "KM/H", x = cx, y = r.minY + r.height * 0.90, size = mSp(m, 15.0), weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.CENTER, skew = 0.08, kern = mPx(m, 3.8) )
 }

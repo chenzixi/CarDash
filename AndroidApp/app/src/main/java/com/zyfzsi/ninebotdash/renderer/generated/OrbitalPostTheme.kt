@@ -293,7 +293,7 @@ fun drawOrbitalPostTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: 
     orbitArt(canvas, orbitPortrait, stage.upperAltSlot.alpha)
     canvas.restore()
     val valid = orbitHasSpeed(s)
-    val speed = if (valid) fmt0(s.speedKmh) else "--"
+    val speed = if (valid) dashboardSpeedText(s) else "--"
     val dock = stage.navSlot.rect
     val x0 = if (stage.navDockedLeft) dMax(288.0, (dock.maxX - left) / sx + 5.0) else 288.0
     val x1 = if (stage.navDockedLeft) 516.0 else dMin(516.0, (dock.minX - left) / sx - 10.0)

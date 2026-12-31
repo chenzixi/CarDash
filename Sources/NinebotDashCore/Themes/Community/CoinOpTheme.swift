@@ -575,7 +575,7 @@ public func drawCoinOpTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveF
     let face = coinCabinet(canvas, coinBox(work, 0.286, 0.012, 0.428, 0.827))
     let validSpeed = s.isSimulated || s.telemetrySource == TelemetrySource.demo || (s.telemetrySource == TelemetrySource.gpsIMU ? s.hasGPSFix : s.bleConnected)
     let hasSpeed = validSpeed && s.speedKmh >= 0.0
-    let speed = hasSpeed ? fmt0(s.speedKmh) : "--"
+    let speed = hasSpeed ? dashboardSpeedText(s) : "--"
     coinPixelText(canvas, speed, coinBox(face, 0.045, 0.07, 0.91, 0.66), coinWhite)
     coinPixelText(canvas, "km/h", coinBox(face, 0.20, 0.79, 0.60, 0.17), coinWhite)
     coinLoad(canvas, face, ctx)

@@ -15,18 +15,18 @@ struct LyricMusicSettingsView: View {
             Section {
                 Toggle(isOn: $music.isDashboardEnabled) {
                     lyricSettingLabel(
-                        title: "投屏显示歌词仪表",
+                        title: "在主题中启用音乐仪表",
                         subtitle: music.isDashboardEnabled
-                            ? "当前投屏画面已切换为歌词仪表（保留速度、档位、电量与续航）"
-                            : "开启后整屏切换为深蓝歌词仪表，关闭后恢复当前主题",
+                            ? "当前投屏画面为「音乐仪表」主题（保留速度、档位、电量与续航）"
+                            : "开启后投屏切换为深蓝歌词仪表，也可在「主题」列表直接选择「音乐仪表」",
                         icon: "music.note.list",
                         tint: DS.accent
                     )
                 }
             } header: {
-                Text("歌词仪表")
+                Text("音乐仪表")
             } footer: {
-                Text("歌词仪表会覆盖当前主题绘制；切换主题不会关闭歌词仪表，可随时在此关闭。")
+                Text("「音乐仪表」已加入主题列表；在主题页选择其他任意主题会自动退出音乐仪表，也可随时在此关闭。")
             }
 
             Section("QQ 音乐账号") {
@@ -183,6 +183,24 @@ struct LyricMusicSettingsView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                }
+
+                if music.hasMoreSearchResults {
+                    Button {
+                        music.loadMoreSearchResults()
+                    } label: {
+                        HStack(spacing: 8) {
+                            if music.isLoadingMoreSearch {
+                                ProgressView()
+                                    .controlSize(.small)
+                            }
+                            Text(music.isLoadingMoreSearch ? "正在加载更多…" : "加载更多搜索结果")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(DS.accent)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+                    }
+                    .disabled(music.isLoadingMoreSearch)
                 }
             }
 

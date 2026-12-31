@@ -585,7 +585,7 @@ private func drawWarpSpeedCore(
     }
 
     // L1 Hero Speed Numerals
-    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let speedText = dashboardSpeedText(s)
     let basePt = strLen(speedText) >= 3 ? 98.0 : 126.0
     let digitSz = dMax(mSp(m, 42.0), basePt * rs)
     let bottomTint = fx.redlineGlow > 0.20

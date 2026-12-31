@@ -302,9 +302,11 @@ fun drawLightDotsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Re
     }
 
     val glow = rgba(0.0, 0.0, 0.0, 0.8)
-    val started = s.speedKmh >= 1.0 || s.maxSpeedKmh >= 1.0
+    val gearText = dashboardSpeedText(s)
+    val isGearLetter = gearText == "P" || gearText == "H" || gearText == "R"
+    val started = s.speedKmh >= 1.0 || s.maxSpeedKmh >= 1.0 || isGearLetter
     if (started) {
-        val spStr = "${iMax(0, roundInt(s.speedKmh))}"
+        val spStr = if (isGearLetter) gearText else "${iMax(0, roundInt(s.speedKmh))}"
         val baseSp = if (strLen(spStr) >= 3) 114.0 else 132.0
         val maxFitSp = dMax(mSp(m, 64.0), (halfClear * 2.0) / (toDouble(iMax(2, strLen(spStr))) * 0.62))
         val spSize = dMin(mSp(m, baseSp), maxFitSp)

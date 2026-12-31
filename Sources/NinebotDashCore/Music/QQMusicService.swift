@@ -396,7 +396,7 @@ public actor QQMusicService {
 
     // MARK: - Search
 
-    public func searchSongs(keyword: String, limit: Int = 20) async throws -> [QQMusicTrack] {
+    public func searchSongs(keyword: String, limit: Int = 30, page: Int = 1) async throws -> [QQMusicTrack] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
         var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp")
@@ -404,7 +404,7 @@ public actor QQMusicService {
             URLQueryItem(name: "format", value: "json"),
             URLQueryItem(name: "w", value: query),
             URLQueryItem(name: "n", value: String(max(1, min(limit, 30)))),
-            URLQueryItem(name: "p", value: "1"),
+            URLQueryItem(name: "p", value: String(max(1, page))),
             URLQueryItem(name: "t", value: "0")
         ]
         guard let url = components?.url else { return [] }

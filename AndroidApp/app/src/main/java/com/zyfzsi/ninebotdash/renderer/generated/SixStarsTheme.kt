@@ -79,7 +79,12 @@ private fun sixCell(canvas: DashCanvas, x: Double, y: Double, width: Double, hei
     }
 }
 
-private fun sixSpeed(canvas: DashCanvas, kmh: Double) {
+private fun sixSpeed(canvas: DashCanvas, kmh: Double, speedText: String) {
+    if (speedText == "P" || speedText == "H" || speedText == "R") {
+        canvas.drawText(text = speedText, x = 440.0, y = 358.0, size = 196.0, weight = DashFontWeight.HEAVY, color = sixCream(), align = DashTextAlign.CENTER, skew = 0.16)
+        sixSpeedTrim(canvas = canvas)
+        return
+    }
     val speed = iMax(0, roundInt(kmh))
     val count = strLen("${speed}")
     val naturalWidth = 222.0 + 188.0 * toDouble(count - 1)
@@ -523,7 +528,7 @@ fun drawSixStarsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Rea
         canvas.translate(dx = 52.0, dy = 17.0)
         canvas.scale(sx = 0.96, sy = 0.96)
     }
-    sixSpeed(canvas = canvas, kmh = s.speedKmh)
+    sixSpeed(canvas = canvas, kmh = s.speedKmh, speedText = dashboardSpeedText(s))
     canvas.restore()
     sixPeakSpeed(canvas = canvas, maxSpeedKmh = s.maxSpeedKmh)
     sixLoad(canvas = canvas, ctx = ctx, iconAspect = iconAspect)

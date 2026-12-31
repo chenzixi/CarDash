@@ -138,7 +138,7 @@ extension DashboardRenderer {
                 width: index % 3 == 0 ? 1.8 : 1.2
             )
         }
-        let speedText = String(format: "%.0f", max(0.0, snapshot.speedKmh))
+        let speedText = dashboardSpeedText(snapshot)
         canvas.drawText(
             text: speedText, x: gx, y: gy - 8 * fs,
             size: gr * 0.86, weight: .heavy, color: white,
@@ -166,7 +166,7 @@ extension DashboardRenderer {
 
         if state.lines.isEmpty {
             let message = state.statusText.isEmpty
-                ? "在设置 → 歌词仪表 中搜索并播放 QQ 音乐"
+                ? "在音乐页搜索并播放 QQ 音乐"
                 : state.statusText
             let wrapped = lyricWrap(message, maxWidth: stageW * 0.90, fontSize: 28 * fs, maxLines: 3)
             let lineGap = 42 * fs

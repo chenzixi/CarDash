@@ -452,7 +452,7 @@ private fun drawWarpSpeedCore(canvas: DashCanvas, cx: Double, cy: Double, arcR: 
     }
 
     // L1 Hero Speed Numerals
-    val speedText = "${iMax(0, roundInt(s.speedKmh))}"
+    val speedText = dashboardSpeedText(s)
     val basePt = if (strLen(speedText) >= 3) 98.0 else 126.0
     val digitSz = dMax(mSp(m, 42.0), basePt * rs)
     val bottomTint = if (fx.redlineGlow > 0.20) mixColor(rgba(218.0, 246.0, 255.0), rgba(255.0, 146.0, 168.0), fx.redlineGlow) else mixColor(rgba(218.0, 248.0, 255.0), lightenColor(accent, 0.56), 0.36 + 0.34 * fx.warpSurge)

@@ -544,8 +544,7 @@ private fun drawPureMapSpeedAndHeader(canvas: DashCanvas, ctx: DashThemeContext,
     canvas.drawText( text = truncateLabel(rightTag, 10), x = tagRightX, y = row1Y, size = metaPt, weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.RIGHT, monoDigits = true, glowColor = textHalo )
 
     // 2. Permanent Upper-Left Hero Speed ("左边本来放车速的地方显示速度")
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val speedStr = "${speedInt}"
+    val speedStr = dashboardSpeedText(s)
     val isThreeDigit = strLen(speedStr) >= 3
     val baseHeroPt = if (isThreeDigit) 88.0 else 112.0
     val maxByWidth = hud.width / (if (isThreeDigit) 2.28 else 1.56)

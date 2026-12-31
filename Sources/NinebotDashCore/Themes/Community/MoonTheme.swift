@@ -401,8 +401,7 @@ public func drawMoonTheme(
     drawMoonRings(canvas: canvas, cx: cx, cy: cy, r: moonR, m: m)
     drawMoonPowerArc(canvas: canvas, cx: cx, cy: cy, r: moonR, m: m, out: out, reg: reg, pal: pal)
 
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let spStr = "\(speedInt)"
+    let spStr = dashboardSpeedText(s)
     let spSize = mSp(m, strLen(spStr) >= 3 ? 92.0 : 104.0)
     canvas.drawText(
         text: spStr, x: cx, y: cy - moonR * 0.06,

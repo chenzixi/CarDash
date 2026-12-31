@@ -418,7 +418,7 @@ fun drawPocketArcadeTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX:
     val screen = pocketArcadeCabinet(canvas, pocketBox(work, 1.0 / 3.0, 0.014, 1.0 / 3.0, 0.798))
     val speedAvailable = s.isSimulated || s.telemetrySource == TelemetrySource.DEMO || (if (s.telemetrySource == TelemetrySource.GPS_IMU) s.hasGPSFix else s.bleConnected)
     val hasSpeed = speedAvailable && s.speedKmh >= 0.0
-    val speed = if (hasSpeed) fmt0(s.speedKmh) else "--"
+    val speed = if (hasSpeed) dashboardSpeedText(s) else "--"
     pocketLabel(canvas, speed, pocketBox(screen, 0.04, 0.04, 0.92, 0.66), pocketCream)
     pocketLabel(canvas, "KM/H", pocketBox(screen, 0.20, 0.79, 0.60, 0.17), pocketCream)
 

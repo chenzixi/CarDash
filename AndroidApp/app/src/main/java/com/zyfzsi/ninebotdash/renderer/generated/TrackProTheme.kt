@@ -146,8 +146,13 @@ fun drawTrackProTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Rea
     val splitX = speedPanel.minX + speedPanel.width * (if (isCompactHero) 0.54 else 0.56)
     val numCy = speedPanel.midY + mHy(m, 8.0)
 
-    canvas.drawText( text = fmtInt2(whole), x = splitX, y = numCy, size = mainSz, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.RIGHT, monoDigits = true )
-    canvas.drawText( text = ".${fracDigit}", x = splitX + mWx(m, 6.0), y = numCy + mainSz * 0.18, size = decSz, weight = DashFontWeight.BOLD, color = pal.accentPrimary, align = DashTextAlign.LEFT, monoDigits = true )
+    val gearText = dashboardSpeedText(s)
+    if (gearText == "P" || gearText == "H" || gearText == "R") {
+        canvas.drawText( text = gearText, x = speedPanel.minX + speedPanel.width * 0.47, y = numCy, size = mainSz, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true )
+    } else {
+        canvas.drawText( text = fmtInt2(whole), x = splitX, y = numCy, size = mainSz, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.RIGHT, monoDigits = true )
+        canvas.drawText( text = ".${fracDigit}", x = splitX + mWx(m, 6.0), y = numCy + mainSz * 0.18, size = decSz, weight = DashFontWeight.BOLD, color = pal.accentPrimary, align = DashTextAlign.LEFT, monoDigits = true )
+    }
     canvas.drawText( text = "KM/H", x = speedPanel.maxX - mWx(m, 20.0), y = speedPanel.minY + mHy(m, 54.0), size = mSp(m, 19.0), weight = DashFontWeight.HEAVY, color = pal.textMuted, align = DashTextAlign.RIGHT )
 
     val bat = ctx.battery

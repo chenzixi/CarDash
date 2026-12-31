@@ -286,7 +286,7 @@ fun drawWindlineTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Rea
     windArt(canvas, windPortrait, stage.upperAltSlot.alpha)
     canvas.restore()
     val valid = windHasSpeed(s)
-    val speed = if (valid) fmt0(s.speedKmh) else "--"
+    val speed = if (valid) dashboardSpeedText(s) else "--"
     val dock = stage.navSlot.rect
     val x0 = if (stage.navDockedLeft) dMax(268.0, (dock.maxX - left) / sx + 7.0) else 268.0
     val x1 = if (stage.navDockedLeft) 595.0 else dMin(595.0, (dock.minX - left) / sx - 7.0)

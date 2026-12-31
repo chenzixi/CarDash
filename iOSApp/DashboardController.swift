@@ -1412,6 +1412,10 @@ final class DashboardController: ObservableObject {
     }
 
     func selectThemeSelection(_ selection: ThemeSelection) {
+        // 音乐仪表已作为主题接入主题列表：选择任意普通主题时自动退出音乐仪表。
+        if LyricDashboardCoordinator.shared.isDashboardEnabled {
+            LyricDashboardCoordinator.shared.isDashboardEnabled = false
+        }
         let resolved: ThemeSelection
         switch selection {
         case .builtin(let t):
@@ -1431,6 +1435,13 @@ final class DashboardController: ObservableObject {
         syncActiveThemeWallpaperToPipeline()
         syncGearPollingModeToBLEClient()
         syncTFTNaviThemeToBLEClient(forceSend: false)
+    }
+
+    /// 在主题列表中启用「音乐仪表」主题（保留当前底层主题，退出时恢复）。
+    func activateMusicDashboardTheme() {
+        if !LyricDashboardCoordinator.shared.isDashboardEnabled {
+            LyricDashboardCoordinator.shared.isDashboardEnabled = true
+        }
     }
 
     func refreshInstalledHotThemesList() {

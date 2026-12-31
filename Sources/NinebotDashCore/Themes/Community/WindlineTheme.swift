@@ -295,7 +295,7 @@ public func drawWindlineTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
     windArt(canvas, windPortrait, stage.upperAltSlot.alpha)
     canvas.restore()
     let valid = windHasSpeed(s)
-    let speed = valid ? fmt0(s.speedKmh) : "--"
+    let speed = valid ? dashboardSpeedText(s) : "--"
     let dock = stage.navSlot.rect
     let x0 = stage.navDockedLeft ? dMax(268.0, (dock.maxX - left) / sx + 7.0) : 268.0
     let x1 = stage.navDockedLeft ? 595.0 : dMin(595.0, (dock.minX - left) / sx - 7.0)

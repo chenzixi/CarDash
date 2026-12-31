@@ -730,7 +730,7 @@ private fun drawFireflySpeedReactor(canvas: DashCanvas, cx: Double, cy: Double, 
     }
 
     // L1 HERO SPEED DIGITS (114pt / 92pt for 3-digit — crystal clear at 60cm on 5-inch TFT!)
-    val speedText = "${iMax(0, roundInt(s.speedKmh))}"
+    val speedText = dashboardSpeedText(s)
     val digitSize = if (speedText.length >= 3) 90.0 else 114.0
     val glowCol = fireflySpeedColor(frac, pal = pal)
     canvas.drawGradientText( text = speedText, x = cx - 2.0, y = cy - 10.0, size = digitSize, colors = listOf(rgba(255.0, 255.0, 255.0), rgba(222.0, 255.0, 246.0), lightenColor(glowCol, 0.30)), glowColor = withAlpha(glowCol, 0.72 + 0.24 * pulse), skew = 0.13, align = DashTextAlign.CENTER, kern = 0.0, horizontal = false )

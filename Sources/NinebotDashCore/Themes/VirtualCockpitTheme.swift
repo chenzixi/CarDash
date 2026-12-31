@@ -621,10 +621,10 @@ private func drawCockpitMainDial(
     )
 
     // Metallic chrome-gradient Hero Digital Speed
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let speedPt = speedInt >= 100 ? 86.0 : 100.0
+    let speedText = dashboardSpeedText(s)
+    let speedPt = strLen(speedText) >= 3 ? 86.0 : 100.0
     canvas.drawGradientText(
-        text: "\(speedInt)",
+        text: speedText,
         x: cx, y: cy + 8.0 * ds,
         size: dMax(mSp(m, 38.0), speedPt * ds),
         colors: [rgba(255.0, 255.0, 255.0), rgba(244.0, 248.0, 255.0), rgba(196.0, 208.0, 226.0)],

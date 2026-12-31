@@ -184,7 +184,7 @@ private fun proudHero(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashTheme
     val r = stage.upperHeroSlot.rect
     val m = ctx.metrics
     val narrow = r.width < r.height * 2.04
-    val speed = iMax(0, roundInt(ctx.s.speedKmh))
+    val speedText = dashboardSpeedText(ctx.s)
     val flagW = dMin(r.width * (if (narrow) 0.51 else 0.46), r.height * 1.28)
     val flagX = r.maxX - flagW
     val flagY = r.y + r.height * 0.075
@@ -200,7 +200,7 @@ private fun proudHero(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashTheme
 
     val numberX = r.x + r.width * (if (narrow) 0.025 else 0.195)
     val numberW = flagX + flagW * 0.39 - numberX
-    val digits = toDouble(iMax(2, strLen("${speed}")))
+    val digits = toDouble(iMax(2, strLen(speedText)))
     val size = dMin(r.height * (if (narrow) 0.67 else 0.75), numberW / (digits * 0.91 + 0.12))
     val cy = r.y + r.height * (if (narrow) 0.36 else 0.47)
     val unitSize = dMin(mSp(m, 25.0), r.height * 0.115)
@@ -209,7 +209,12 @@ private fun proudHero(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashTheme
     val unitRight = flag.minX + flagW * 0.59
     val unit = DashRect(x = unitRight - unitW, y = unitY - unitSize * 0.70, width = unitW, height = unitSize * 1.40)
     proudCut(canvas = canvas, r = unit, leftCut = 0.0, rightCut = unitSize * 0.70, ink = pal.bgPrimary)
-    proudSpeed(canvas = canvas, speed = speed, x = numberX + numberW * 0.50, y = cy, height = size, outline = mPx(m, 10.0) * smoothstep(dClamp((rush - 0.13) / 0.47, 0.0, 1.0)), ink = pal.textPrimary)
+    val proudOutline = mPx(m, 10.0) * smoothstep(dClamp((rush - 0.13) / 0.47, 0.0, 1.0))
+    if (speedText == "P" || speedText == "H" || speedText == "R") {
+        canvas.drawText(text = speedText, x = numberX + numberW * 0.50, y = cy, size = size * 0.82, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, skew = 0.12)
+    } else {
+        proudSpeed(canvas = canvas, speed = iMax(0, roundInt(ctx.s.speedKmh)), x = numberX + numberW * 0.50, y = cy, height = size, outline = proudOutline, ink = pal.textPrimary)
+    }
     canvas.drawText(text = "km/h", x = unit.maxX - unitSize * 0.82, y = unitY, size = unitSize, weight = DashFontWeight.BOLD, color = pal.textPrimary, align = DashTextAlign.RIGHT, skew = 0.12)
 
     val edge = dMax(stage.upperFreeRect.x, r.x - mWx(m, 18.0))

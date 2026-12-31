@@ -447,14 +447,32 @@ private struct MusicSearchContentView: View {
                             .padding(.horizontal, 16)
                     }
                 } else {
-                    HStack(alignment: .firstTextBaseline) {
+                    HStack(alignment: .center, spacing: 8) {
                         Text("搜索结果")
                             .font(.headline)
                             .foregroundStyle(DS.textPrimary)
-                        Spacer()
-                        Text("\(music.searchResults.count) 首")
+                        Text(music.hasMoreSearchResults ? "已显示 \(music.searchResults.count) 首" : "共 \(music.searchResults.count) 首")
                             .font(.caption)
                             .foregroundStyle(DS.textSecondary)
+                        Spacer()
+                        Button {
+                            guard let first = music.searchResults.first else { return }
+                            music.play(first, queue: music.searchResults)
+                            openNowPlaying()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("播放全部")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(DS.onAccent)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(DS.accent, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("播放全部搜索结果")
                     }
                     .padding(.horizontal, 16)
 
@@ -473,6 +491,26 @@ private struct MusicSearchContentView: View {
                             }
                             .buttonStyle(.plain)
                             Divider().opacity(0.55)
+                        }
+                        if music.hasMoreSearchResults {
+                            Button {
+                                music.loadMoreSearchResults()
+                            } label: {
+                                HStack(spacing: 8) {
+                                    if music.isLoadingMoreSearch {
+                                        ProgressView()
+                                            .controlSize(.small)
+                                    }
+                                    Text(music.isLoadingMoreSearch ? "正在加载更多…" : "加载更多")
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .foregroundStyle(DS.accentText)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(music.isLoadingMoreSearch)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -867,68 +905,77 @@ private struct MusicMiniPlayerBar: View {
 
     var body: some View {
         if let track = music.currentTrack {
-            VStack(spacing: 0) {
-                Divider()
-                HStack(spacing: 10) {
-                    Button(action: openNowPlaying) {
-                        HStack(spacing: 10) {
-                            MusicArtworkView(urlString: track.coverURL, size: 44, cornerRadius: 10)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(track.name)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(DS.textPrimary)
-                                    .lineLimit(1)
-                                Text(music.lyricStatusText == "正在获取播放地址…"
-                                     ? "正在加载…"
-                                     : track.artist)
-                                    .font(.caption2)
-                                    .foregroundStyle(DS.textSecondary)
-                                    .lineLimit(1)
-                            }
+            HStack(spacing: 10) {
+                Button(action: openNowPlaying) {
+                    HStack(spacing: 10) {
+                        MusicArtworkView(urlString: track.coverURL, size: 44, cornerRadius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(track.name)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(DS.textPrimary)
+                                .lineLimit(1)
+                            Text(music.lyricStatusText == "正在获取播放地址…"
+                                 ? "正在加载…"
+                                 : [track.artist, track.album].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(.caption2)
+                                .foregroundStyle(DS.textSecondary)
+                                .lineLimit(1)
                         }
-                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        music.playPrevious()
-                    } label: {
-                        Image(systemName: "backward.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(DS.textSecondary)
-                            .frame(width: 30, height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("上一首")
-
-                    Button {
-                        music.togglePlayPause()
-                    } label: {
-                        Image(systemName: music.isPlaying ? "pause.circle.fill" : "play.circle.fill")
-                            .font(.system(size: 34))
-                            .foregroundStyle(DS.accent)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(music.isPlaying ? "暂停" : "播放")
-
-                    Button {
-                        music.playNext()
-                    } label: {
-                        Image(systemName: "forward.fill")
-                            .font(.system(size: 14))
-                            .foregroundStyle(music.canPlayNext ? DS.textSecondary : DS.textTertiary.opacity(0.5))
-                            .frame(width: 30, height: 36)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!music.canPlayNext)
-                    .accessibilityLabel("下一首")
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 4)
+
+                Button {
+                    music.playPrevious()
+                } label: {
+                    Image(systemName: "backward.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(DS.textPrimary)
+                        .frame(width: 34, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("上一首")
+
+                Button {
+                    music.togglePlayPause()
+                } label: {
+                    Image(systemName: music.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.system(size: 20))
+                        .foregroundStyle(DS.textPrimary)
+                        .frame(width: 38, height: 42)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(music.isPlaying ? "暂停" : "播放")
+
+                Button {
+                    music.playNext()
+                } label: {
+                    Image(systemName: "forward.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(DS.textPrimary.opacity(music.canPlayNext ? 1.0 : 0.32))
+                        .frame(width: 34, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!music.canPlayNext)
+                .accessibilityLabel("下一首")
             }
-            .background(.ultraThinMaterial)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .adaptiveGlassSurface(
+                Capsule(style: .continuous),
+                accent: DS.accent,
+                depth: 0.95,
+                interactive: true
+            )
+            .padding(.horizontal, 14)
+            .padding(.top, 6)
+            .padding(.bottom, 8)
         }
     }
 }
@@ -1063,7 +1110,19 @@ private struct MusicNowPlayingView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 28) {
+        HStack(spacing: 18) {
+            Button {
+                music.toggleShuffle()
+            } label: {
+                Image(systemName: "shuffle")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(music.isShuffleEnabled ? Color(red: 0.55, green: 0.82, blue: 1.0) : Color.white.opacity(0.45))
+                    .frame(width: 42, height: 46)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("随机播放")
+            .accessibilityValue(music.isShuffleEnabled ? "已开启" : "已关闭")
+
             Button {
                 music.playPrevious()
             } label: {
@@ -1098,8 +1157,29 @@ private struct MusicNowPlayingView: View {
             .buttonStyle(.plain)
             .disabled(!music.canPlayNext)
             .accessibilityLabel("下一首")
+
+            Button {
+                music.cycleRepeatMode()
+            } label: {
+                Image(systemName: music.repeatMode == .one ? "repeat.1" : "repeat")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(music.repeatMode == .off ? Color.white.opacity(0.45) : Color(red: 0.55, green: 0.82, blue: 1.0))
+                    .frame(width: 42, height: 46)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("循环模式")
+            .accessibilityValue(music.repeatMode.title)
         }
         .padding(.top, 2)
+        .overlay(alignment: .bottom) {
+            if music.repeatMode != .off {
+                Text(music.repeatMode.title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.55, green: 0.82, blue: 1.0).opacity(0.9))
+                    .offset(y: 11)
+            }
+        }
+        .padding(.bottom, music.repeatMode == .off ? 0 : 10)
     }
 
     @ViewBuilder

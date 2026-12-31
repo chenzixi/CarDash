@@ -538,7 +538,7 @@ private func asukaSpeed(_ c: DashCanvas, _ ctx: DashThemeContext, _ box: DashRec
     let faceH = box.height - railH
     let cy = box.minY + railH + faceH * 0.44
     asukaPowerArc(c, ctx, box, cy, faceH, railLight)
-    let speed = fmt0(dMax(0.0, ctx.s.speedKmh))
+    let speed = dashboardSpeedText(ctx.s)
     let nudge = dMin(mWx(m, 7.0), box.width * 0.031)
     let speedX = box.minX + box.width * 0.59 + (speedOnLeft ? -nudge : nudge)
     let size = dMin(faceH * dLerp(0.56, 0.67, mapMix), box.width * (strLen(speed) > 2 ? 0.40 : 0.58))

@@ -61,7 +61,12 @@ private func sixCell(canvas: DashCanvas, x: Double, y: Double, width: Double, he
     }
 }
 
-private func sixSpeed(canvas: DashCanvas, kmh: Double) {
+private func sixSpeed(canvas: DashCanvas, kmh: Double, speedText: String) {
+    if speedText == "P" || speedText == "H" || speedText == "R" {
+        canvas.drawText(text: speedText, x: 440.0, y: 358.0, size: 196.0, weight: DashFontWeight.heavy, color: sixCream(), align: DashTextAlign.center, skew: 0.16)
+        sixSpeedTrim(canvas: canvas)
+        return
+    }
     let speed = iMax(0, roundInt(kmh))
     let count = strLen("\(speed)")
     let naturalWidth = 222.0 + 188.0 * toDouble(count - 1)
@@ -504,7 +509,7 @@ public func drawSixStarsTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiv
         canvas.translate(dx: 52.0, dy: 17.0)
         canvas.scale(sx: 0.96, sy: 0.96)
     }
-    sixSpeed(canvas: canvas, kmh: s.speedKmh)
+    sixSpeed(canvas: canvas, kmh: s.speedKmh, speedText: dashboardSpeedText(s))
     canvas.restore()
     sixPeakSpeed(canvas: canvas, maxSpeedKmh: s.maxSpeedKmh)
     sixLoad(canvas: canvas, ctx: ctx, iconAspect: iconAspect)

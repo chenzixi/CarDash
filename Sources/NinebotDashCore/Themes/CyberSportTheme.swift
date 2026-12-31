@@ -286,8 +286,7 @@ private func drawCyberCenterSpeedometer(
         canvas.fillCircle(cx: tx, cy: ty, radius: mPx(m, 5.0), color: rgba(255.0, 255.0, 255.0))
     }
 
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let spStr = "\(speedInt)"
+    let spStr = dashboardSpeedText(s)
     let spSize = mSp(m, strLen(spStr) >= 3 ? 92.0 : 108.0)
     canvas.drawText(
         text: spStr, x: cx, y: cy - mHy(m, 6.0),

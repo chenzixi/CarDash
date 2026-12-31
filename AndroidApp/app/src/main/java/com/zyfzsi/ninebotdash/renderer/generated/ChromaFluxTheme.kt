@@ -606,7 +606,7 @@ private fun drawChromaPowerArcs(c: DashCanvas, hero: DashRect, cy: Double, fontS
 
 private fun drawChromaReadout(c: DashCanvas, hero: DashRect, ctx: DashThemeContext, pal: DashThemePalette, field: ChromaPair, speed: Double, minLine: Double) {
     val live = ctx.s.isSimulated || ctx.s.telemetrySource == TelemetrySource.DEMO || ctx.s.bleConnected || ctx.s.hasGPSFix
-    val digits = if (live) "${roundInt(speed)}" else "--"
+    val digits = if (live) dashboardSpeedText(ctx.s) else "--"
     val count = toDouble(strLen(digits))
     val pt = dMin(113.0, dMin(hero.height * 0.66, hero.width * 0.65 / (count * 0.67 + 0.10)))
     val cy = hero.minY + hero.height * 0.40

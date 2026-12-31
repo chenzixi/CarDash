@@ -490,10 +490,10 @@ private fun drawKinetikPowerRing(canvas: DashCanvas, cx: Double, cy: Double, rim
     canvas.drawText(text = rightTag, x = cx + rimR * 0.88, y = cy + rimR * 0.66, size = mSp(m, 11.5), weight = DashFontWeight.BOLD, color = if (fill >= 0.78) pal.accentSecondary else pal.textMuted, align = DashTextAlign.CENTER, monoDigits = true)
 
     // Center Hero Speed
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val speedPt = if (speedInt >= 100) 94.0 else 120.0
+    val speedText = dashboardSpeedText(s)
+    val speedPt = if (strLen(speedText) >= 3) 94.0 else 120.0
     val speedSz = dMax(mSp(m, 42.0), speedPt * rs)
-    canvas.drawText( text = "${speedInt}", x = cx, y = cy - 10.0 * rs, size = speedSz, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true, glowColor = rgba(255.0, 255.0, 255.0, 0.12) )
+    canvas.drawText( text = speedText, x = cx, y = cy - 10.0 * rs, size = speedSz, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true, glowColor = rgba(255.0, 255.0, 255.0, 0.12) )
     canvas.drawText( text = "km/h", x = cx, y = cy + 48.0 * rs, size = mSp(m, 14.0), weight = DashFontWeight.BOLD, color = pal.textMuted, align = DashTextAlign.CENTER, kern = mPx(m, 1.4) )
 
     // Center-Bottom Unified Integer-Watt Power (`1200 W`, NEVER `kW`!) <-> Longitudinal G (`±G`) Readout

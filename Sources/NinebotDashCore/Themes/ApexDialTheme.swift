@@ -681,8 +681,7 @@ private func drawApexMasterDial(
         kern: mPx(m, 2.6)
     )
 
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let speedText = "\(speedInt)"
+    let speedText = dashboardSpeedText(s)
     let baseSpeedPt = strLen(speedText) >= 3 ? 108.0 : 132.0
     let speedPt = dMin(dMax(mSp(m, 44.0), baseSpeedPt * ds), outerR * (strLen(speedText) >= 3 ? 0.54 : 0.65))
     let speedGlow = redGlow > 0.25 ? withAlpha(pal.accentDanger, 0.36 * redGlow) : rgba(255.0, 255.0, 255.0, 0.12)

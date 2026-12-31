@@ -608,11 +608,11 @@ private func drawKinetikPowerRing(
     canvas.drawText(text: rightTag, x: cx + rimR * 0.88, y: cy + rimR * 0.66, size: mSp(m, 11.5), weight: DashFontWeight.bold, color: fill >= 0.78 ? pal.accentSecondary : pal.textMuted, align: DashTextAlign.center, monoDigits: true)
 
     // Center Hero Speed
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let speedPt = speedInt >= 100 ? 94.0 : 120.0
+    let speedText = dashboardSpeedText(s)
+    let speedPt = strLen(speedText) >= 3 ? 94.0 : 120.0
     let speedSz = dMax(mSp(m, 42.0), speedPt * rs)
     canvas.drawText(
-        text: "\(speedInt)",
+        text: speedText,
         x: cx, y: cy - 10.0 * rs,
         size: speedSz, weight: DashFontWeight.heavy,
         color: pal.textPrimary, align: DashTextAlign.center, monoDigits: true,

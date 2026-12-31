@@ -271,7 +271,7 @@ private fun drawPinkWormholeSpeedCore(canvas: DashCanvas, cx: Double, cy: Double
         }
     }
     // 大号速度数字
-    val speedNum = "${iMax(0, roundInt(s.speedKmh))}"
+    val speedNum = dashboardSpeedText(s)
     val basePt = if (strLen(speedNum) >= 3) 94.0 else 122.0
     val digitSz = dMax(mSp(m, 40.0), basePt * rs)
     val bottomTint = if (fx.redlineGlow > 0.20) mixColor(rgba(255.0, 220.0, 230.0), wp.magentaPurple, fx.redlineGlow) else mixColor(rgba(255.0, 222.0, 232.0), lightenColor(accent, 0.52), 0.34 + 0.32 * fx.disturbanceIndex)

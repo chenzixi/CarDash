@@ -329,8 +329,7 @@ fun drawMoonTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX: Reactiv
     drawMoonRings(canvas = canvas, cx = cx, cy = cy, r = moonR, m = m)
     drawMoonPowerArc(canvas = canvas, cx = cx, cy = cy, r = moonR, m = m, out = out, reg = reg, pal = pal)
 
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val spStr = "${speedInt}"
+    val spStr = dashboardSpeedText(s)
     val spSize = mSp(m,if (strLen(spStr) >= 3) 92.0 else 104.0)
     canvas.drawText( text = spStr, x = cx, y = cy - moonR * 0.06, size = spSize, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true, glowColor = rgba(0.0, 0.0, 0.0, 0.6) )
     canvas.drawText( text = "km/h", x = cx, y = cy + moonR * 0.60, size = mSp(m, 15.0), weight = DashFontWeight.BOLD, color = rgba(255.0, 255.0, 255.0, 0.72), align = DashTextAlign.CENTER )

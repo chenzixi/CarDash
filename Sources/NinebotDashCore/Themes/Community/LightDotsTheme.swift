@@ -370,9 +370,11 @@ public func drawLightDotsTheme(
     }
 
     let glow = rgba(0.0, 0.0, 0.0, 0.8)
-    let started = s.speedKmh >= 1.0 || s.maxSpeedKmh >= 1.0
+    let gearText = dashboardSpeedText(s)
+    let isGearLetter = gearText == "P" || gearText == "H" || gearText == "R"
+    let started = s.speedKmh >= 1.0 || s.maxSpeedKmh >= 1.0 || isGearLetter
     if started {
-        let spStr = "\(iMax(0, roundInt(s.speedKmh)))"
+        let spStr = isGearLetter ? gearText : "\(iMax(0, roundInt(s.speedKmh)))"
         let baseSp = strLen(spStr) >= 3 ? 114.0 : 132.0
         let maxFitSp = dMax(mSp(m, 64.0), (halfClear * 2.0) / (toDouble(iMax(2, strLen(spStr))) * 0.62))
         let spSize = dMin(mSp(m, baseSp), maxFitSp)

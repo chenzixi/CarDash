@@ -297,7 +297,7 @@ public func drawOrbitalPostTheme(canvas: DashCanvas, powerFX: PowerFXState, reac
     orbitArt(canvas, orbitPortrait, stage.upperAltSlot.alpha)
     canvas.restore()
     let valid = orbitHasSpeed(s)
-    let speed = valid ? fmt0(s.speedKmh) : "--"
+    let speed = valid ? dashboardSpeedText(s) : "--"
     let dock = stage.navSlot.rect
     let x0 = stage.navDockedLeft ? dMax(288.0, (dock.maxX - left) / sx + 5.0) : 288.0
     let x1 = stage.navDockedLeft ? 516.0 : dMin(516.0, (dock.minX - left) / sx - 10.0)

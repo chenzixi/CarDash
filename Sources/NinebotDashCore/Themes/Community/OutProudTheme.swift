@@ -171,7 +171,7 @@ private func proudHero(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashThem
     let r = stage.upperHeroSlot.rect
     let m = ctx.metrics
     let narrow = r.width < r.height * 2.04
-    let speed = iMax(0, roundInt(ctx.s.speedKmh))
+    let speedText = dashboardSpeedText(ctx.s)
     let flagW = dMin(r.width * (narrow ? 0.51 : 0.46), r.height * 1.28)
     let flagX = r.maxX - flagW
     let flagY = r.y + r.height * 0.075
@@ -187,7 +187,7 @@ private func proudHero(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashThem
 
     let numberX = r.x + r.width * (narrow ? 0.025 : 0.195)
     let numberW = flagX + flagW * 0.39 - numberX
-    let digits = toDouble(iMax(2, strLen("\(speed)")))
+    let digits = toDouble(iMax(2, strLen(speedText)))
     let size = dMin(r.height * (narrow ? 0.67 : 0.75), numberW / (digits * 0.91 + 0.12))
     let cy = r.y + r.height * (narrow ? 0.36 : 0.47)
     let unitSize = dMin(mSp(m, 25.0), r.height * 0.115)
@@ -196,7 +196,12 @@ private func proudHero(canvas: DashCanvas, stage: ResponsiveStage, ctx: DashThem
     let unitRight = flag.minX + flagW * 0.59
     let unit = DashRect(x: unitRight - unitW, y: unitY - unitSize * 0.70, width: unitW, height: unitSize * 1.40)
     proudCut(canvas: canvas, r: unit, leftCut: 0.0, rightCut: unitSize * 0.70, ink: pal.bgPrimary)
-    proudSpeed(canvas: canvas, speed: speed, x: numberX + numberW * 0.50, y: cy, height: size, outline: mPx(m, 10.0) * smoothstep(dClamp((rush - 0.13) / 0.47, 0.0, 1.0)), ink: pal.textPrimary)
+    let proudOutline = mPx(m, 10.0) * smoothstep(dClamp((rush - 0.13) / 0.47, 0.0, 1.0))
+    if speedText == "P" || speedText == "H" || speedText == "R" {
+        canvas.drawText(text: speedText, x: numberX + numberW * 0.50, y: cy, size: size * 0.82, weight: DashFontWeight.heavy, color: pal.textPrimary, align: DashTextAlign.center, skew: 0.12)
+    } else {
+        proudSpeed(canvas: canvas, speed: iMax(0, roundInt(ctx.s.speedKmh)), x: numberX + numberW * 0.50, y: cy, height: size, outline: proudOutline, ink: pal.textPrimary)
+    }
     canvas.drawText(text: "km/h", x: unit.maxX - unitSize * 0.82, y: unitY, size: unitSize, weight: DashFontWeight.bold, color: pal.textPrimary, align: DashTextAlign.right, skew: 0.12)
 
     let edge = dMax(stage.upperFreeRect.x, r.x - mWx(m, 18.0))

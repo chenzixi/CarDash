@@ -320,7 +320,7 @@ private fun drawHyperReactor(canvas: DashCanvas, cx: Double, cy: Double, rs: Dou
     canvas.drawText( text = mode, x = cx, y = cy - 64.0 * rs, size = dMax(9.5, 13.0 * rs), weight = DashFontWeight.HEAVY, color = modeColor, align = DashTextAlign.CENTER, glowColor = withAlpha(modeColor, 0.65), kern = 2.6 * rs )
 
     // Chrome gradient Hero Speed
-    val speedText = "${iMax(0, roundInt(s.speedKmh))}"
+    val speedText = dashboardSpeedText(s)
     val baseDigitPt = if (strLen(speedText) >= 3) 88.0 else 110.0
     val digitSz = dMax(mSp(m, 40.0), baseDigitPt * rs)
     val glowCol = hyperSpeedColor(frac, pal = hp)

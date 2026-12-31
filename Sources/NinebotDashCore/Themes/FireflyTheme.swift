@@ -1140,7 +1140,7 @@ private func drawFireflySpeedReactor(
     }
 
     // L1 HERO SPEED DIGITS (114pt / 92pt for 3-digit — crystal clear at 60cm on 5-inch TFT!)
-    let speedText = "\(iMax(0, roundInt(s.speedKmh)))"
+    let speedText = dashboardSpeedText(s)
     let digitSize = speedText.count >= 3 ? 90.0 : 114.0
     let glowCol = fireflySpeedColor(frac, pal: pal)
     canvas.drawGradientText(

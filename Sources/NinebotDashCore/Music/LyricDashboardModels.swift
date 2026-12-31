@@ -132,6 +132,43 @@ public struct LyricDashboardState: Equatable, Sendable {
         self.statusText = statusText
     }
 
+    /// 主题列表预览「音乐仪表」主题时使用的示例状态（不影响真实播放）。
+    public static let galleryPreviewSample = LyricDashboardState(
+        enabled: true,
+        trackTitle: "晴天",
+        artist: "周杰伦",
+        album: "叶惠美",
+        lines: [
+            LyricLine(time: 0, text: "故事的小黄花"),
+            LyricLine(time: 5, text: "从出生那年就飘着"),
+            LyricLine(time: 10, text: "童年的荡秋千"),
+            LyricLine(time: 15, text: "随记忆一直晃到现在"),
+            LyricLine(time: 20, text: "吹着前奏望着天空"),
+            LyricLine(time: 25, text: "我想起花瓣试着掉落")
+        ],
+        activeLineIndex: 3,
+        activeLineProgress: 0.46,
+        isPlaying: true,
+        statusText: "正在播放"
+    )
+
+    /// 主题列表「模拟骑行」时随时间推进的歌词示例状态，让歌词滚动与逐字进度动起来。
+    public static func galleryPreviewState(elapsed: TimeInterval) -> LyricDashboardState {
+        let sample = galleryPreviewSample
+        guard !sample.lines.isEmpty else { return sample }
+        let lastStart = sample.lines.last?.time ?? 0.0
+        let cycle = max(lastStart + 5.0, 1.0)
+        let time = ((elapsed + 17.3).truncatingRemainder(dividingBy: cycle) + cycle).truncatingRemainder(dividingBy: cycle)
+        let index = sample.activeLine(at: time)
+        let start = index >= 0 ? sample.lines[index].time : 0.0
+        let end = (index >= 0 && index + 1 < sample.lines.count) ? sample.lines[index + 1].time : cycle
+        let progress = end > start ? min(max((time - start) / (end - start), 0.0), 1.0) : 0.0
+        var state = sample
+        state.activeLineIndex = index
+        state.activeLineProgress = progress
+        return state
+    }
+
     public func activeLine(at time: Double) -> Int {
         guard !lines.isEmpty else { return -1 }
         var found = -1

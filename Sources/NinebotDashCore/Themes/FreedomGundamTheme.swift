@@ -1123,8 +1123,7 @@ private func fgDrawWallpaperSpeedSignature(
     }
     let m = ctx.metrics
     let s = ctx.s
-    let speedInt = iClamp(roundInt(dMax(0.0, s.speedKmh)), 0, 999)
-    let speedStr = "\(speedInt)"
+    let speedStr = dashboardSpeedText(s)
 
     let baseSz = dLerp(mSp(m, 92.0), mSp(m, 62.0), compactNav)
     let speedSz = dClamp(dMin(baseSz, maxWidth * 0.56), mSp(m, 44.0), mSp(m, 114.0))
@@ -2766,8 +2765,7 @@ public func drawFreedomNitroEffect(
             locations: [0.0, 1.0]
         )
 
-        let speedInt = iClamp(roundInt(dMax(0.0, ctx.s.speedKmh)), 0, 999)
-        let speedStr = "\(speedInt)"
+        let speedStr = dashboardSpeedText(ctx.s)
         let speedSz = dClamp(dMin(h * 0.28, w * 0.18), mSp(m, 60.0), mSp(m, 132.0))
         canvas.drawGradientText(
             text: speedStr,

@@ -732,7 +732,7 @@ private func drawChromaPowerArcs(_ c: DashCanvas, _ hero: DashRect, _ cy: Double
 private func drawChromaReadout(_ c: DashCanvas, _ hero: DashRect, _ ctx: DashThemeContext, _ pal: DashThemePalette,
                                _ field: ChromaPair, _ speed: Double, _ minLine: Double) {
     let live = ctx.s.isSimulated || ctx.s.telemetrySource == TelemetrySource.demo || ctx.s.bleConnected || ctx.s.hasGPSFix
-    let digits = live ? "\(roundInt(speed))" : "--"
+    let digits = live ? dashboardSpeedText(ctx.s) : "--"
     let count = toDouble(strLen(digits))
     let pt = dMin(113.0, dMin(hero.height * 0.66, hero.width * 0.65 / (count * 0.67 + 0.10)))
     let cy = hero.minY + hero.height * 0.40

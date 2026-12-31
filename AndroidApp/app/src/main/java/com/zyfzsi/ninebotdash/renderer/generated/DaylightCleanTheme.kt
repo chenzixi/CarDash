@@ -107,8 +107,7 @@ fun drawDaylightCleanTheme(canvas: DashCanvas, powerFX: PowerFXState, reactiveFX
     canvas.drawText( text = src.label, x = hdrLeft + mWx(m, 16.0), y = hdrY, size = mSp(m, 12.5), weight = DashFontWeight.BOLD, color = pal.textSecondary, align = DashTextAlign.LEFT, monoDigits = true )
     canvas.drawText( text = snapshotClockText(s), x = hdrRight, y = hdrY, size = mSp(m, 15.0), weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.RIGHT, monoDigits = true )
 
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val spStr = "${speedInt}"
+    val spStr = dashboardSpeedText(s)
     val speedAccent = if (s.speedKmh >= s.maxScaleKmh * 0.75) pal.accentDanger else pal.accentPrimary
     val heroSpSz = mSp(m,if (strLen(spStr) >= 3) 126.0 else 154.0)
     canvas.drawText( text = spStr, x = centerCard.midX, y = centerCard.minY + centerCard.height * 0.45, size = heroSpSz, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true )

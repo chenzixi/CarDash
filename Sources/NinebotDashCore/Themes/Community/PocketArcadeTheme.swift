@@ -491,7 +491,7 @@ public func drawPocketArcadeTheme(canvas: DashCanvas, powerFX: PowerFXState, rea
     let screen = pocketArcadeCabinet(canvas, pocketBox(work, 1.0 / 3.0, 0.014, 1.0 / 3.0, 0.798))
     let speedAvailable = s.isSimulated || s.telemetrySource == TelemetrySource.demo || (s.telemetrySource == TelemetrySource.gpsIMU ? s.hasGPSFix : s.bleConnected)
     let hasSpeed = speedAvailable && s.speedKmh >= 0.0
-    let speed = hasSpeed ? fmt0(s.speedKmh) : "--"
+    let speed = hasSpeed ? dashboardSpeedText(s) : "--"
     pocketLabel(canvas, speed, pocketBox(screen, 0.04, 0.04, 0.92, 0.66), pocketCream)
     pocketLabel(canvas, "KM/H", pocketBox(screen, 0.20, 0.79, 0.60, 0.17), pocketCream)
 

@@ -172,8 +172,7 @@ public func drawDaylightCleanTheme(
         size: mSp(m, 15.0), weight: DashFontWeight.heavy, color: pal.textPrimary, align: DashTextAlign.right, monoDigits: true
     )
 
-    let speedInt = iMax(0, roundInt(s.speedKmh))
-    let spStr = "\(speedInt)"
+    let spStr = dashboardSpeedText(s)
     let speedAccent = s.speedKmh >= s.maxScaleKmh * 0.75 ? pal.accentDanger : pal.accentPrimary
     let heroSpSz = mSp(m, strLen(spStr) >= 3 ? 126.0 : 154.0)
     canvas.drawText(

@@ -180,8 +180,7 @@ private fun drawCyberCenterSpeedometer(canvas: DashCanvas, cx: Double, cy: Doubl
         canvas.fillCircle(cx = tx, cy = ty, radius = mPx(m, 5.0), color = rgba(255.0, 255.0, 255.0))
     }
 
-    val speedInt = iMax(0, roundInt(s.speedKmh))
-    val spStr = "${speedInt}"
+    val spStr = dashboardSpeedText(s)
     val spSize = mSp(m,if (strLen(spStr) >= 3) 92.0 else 108.0)
     canvas.drawText( text = spStr, x = cx, y = cy - mHy(m, 6.0), size = spSize, weight = DashFontWeight.HEAVY, color = pal.textPrimary, align = DashTextAlign.CENTER, monoDigits = true, glowColor = withAlpha(speedZoneColor(fraction), 0.35) )
     canvas.drawText( text = "KM / H", x = cx, y = cy + radius * 0.42, size = mSp(m, 15.0), weight = DashFontWeight.BOLD, color = pal.accentPrimary, align = DashTextAlign.CENTER )
