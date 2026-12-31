@@ -210,6 +210,83 @@ extension DashboardRenderer {
     // MARK: - Background
 
     private func drawLyricDesignBackground(canvas: DashCanvas, W: Double, H: Double, fs: Double, timeSec: Double) {
+        // 静态渐变、几何线和轨道只栅格化一次；慢速星点/极光按 10FPS 量化并以 0.75 倍分辨率缓存。
+        // 歌词、唱片、唱臂和底栏仍按原生分辨率绘制，避免为了性能牺牲文字清晰度。
+        let backingPixelW = max(2, canvas.screen.backingPixelWidth)
+        let backingPixelH = max(2, canvas.screen.backingPixelHeight)
+        let logicalScaleX = Double(backingPixelW) / max(1.0, W)
+        let logicalScaleY = Double(backingPixelH) / max(1.0, H)
+        let sizeToken = "\(Int(W.rounded()))x\(Int(H.rounded()))-\(backingPixelW)x\(backingPixelH)"
+
+        let staticKey = "lyric-bg-static-v1-\(sizeToken)"
+        let staticCached = renderLyricGeneratedLayer(
+            named: staticKey,
+            screen: canvas.screen,
+            pixelWidth: backingPixelW,
+            pixelHeight: backingPixelH,
+            scaleX: logicalScaleX,
+            scaleY: logicalScaleY
+        ) { layer in
+            drawLyricStaticBackgroundContent(canvas: layer, W: W, H: H, fs: fs)
+        } != nil
+
+        if staticCached {
+            canvas.drawImage(
+                name: staticKey,
+                cx: W * 0.5,
+                cy: H * 0.5,
+                width: W,
+                height: H,
+                anchorX: 0.5,
+                anchorY: 0.5,
+                rotationDeg: 0.0,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                alpha: 1.0,
+                additive: false
+            )
+        } else {
+            drawLyricStaticBackgroundContent(canvas: canvas, W: W, H: H, fs: fs)
+        }
+
+        let ambientRasterScale = 0.75
+        let ambientPixelW = max(2, Int((Double(backingPixelW) * ambientRasterScale).rounded()))
+        let ambientPixelH = max(2, Int((Double(backingPixelH) * ambientRasterScale).rounded()))
+        let animationBucket = Int((timeSec * 10.0).rounded())
+        let ambientKey = "lyric-bg-ambient-v2-\(Int(W.rounded()))x\(Int(H.rounded()))-\(ambientPixelW)x\(ambientPixelH)-\(animationBucket)"
+
+        let ambientCached = renderLyricAmbientLayer(
+            named: ambientKey,
+            screen: canvas.screen,
+            pixelWidth: ambientPixelW,
+            pixelHeight: ambientPixelH,
+            scaleX: logicalScaleX * ambientRasterScale,
+            scaleY: logicalScaleY * ambientRasterScale
+        ) { layer in
+            drawLyricAnimatedBackgroundContent(canvas: layer, W: W, H: H, fs: fs, timeSec: timeSec)
+        } != nil
+
+        if ambientCached {
+            canvas.drawImage(
+                name: ambientKey,
+                cx: W * 0.5,
+                cy: H * 0.5,
+                width: W,
+                height: H,
+                anchorX: 0.5,
+                anchorY: 0.5,
+                rotationDeg: 0.0,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                alpha: 1.0,
+                additive: false
+            )
+        } else {
+            drawLyricAnimatedBackgroundContent(canvas: canvas, W: W, H: H, fs: fs, timeSec: timeSec)
+        }
+    }
+
+    private func drawLyricStaticBackgroundContent(canvas: DashCanvas, W: Double, H: Double, fs: Double) {
         canvas.fillLinearGradient(
             rect: DashRect(x: 0, y: 0, width: W, height: H),
             x1: 0, y1: 0, x2: W, y2: H,
@@ -271,6 +348,9 @@ extension DashboardRenderer {
         canvas.strokePath(path: arc2, color: lc(92, 196, 255, 0.27), lineWidth: 1.4 * fs, cap: .round, join: .round, dash: nil)
         canvas.restore()
 
+    }
+
+    private func drawLyricAnimatedBackgroundContent(canvas: DashCanvas, W: Double, H: Double, fs: Double, timeSec: Double) {
         // 星点
         for s in lyricDesignStars {
             let twinkle = 0.68 + 0.32 * sin(timeSec * s.speed + s.phase)
@@ -1312,6 +1392,17 @@ extension DashboardRenderer {
         strokeWidth: Double = 0
     ) {
         if let stroke, strokeWidth != 0 {
+            if glow != nil {
+                // 当前歌词逐字绘制时，把填充、描边和阴影合并到同一次 CTLine 绘制，
+                // 避免每个字都执行“描边 + 带阴影填充”两遍文字排版/离屏合成。
+                canvas.drawText(
+                    text: text, x: x, y: y, size: size, weight: weight,
+                    color: color, align: align, monoDigits: false, glowColor: glow,
+                    skew: 0, kern: kern, strokeColor: stroke,
+                    strokeWidthPercent: -abs(strokeWidth)
+                )
+                return
+            }
             canvas.drawText(
                 text: text, x: x, y: y, size: size, weight: weight,
                 color: color, align: align, monoDigits: false, glowColor: nil,
