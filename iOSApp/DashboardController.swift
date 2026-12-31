@@ -920,6 +920,7 @@ private final class RenderPipeline {
                 streaming: curStreaming,
                 phoneProfile: curPhoneProfile
             )
+            renderer.lyricDashboardState = lyricRendererStateBox.snapshot
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 selection: curSelection,
@@ -980,6 +981,7 @@ private final class RenderPipeline {
                 streaming: curStreaming,
                 phoneProfile: curPhoneProfile
             )
+            renderer.lyricDashboardState = lyricRendererStateBox.snapshot
             guard let pb = renderer.renderPixelBuffer(
                 snapshot: snap,
                 selection: curSelection,

@@ -1,0 +1,454 @@
+// Copyright (c) 2026 Fancy (zyfzsi) <https://github.com/zyfzsi/NinebotDash>
+// SPDX-License-Identifier: GPL-3.0-only
+// Licensed under the GNU General Public License v3.0 with additional terms under Section 7 (see NOTICE).
+
+#if os(iOS)
+import AVFoundation
+import Combine
+import Foundation
+import SwiftUI
+import UIKit
+
+/// 歌词仪表与 QQ 音乐播放的 App 层状态中心。
+/// 负责：扫码登录会话、搜索、取流播放、歌词同步，以及把只读状态写入投屏渲染器的线程安全状态盒。
+@MainActor
+final class LyricDashboardCoordinator: ObservableObject {
+    static let shared = LyricDashboardCoordinator()
+
+    private static let enabledKey = "nd_lyric_dashboard_enabled"
+    private static let audioHeaders = [
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:80.0) Gecko/20100101 Firefox/80.0",
+        "Referer": "https://y.qq.com/"
+    ]
+
+    @Published var isDashboardEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(isDashboardEnabled, forKey: Self.enabledKey)
+            publishRendererState()
+        }
+    }
+    @Published var searchKeyword: String = ""
+    @Published private(set) var isLoggedIn: Bool = false
+    @Published private(set) var nickname: String = ""
+    @Published private(set) var uin: String = ""
+    @Published private(set) var qrImage: UIImage?
+    @Published private(set) var qrPrompt: String = ""
+    @Published private(set) var qrStatus: String = ""
+    @Published private(set) var isStartingQR: Bool = false
+    @Published private(set) var isQRLoginActive: Bool = false
+    @Published private(set) var searchResults: [QQMusicTrack] = []
+    @Published private(set) var isSearching: Bool = false
+    @Published private(set) var currentTrack: QQMusicTrack?
+    @Published private(set) var lyricLines: [LyricLine] = []
+    @Published private(set) var lyricStatusText: String = ""
+    @Published private(set) var isPlaying: Bool = false
+    @Published private(set) var playbackTime: Double = 0
+    @Published private(set) var duration: Double = 0
+    @Published var errorMessage: String?
+
+    private let service = QQMusicService()
+    private var player: AVPlayer?
+    private var timeObserver: Any?
+    private var endObserver: NSObjectProtocol?
+    private var itemStatusObservation: NSKeyValueObservation?
+    private var candidateURLs: [URL] = []
+    private var candidateIndex: Int = 0
+    private var qrTask: Task<Void, Never>?
+    private var qrKey: String?
+    private var loadTask: Task<Void, Never>?
+
+    private init() {
+        self.isDashboardEnabled = UserDefaults.standard.bool(forKey: Self.enabledKey)
+        publishRendererState()
+        Task { [weak self] in
+            guard let self else { return }
+            let summary = await self.service.sessionSummary()
+            self.isLoggedIn = summary.isLoggedIn
+            self.nickname = summary.nickname
+            self.uin = summary.uin
+        }
+    }
+
+    // MARK: - Account
+
+    func beginQRLogin() {
+        qrTask?.cancel()
+        qrTask = nil
+        if let old = qrKey {
+            Task { await service.cancelQRLogin(key: old) }
+        }
+        qrKey = nil
+        isStartingQR = true
+        isQRLoginActive = true
+        qrImage = nil
+        qrPrompt = ""
+        qrStatus = "正在获取二维码…"
+        errorMessage = nil
+
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let qr = try await self.service.startQRLogin()
+                guard self.isQRLoginActive else {
+                    await self.service.cancelQRLogin(key: qr.key)
+                    return
+                }
+                self.qrKey = qr.key
+                self.qrImage = UIImage(data: qr.imageData)
+                self.qrPrompt = qr.prompt
+                self.qrStatus = "等待扫码"
+                self.isStartingQR = false
+                self.startQRPolling(key: qr.key)
+            } catch {
+                self.isStartingQR = false
+                self.isQRLoginActive = false
+                self.qrStatus = ""
+                self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    private func startQRPolling(key: String) {
+        qrTask?.cancel()
+        qrTask = Task { [weak self] in
+            guard let self else { return }
+            while !Task.isCancelled && self.isQRLoginActive {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                if Task.isCancelled { return }
+                let result = await self.service.pollQRLogin(key: key)
+                if Task.isCancelled { return }
+                switch result {
+                case .waiting:
+                    if self.qrStatus.isEmpty { self.qrStatus = "等待扫码" }
+                case .scanned:
+                    self.qrStatus = "已扫码，请在 QQ 中确认登录"
+                case .confirmed(let nickname, let uin):
+                    self.isLoggedIn = true
+                    self.nickname = nickname
+                    self.uin = uin
+                    self.isQRLoginActive = false
+                    self.isStartingQR = false
+                    self.qrImage = nil
+                    self.qrPrompt = ""
+                    self.qrStatus = ""
+                    self.qrKey = nil
+                    self.errorMessage = nil
+                    return
+                case .expired:
+                    self.qrStatus = "二维码已过期，请重新获取"
+                    self.isQRLoginActive = false
+                    self.isStartingQR = false
+                    self.qrImage = nil
+                    self.qrKey = nil
+                    return
+                case .error(let message):
+                    self.qrStatus = ""
+                    self.errorMessage = message
+                    self.isQRLoginActive = false
+                    self.isStartingQR = false
+                    self.qrImage = nil
+                    self.qrKey = nil
+                    return
+                }
+            }
+        }
+    }
+
+    func cancelQRLogin() {
+        qrTask?.cancel()
+        qrTask = nil
+        if let key = qrKey {
+            Task { await service.cancelQRLogin(key: key) }
+        }
+        qrKey = nil
+        isQRLoginActive = false
+        isStartingQR = false
+        qrImage = nil
+        qrPrompt = ""
+        qrStatus = ""
+    }
+
+    func logout() {
+        cancelQRLogin()
+        loadTask?.cancel()
+        stopPlayback()
+        currentTrack = nil
+        lyricLines = []
+        lyricStatusText = ""
+        searchResults = []
+        playbackTime = 0
+        duration = 0
+        isLoggedIn = false
+        nickname = ""
+        uin = ""
+        errorMessage = nil
+        Task { await service.logout() }
+        publishRendererState()
+    }
+
+    // MARK: - Search & Playback
+
+    func searchSongs() {
+        let keyword = searchKeyword.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else {
+            searchResults = []
+            errorMessage = "请输入歌名或歌手"
+            return
+        }
+        isSearching = true
+        errorMessage = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let results = try await self.service.searchSongs(keyword: keyword, limit: 20)
+                self.searchResults = results
+                self.isSearching = false
+                if results.isEmpty {
+                    self.errorMessage = "没有搜索到相关歌曲"
+                }
+            } catch {
+                self.isSearching = false
+                self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            }
+        }
+    }
+
+    func play(_ track: QQMusicTrack) {
+        loadTask?.cancel()
+        stopPlayback()
+        currentTrack = track
+        lyricLines = []
+        lyricStatusText = "正在获取播放地址…"
+        playbackTime = 0
+        duration = Double(track.durationSec)
+        isPlaying = false
+        errorMessage = nil
+        publishRendererState()
+
+        loadTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let urls = try await self.service.playURLs(for: track)
+                if Task.isCancelled { return }
+                let lines = (try? await self.service.fetchLyrics(for: track)) ?? []
+                if Task.isCancelled { return }
+                guard self.currentTrack?.songMID == track.songMID else { return }
+                self.lyricLines = lines
+                self.lyricStatusText = lines.isEmpty ? "暂无歌词" : ""
+                self.startPlayer(urls: urls)
+                self.publishRendererState()
+            } catch {
+                guard self.currentTrack?.songMID == track.songMID else { return }
+                self.isPlaying = false
+                self.lyricStatusText = "播放失败"
+                self.errorMessage = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+                self.publishRendererState()
+            }
+        }
+    }
+
+    func togglePlayPause() {
+        guard let player else {
+            if let track = currentTrack { play(track) }
+            return
+        }
+        if player.timeControlStatus == .playing {
+            player.pause()
+            isPlaying = false
+        } else {
+            if duration > 0, playbackTime >= duration - 0.25 {
+                player.seek(to: .zero)
+                playbackTime = 0
+            }
+            player.play()
+            isPlaying = true
+        }
+        publishRendererState()
+    }
+
+    func seek(to time: Double) {
+        guard let player else { return }
+        let upper = duration > 0 ? duration : time
+        let clamped = min(max(time, 0), max(upper, 0))
+        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600))
+        playbackTime = clamped
+        publishRendererState()
+    }
+
+    // MARK: - AVPlayer
+
+    private func startPlayer(urls: [URL]) {
+        guard !urls.isEmpty else {
+            lyricStatusText = "播放地址无效"
+            publishRendererState()
+            return
+        }
+        candidateURLs = urls
+        candidateIndex = 0
+        tryPlayCurrentCandidate()
+    }
+
+    private func tryPlayCurrentCandidate() {
+        guard candidateIndex < candidateURLs.count else {
+            stopPlayback()
+            lyricStatusText = "音频加载失败"
+            errorMessage = "音频加载失败，可能是播放地址过期或网络受限，请重试"
+            publishRendererState()
+            return
+        }
+        if let old = endObserver {
+            NotificationCenter.default.removeObserver(old)
+            endObserver = nil
+        }
+        if let token = timeObserver, let player {
+            player.removeTimeObserver(token)
+            timeObserver = nil
+        }
+        itemStatusObservation = nil
+        player?.pause()
+
+        let url = candidateURLs[candidateIndex]
+        let options: [String: Any] = ["AVURLAssetHTTPHeaderFieldsKey": Self.audioHeaders]
+        let asset = AVURLAsset(url: url, options: options)
+        let item = AVPlayerItem(asset: asset)
+        itemStatusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+            guard item.status == .failed else { return }
+            Task { @MainActor [weak self] in
+                self?.handleCandidateFailure()
+            }
+        }
+        let newPlayer = AVPlayer(playerItem: item)
+        newPlayer.automaticallyWaitsToMinimizeStalling = true
+        player = newPlayer
+
+        let token = newPlayer.addPeriodicTimeObserver(
+            forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+            queue: .main
+        ) { [weak self] time in
+            Task { @MainActor [weak self] in
+                self?.handleTick(time.seconds)
+            }
+        }
+        timeObserver = token
+
+        endObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.isPlaying = false
+                self.publishRendererState()
+            }
+        }
+
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .default, options: [])
+            try session.setActive(true)
+        } catch {
+            // 音频会话配置失败不阻断播放，AVPlayer 仍可尝试输出。
+        }
+
+        newPlayer.play()
+        isPlaying = true
+    }
+
+    private func handleCandidateFailure() {
+        guard candidateIndex < candidateURLs.count else { return }
+        candidateIndex += 1
+        tryPlayCurrentCandidate()
+    }
+
+    private func stopPlayback() {
+        itemStatusObservation = nil
+        if let token = timeObserver, let player {
+            player.removeTimeObserver(token)
+        }
+        timeObserver = nil
+        if let old = endObserver {
+            NotificationCenter.default.removeObserver(old)
+        }
+        endObserver = nil
+        player?.pause()
+        player = nil
+        isPlaying = false
+        candidateURLs = []
+        candidateIndex = 0
+    }
+
+    private func handleTick(_ seconds: Double) {
+        guard seconds.isFinite else { return }
+        playbackTime = max(0, seconds)
+        if let item = player?.currentItem {
+            let itemDuration = item.duration.seconds
+            if itemDuration.isFinite, itemDuration > 0 {
+                duration = itemDuration
+            }
+        }
+        if let player {
+            let playing = player.timeControlStatus == .playing
+            if playing != isPlaying {
+                isPlaying = playing
+            }
+        }
+        publishRendererState()
+    }
+
+    // MARK: - Renderer snapshot
+
+    private func publishRendererState() {
+        let index = currentLyricIndex(at: playbackTime)
+        var progress = 0.0
+        if index >= 0, index < lyricLines.count {
+            let start = lyricLines[index].time
+            let end: Double
+            if index + 1 < lyricLines.count {
+                end = lyricLines[index + 1].time
+            } else {
+                end = max(start + 1.0, duration)
+            }
+            if end > start {
+                progress = min(max((playbackTime - start) / (end - start), 0.0), 1.0)
+            }
+        }
+        let state = LyricDashboardState(
+            enabled: isDashboardEnabled,
+            trackTitle: currentTrack?.name ?? "",
+            artist: currentTrack?.artist ?? "",
+            album: currentTrack?.album ?? "",
+            lines: lyricLines,
+            activeLineIndex: index,
+            activeLineProgress: progress,
+            isPlaying: isPlaying,
+            statusText: lyricStatusText
+        )
+        lyricRendererStateBox.set(state)
+    }
+
+    private func currentLyricIndex(at time: Double) -> Int {
+        guard !lyricLines.isEmpty else { return -1 }
+        var found = -1
+        for (index, line) in lyricLines.enumerated() {
+            if line.time <= time + 0.04 {
+                found = index
+            } else {
+                break
+            }
+        }
+        return found
+    }
+
+    static func formatTime(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        let total = Int(seconds.rounded(.down))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    static func formatDuration(_ seconds: Int) -> String {
+        let clamped = max(0, seconds)
+        return String(format: "%d:%02d", clamped / 60, clamped % 60)
+    }
+}
+#endif

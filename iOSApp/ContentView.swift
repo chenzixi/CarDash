@@ -333,6 +333,7 @@ struct ContentView: View {
             Text(controller.pendingImportedThemeNotice ?? "")
         }
         .onAppear {
+            _ = LyricDashboardCoordinator.shared
             controller.onHomeAppear()
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("-openThemesTab") {
@@ -2099,10 +2100,12 @@ private struct SettingsSheet: View {
         case bikeLaunchAutomation
         case externalController
         case customWallpaper
+        case lyricMusic
     }
 
     @Environment(\.openURL) private var openURL
     @ObservedObject var controller: DashboardController
+    @ObservedObject private var lyricMusic = LyricDashboardCoordinator.shared
     @Binding var appearance: PanelAppearance
     let onOpenWhatsNew: () -> Void
     let onOpenWelcomeNotice: () -> Void
@@ -2171,6 +2174,16 @@ private struct SettingsSheet: View {
                                 : (controller.dashboardModel.brand == .zeeho ? "未启用" : "未启用（可与九号蓝牙同时连接）"),
                             icon: "cpu",
                             tint: DS.purple
+                        )
+                    }
+                    NavigationLink(value: Subpage.lyricMusic) {
+                        SettingsLabel(
+                            title: "歌词仪表",
+                            subtitle: lyricMusic.isDashboardEnabled
+                                ? (lyricMusic.currentTrack.map { "已开启 · \($0.name)" } ?? "已开启 · 未在播放")
+                                : "QQ 音乐扫码登录、搜索播放与歌词投屏",
+                            icon: "music.note.list",
+                            tint: DS.accent
                         )
                     }
                 }
@@ -2663,6 +2676,8 @@ private struct SettingsSheet: View {
                         allowThemeSwitching: true,
                         onDone: popSubpage
                     )
+                case .lyricMusic:
+                    LyricMusicSettingsView()
                 }
             }
         }

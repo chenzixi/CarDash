@@ -81,6 +81,14 @@ public final class DashboardRenderer {
     public var nitroEffectOverride: NitroEffectOverride? = nil
     public var hotThemeStore: HotThemeStore? = nil
 
+    private let lyricStateLock = NSLock()
+    private var _lyricDashboardState: LyricDashboardState?
+    /// 由 App 层每帧写入；enabled 为 true 时整屏切换为歌词仪表。
+    public var lyricDashboardState: LyricDashboardState? {
+        get { lyricStateLock.withLock { _lyricDashboardState } }
+        set { lyricStateLock.withLock { _lyricDashboardState = newValue } }
+    }
+
     // MARK: - P0 frame-path caches (remove per-frame allocations & resampling)
 
     private struct GradientKey: Hashable {
@@ -398,6 +406,62 @@ public final class DashboardRenderer {
         }
     }
 
+    /// 全屏歌词仪表独立渲染路径：按当前屏原生分辨率铺满绘制，不受普通主题的旧 16:9 视口缩放影响。
+    private func renderLyricDashboardPixelBuffer(
+        snapshot: TelemetrySnapshot,
+        screenProfile: DashScreenProfile
+    ) -> CVPixelBuffer? {
+        guard let lyricState = lyricDashboardState, lyricState.enabled else { return nil }
+        let renderStartUptime = ProcessInfo.processInfo.systemUptime
+        defer { recordRenderMs(max(0.0, (ProcessInfo.processInfo.systemUptime - renderStartUptime) * 1000.0)) }
+        let renderW = screenProfile.backingPixelWidth
+        let renderH = screenProfile.backingPixelHeight
+        let scaleX = Double(renderW) / max(1.0, screenProfile.width)
+        let scaleY = Double(renderH) / max(1.0, screenProfile.height)
+        guard let buffer = leasePixelBuffer(width: renderW, height: renderH) else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let baseAddress = CVPixelBufferGetBaseAddress(buffer) else { return nil }
+        let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: baseAddress,
+            width: renderW,
+            height: renderH,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+        ctx.translateBy(x: 0, y: CGFloat(renderH))
+        ctx.scaleBy(x: CGFloat(scaleX), y: -CGFloat(scaleY))
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
+        ctx.setFillColor(red: 0, green: 0, blue: 0, alpha: 1)
+        ctx.fill(CGRect(x: 0, y: 0, width: screenProfile.width, height: screenProfile.height))
+        let canvas = CoreGraphicsDashCanvas(
+            ctx: ctx,
+            screen: screenProfile,
+            colorSpace: colorSpace,
+            fontProvider: self,
+            shadowScale: CGFloat(min(scaleX, scaleY)),
+            deviceScaleX: scaleX,
+            deviceScaleY: scaleY,
+            customWallpaperImage: nil,
+            customWallpaperConfig: CustomWallpaperConfig(isEnabled: false),
+            customWallpaperGeneration: 0
+        )
+        canvas.markContentReferenceFrame()
+        drawLyricDashboard(
+            canvas: canvas,
+            snapshot: snapshot.withDashboardSpeedLimit(),
+            state: lyricState
+        )
+        return buffer
+    }
+
     /// Unified entry point supporting both built-in `DashboardTheme` cases and dynamically loaded hot themes.
     public func renderPixelBuffer(
         snapshot: TelemetrySnapshot,
@@ -405,6 +469,9 @@ public final class DashboardRenderer {
         screenProfile: DashScreenProfile = .fiveInch,
         drawKeepoutGuides: Bool = false
     ) -> CVPixelBuffer? {
+        if lyricDashboardState?.enabled == true {
+            return renderLyricDashboardPixelBuffer(snapshot: snapshot, screenProfile: screenProfile)
+        }
         switch selection {
         case .builtin(let theme):
             return renderPixelBuffer(
@@ -674,6 +741,9 @@ public final class DashboardRenderer {
     ) -> CVPixelBuffer? {
         let renderStartUptime = ProcessInfo.processInfo.systemUptime
         defer { recordRenderMs(max(0.0, (ProcessInfo.processInfo.systemUptime - renderStartUptime) * 1000.0)) }
+        if lyricDashboardState?.enabled == true {
+            return renderLyricDashboardPixelBuffer(snapshot: snapshot, screenProfile: screenProfile)
+        }
         let logicalW = max(64, Int(screenProfile.width.rounded()))
         let logicalH = max(64, Int(screenProfile.height.rounded()))
         let renderW = screenProfile.backingPixelWidth
@@ -742,8 +812,12 @@ public final class DashboardRenderer {
 
         stepNitroOverlayFX(fx: nitroFX, s: effectiveSnapshot, themeKey: theme.rawValue)
         effectiveSnapshot = effectiveSnapshot.withDashboardSpeedLimit()
+        let lyricState = lyricDashboardState
+        let lyricActive = lyricState?.enabled == true
         let nitroFullyOpaque: Bool
-        if let override = nitroEffectOverride {
+        if lyricActive {
+            nitroFullyOpaque = false
+        } else if let override = nitroEffectOverride {
             nitroFullyOpaque = override.opaqueTakeover && defaultNitroEffectIsFullyOpaque(nitroFX)
         } else {
             nitroFullyOpaque = shouldSkipBaseThemeForNitro(theme: theme, nitroFX: nitroFX)
@@ -824,21 +898,25 @@ public final class DashboardRenderer {
             }
 
             canvas.markContentReferenceFrame()
-            dispatchRegisteredTheme(
-                theme: theme,
-                canvas: canvas,
-                powerFX: powerFX,
-                reactiveFX: reactiveFX,
-                snapshot: effectiveSnapshot
-            )
-            // Shared rain alert strip on top of every theme (Spec §3.4).
-            drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
-            // Shared external-controller temperature badge (bottom-right, every theme & screen size).
-            drawControllerTempBadge(
-                canvas: canvas,
-                s: snapshot,
-                skipForNativeTempDisplay: theme.rawValue == DashboardTheme.motoSport.rawValue
-            )
+            if lyricActive, let lyricState {
+                drawLyricDashboard(canvas: canvas, snapshot: effectiveSnapshot, state: lyricState)
+            } else {
+                dispatchRegisteredTheme(
+                    theme: theme,
+                    canvas: canvas,
+                    powerFX: powerFX,
+                    reactiveFX: reactiveFX,
+                    snapshot: effectiveSnapshot
+                )
+                // Shared rain alert strip on top of every theme (Spec §3.4).
+                drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
+                // Shared external-controller temperature badge (bottom-right, every theme & screen size).
+                drawControllerTempBadge(
+                    canvas: canvas,
+                    s: snapshot,
+                    skipForNativeTempDisplay: theme.rawValue == DashboardTheme.motoSport.rawValue
+                )
+            }
 
             if needsZeehoViewport || needsLegacyViewport || needsZeehoFullBleedLegacyScale {
                 canvas.restore()
@@ -847,7 +925,9 @@ public final class DashboardRenderer {
         }
 
         // Full-bleed Nitro Boost dispatch: theme-declared `nitroEntry` (or explicit override) -> built-in default.
-        if let override = nitroEffectOverride {
+        if lyricActive {
+            // 歌词仪表为独立满屏画面，不叠加氮气特效。
+        } else if let override = nitroEffectOverride {
             if isNitroOverlayFXVisible(nitroFX) {
                 let nitroCtx = makeNitroEffectContext(
                     canvas: canvas,

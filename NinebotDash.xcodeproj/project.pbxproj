@@ -64,6 +64,10 @@
 		5AE4BA79F1317B211AA2B9FD /* HotThemeStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84E96AA13D21F51449E8AB40 /* HotThemeStore.swift */; };
 		3D4E2B2CD3B1377D86548ACD /* SafeZipExtractor.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE8E891AA9757D85A063A353 /* SafeZipExtractor.swift */; };
 		EF570FF60B7E32BB28F9BB57 /* ThemeRegistryClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 008B0EBDAA3F719E6B174D03 /* ThemeRegistryClient.swift */; };
+		DF23C1F7853B4BE6DC160172 /* DashboardRenderer+LyricDashboard.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCCEEB023D583B540E10E1DB /* DashboardRenderer+LyricDashboard.swift */; };
+		01FDE5F2F1399F555B9B783B /* LyricDashboardModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9CBE3770B1967A511F8C0246 /* LyricDashboardModels.swift */; };
+		32CF03A75C4A35311128F11B /* QQMusicModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69437C3D162FC33DFB00E6B0 /* QQMusicModels.swift */; };
+		1887126B5AD49CC3A9D48A0C /* QQMusicService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FA02FF449D721596335FFFD /* QQMusicService.swift */; };
 		EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */; };
 		DB705B39982B1A3573CB7572 /* BaiduWebServiceClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99CE634BE9FC9EB6A628B3E3 /* BaiduWebServiceClient.swift */; };
 		915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */; };
@@ -296,6 +300,8 @@
 		6BD883AB92227B6AB7EFD70E /* KeychainCredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5868001BE61ED271BD4BBFA0 /* KeychainCredentialStore.swift */; };
 		78DB1537013D590A6AA9B058 /* LiquidGlassBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13A00D81B27612BAEF95E7E6 /* LiquidGlassBar.swift */; };
 		9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */; };
+		B44A00883C0BEB7DB6FA2B6B /* LyricDashboardCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1D0943A1D4545DF967A2A179 /* LyricDashboardCoordinator.swift */; };
+		BDCDA20C2BBA157656101258 /* LyricMusicSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DDB0ECC8D7DB191923232145 /* LyricMusicSettingsView.swift */; };
 		E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */; };
 		F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */; };
 		BB115A9B95179F86621AE9C3 /* PhoneFullScreenDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */; };
@@ -497,6 +503,10 @@
 		84E96AA13D21F51449E8AB40 /* HotThemeStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HotThemeStore.swift"; path = "Sources/NinebotDashCore/HotTheme/HotThemeStore.swift"; sourceTree = "<group>"; };
 		CE8E891AA9757D85A063A353 /* SafeZipExtractor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "SafeZipExtractor.swift"; path = "Sources/NinebotDashCore/HotTheme/SafeZipExtractor.swift"; sourceTree = "<group>"; };
 		008B0EBDAA3F719E6B174D03 /* ThemeRegistryClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "ThemeRegistryClient.swift"; path = "Sources/NinebotDashCore/HotTheme/ThemeRegistryClient.swift"; sourceTree = "<group>"; };
+		CCCEEB023D583B540E10E1DB /* DashboardRenderer+LyricDashboard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "DashboardRenderer+LyricDashboard.swift"; path = "Sources/NinebotDashCore/Music/DashboardRenderer+LyricDashboard.swift"; sourceTree = "<group>"; };
+		9CBE3770B1967A511F8C0246 /* LyricDashboardModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricDashboardModels.swift"; path = "Sources/NinebotDashCore/Music/LyricDashboardModels.swift"; sourceTree = "<group>"; };
+		69437C3D162FC33DFB00E6B0 /* QQMusicModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QQMusicModels.swift"; path = "Sources/NinebotDashCore/Music/QQMusicModels.swift"; sourceTree = "<group>"; };
+		0FA02FF449D721596335FFFD /* QQMusicService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "QQMusicService.swift"; path = "Sources/NinebotDashCore/Music/QQMusicService.swift"; sourceTree = "<group>"; };
 		A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "AmapWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/AmapWebServiceClient.swift"; sourceTree = "<group>"; };
 		99CE634BE9FC9EB6A628B3E3 /* BaiduWebServiceClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "BaiduWebServiceClient.swift"; path = "Sources/NinebotDashCore/Navigation/BaiduWebServiceClient.swift"; sourceTree = "<group>"; };
 		7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "CyclingNavigationEngine.swift"; path = "Sources/NinebotDashCore/Navigation/CyclingNavigationEngine.swift"; sourceTree = "<group>"; };
@@ -729,6 +739,8 @@
 		5868001BE61ED271BD4BBFA0 /* KeychainCredentialStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "KeychainCredentialStore.swift"; path = "iOSApp/KeychainCredentialStore.swift"; sourceTree = "<group>"; };
 		13A00D81B27612BAEF95E7E6 /* LiquidGlassBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LiquidGlassBar.swift"; path = "iOSApp/LiquidGlassBar.swift"; sourceTree = "<group>"; };
 		EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LocationMotionProvider.swift"; path = "iOSApp/LocationMotionProvider.swift"; sourceTree = "<group>"; };
+		1D0943A1D4545DF967A2A179 /* LyricDashboardCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricDashboardCoordinator.swift"; path = "iOSApp/LyricDashboardCoordinator.swift"; sourceTree = "<group>"; };
+		DDB0ECC8D7DB191923232145 /* LyricMusicSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "LyricMusicSettingsView.swift"; path = "iOSApp/LyricMusicSettingsView.swift"; sourceTree = "<group>"; };
 		3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NavigationSheetView.swift"; path = "iOSApp/NavigationSheetView.swift"; sourceTree = "<group>"; };
 		5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "NinebotDashApp.swift"; path = "iOSApp/NinebotDashApp.swift"; sourceTree = "<group>"; };
 		66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "PhoneFullScreenDashboardView.swift"; path = "iOSApp/PhoneFullScreenDashboardView.swift"; sourceTree = "<group>"; };
@@ -958,6 +970,10 @@
 				84E96AA13D21F51449E8AB40 /* HotThemeStore.swift */,
 				CE8E891AA9757D85A063A353 /* SafeZipExtractor.swift */,
 				008B0EBDAA3F719E6B174D03 /* ThemeRegistryClient.swift */,
+				CCCEEB023D583B540E10E1DB /* DashboardRenderer+LyricDashboard.swift */,
+				9CBE3770B1967A511F8C0246 /* LyricDashboardModels.swift */,
+				69437C3D162FC33DFB00E6B0 /* QQMusicModels.swift */,
+				0FA02FF449D721596335FFFD /* QQMusicService.swift */,
 				A4A6D49E54E7D4B57024979D /* AmapWebServiceClient.swift */,
 				99CE634BE9FC9EB6A628B3E3 /* BaiduWebServiceClient.swift */,
 				7802C139C4EE797694C88331 /* CyclingNavigationEngine.swift */,
@@ -1310,6 +1326,8 @@
 				5868001BE61ED271BD4BBFA0 /* KeychainCredentialStore.swift */,
 				13A00D81B27612BAEF95E7E6 /* LiquidGlassBar.swift */,
 				EC389918DA4F52DD0869990A /* LocationMotionProvider.swift */,
+				1D0943A1D4545DF967A2A179 /* LyricDashboardCoordinator.swift */,
+				DDB0ECC8D7DB191923232145 /* LyricMusicSettingsView.swift */,
 				3AB440BA74E3CE915057FDAF /* NavigationSheetView.swift */,
 				5FD89DE691C5DD75B8127912 /* NinebotDashApp.swift */,
 				66707BC75C6640429DC6C7E0 /* PhoneFullScreenDashboardView.swift */,
@@ -1604,6 +1622,10 @@
 				5AE4BA79F1317B211AA2B9FD /* HotThemeStore.swift in Sources */,
 				3D4E2B2CD3B1377D86548ACD /* SafeZipExtractor.swift in Sources */,
 				EF570FF60B7E32BB28F9BB57 /* ThemeRegistryClient.swift in Sources */,
+				DF23C1F7853B4BE6DC160172 /* DashboardRenderer+LyricDashboard.swift in Sources */,
+				01FDE5F2F1399F555B9B783B /* LyricDashboardModels.swift in Sources */,
+				32CF03A75C4A35311128F11B /* QQMusicModels.swift in Sources */,
+				1887126B5AD49CC3A9D48A0C /* QQMusicService.swift in Sources */,
 				EA332B524C143416669C4E17 /* AmapWebServiceClient.swift in Sources */,
 				DB705B39982B1A3573CB7572 /* BaiduWebServiceClient.swift in Sources */,
 				915F8FDAC9C17979F0BD28DE /* CyclingNavigationEngine.swift in Sources */,
@@ -1836,6 +1858,8 @@
 				6BD883AB92227B6AB7EFD70E /* KeychainCredentialStore.swift in Sources */,
 				78DB1537013D590A6AA9B058 /* LiquidGlassBar.swift in Sources */,
 				9A88D73233F8CA4D5AA34C10 /* LocationMotionProvider.swift in Sources */,
+				B44A00883C0BEB7DB6FA2B6B /* LyricDashboardCoordinator.swift in Sources */,
+				BDCDA20C2BBA157656101258 /* LyricMusicSettingsView.swift in Sources */,
 				E68A773862B90917018B6ABA /* NavigationSheetView.swift in Sources */,
 				F4BDB59789D3DA5B7A466B45 /* NinebotDashApp.swift in Sources */,
 				BB115A9B95179F86621AE9C3 /* PhoneFullScreenDashboardView.swift in Sources */,
@@ -1901,7 +1925,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 56;
+				CURRENT_PROJECT_VERSION = 57;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -1930,7 +1954,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 56;
+				CURRENT_PROJECT_VERSION = 57;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

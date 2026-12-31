@@ -10470,6 +10470,40 @@ final class NinebotDashCoreTests: XCTestCase {
     }
 }
 
+final class QQMusicLyricTests: XCTestCase {
+    func testQQLyricParserHandlesMultipleTimestampsOffsetAndEmptyLines() {
+        let lrc = """
+        [ti:测试歌曲]
+        [ar:测试歌手]
+        [offset:500]
+        [00:01.00][00:03.50]第一句
+        [00:02.00]第二句
+        [00:04.00]
+        """
+        let lines = QQLyricParser.parse(lrc)
+        XCTAssertEqual(lines.map(\.text), ["第一句", "第二句", "第一句"])
+        XCTAssertEqual(lines[0].time, 1.5, accuracy: 0.001)
+        XCTAssertEqual(lines[1].time, 2.5, accuracy: 0.001)
+        XCTAssertEqual(lines[2].time, 4.0, accuracy: 0.001)
+    }
+
+    func testQQMusicLyricActiveLineLookup() {
+        let state = LyricDashboardState(
+            enabled: true,
+            lines: [
+                LyricLine(time: 1.0, text: "a"),
+                LyricLine(time: 3.0, text: "b"),
+                LyricLine(time: 6.0, text: "c")
+            ]
+        )
+        XCTAssertEqual(state.activeLine(at: 0.5), -1)
+        XCTAssertEqual(state.activeLine(at: 1.0), 0)
+        XCTAssertEqual(state.activeLine(at: 2.9), 0)
+        XCTAssertEqual(state.activeLine(at: 4.2), 1)
+        XCTAssertEqual(state.activeLine(at: 99.0), 2)
+    }
+}
+
 private final class StubGearDashCanvas: DashCanvas {
     var screen: DashScreenProfile = .fiveInch
     var recordedGearLabels: [String] = []
