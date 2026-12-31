@@ -580,6 +580,81 @@ public actor QQMusicService {
     public func searchSongs(keyword: String, limit: Int = 30, page: Int = 1) async throws -> [QQMusicTrack] {
         let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return [] }
+
+        // 新版移动端统一网关优先；旧网页 CGI 在部分网络/未登录会话下会返回空结构或验证页，作为兜底。
+        do {
+            let tracks = try await searchSongsViaMobileGateway(query: query, limit: limit, page: page)
+            if !tracks.isEmpty { return tracks }
+        } catch {
+            if Task.isCancelled { throw QQMusicError.cancelled }
+        }
+
+        return try await searchSongsViaLegacyWebCGI(query: query, limit: limit, page: page)
+    }
+
+    private func searchSongsViaMobileGateway(query: String, limit: Int, page: Int) async throws -> [QQMusicTrack] {
+        let pageSize = max(1, min(limit, 30))
+        let payload: [String: Any] = [
+            "comm": [
+                "ct": "19",
+                "cv": "1859",
+                "uin": hasUsableAccount ? uin : "0",
+                "platform": "h5"
+            ],
+            "req_0": [
+                "module": "music.search.SearchCgiService",
+                "method": "DoSearchForQQMusicMobile",
+                "param": [
+                    "searchid": String(Int64(Date().timeIntervalSince1970 * 1000)),
+                    "query": query,
+                    "search_type": 0,
+                    "num_per_page": pageSize,
+                    "page_num": max(1, page),
+                    "highlight": 1,
+                    "grp": 1
+                ]
+            ]
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let req = makeRequest(
+            url: Self.musicuURL,
+            method: "POST",
+            headers: [
+                "Content-Type": "application/json",
+                "User-Agent": Self.mobileUA,
+                "Referer": "https://y.qq.com/",
+                "Origin": "https://y.qq.com"
+            ],
+            body: body,
+            jar: cookies
+        )
+        let result = try await perform(req, jar: cookies, followRedirects: true)
+        guard result.response.statusCode == 200, let json = Self.parseJSONObject(result.data) else {
+            throw QQMusicError.invalidResponse("QQ 音乐搜索响应异常（移动网关 HTTP \(result.response.statusCode)）")
+        }
+        guard let block = Self.responseBlock(json) else {
+            throw QQMusicError.invalidResponse("QQ 音乐搜索数据结构异常")
+        }
+        if let code = Self.intValue(block["code"]), code != 0 {
+            let message = Self.optionalString(block["code_desc"]) ?? "搜索服务返回 \(code)"
+            throw QQMusicError.server(message)
+        }
+
+        let dataObject = block["data"] as? [String: Any]
+        if let dataCode = Self.intValue(dataObject?["code"]), dataCode != 0 {
+            let message = Self.optionalString(dataObject?["msg"]) ?? "搜索服务返回 \(dataCode)"
+            throw QQMusicError.server(message)
+        }
+        let bodyObject = dataObject?["body"] as? [String: Any]
+        let list = (bodyObject?["item_song"] as? [[String: Any]])
+            ?? ((bodyObject?["song"] as? [String: Any])?["list"] as? [[String: Any]])
+        guard let list else {
+            throw QQMusicError.invalidResponse("QQ 音乐搜索结果结构异常")
+        }
+        return list.compactMap { Self.mapTrack($0) }
+    }
+
+    private func searchSongsViaLegacyWebCGI(query: String, limit: Int, page: Int) async throws -> [QQMusicTrack] {
         var components = URLComponents(string: "https://c.y.qq.com/soso/fcgi-bin/search_for_qq_cp")
         components?.queryItems = [
             URLQueryItem(name: "format", value: "json"),
@@ -593,7 +668,10 @@ public actor QQMusicService {
         let req = makeRequest(
             url: url,
             method: "GET",
-            headers: ["Referer": "https://y.qq.com/portal/player.html"],
+            headers: [
+                "User-Agent": Self.mobileUA,
+                "Referer": "https://y.qq.com/portal/player.html"
+            ],
             jar: jar
         )
         let searchResult = try await perform(req, jar: jar, followRedirects: true)
@@ -601,7 +679,10 @@ public actor QQMusicService {
         let data = searchResult.data
         let response = searchResult.response
         guard response.statusCode == 200, let json = Self.parseJSONObject(data) else {
-            throw QQMusicError.invalidResponse("QQ 音乐搜索响应异常")
+            throw QQMusicError.invalidResponse("QQ 音乐搜索响应异常（HTTP \(response.statusCode)）")
+        }
+        if let code = Self.intValue(json["code"]), code != 0 {
+            throw QQMusicError.server("QQ 音乐搜索失败（\(code)）")
         }
         guard let dataObj = json["data"] as? [String: Any],
               let songObj = dataObj["song"] as? [String: Any],
