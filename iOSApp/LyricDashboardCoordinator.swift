@@ -77,6 +77,7 @@ final class LyricDashboardCoordinator: ObservableObject {
     @Published private(set) var isLoggedIn: Bool = false
     @Published private(set) var nickname: String = ""
     @Published private(set) var uin: String = ""
+    @Published private(set) var avatarURL: String = ""
     @Published private(set) var qrImage: UIImage?
     @Published private(set) var qrPrompt: String = ""
     @Published private(set) var qrStatus: String = ""
@@ -113,6 +114,7 @@ final class LyricDashboardCoordinator: ObservableObject {
     private let searchPageSize = 30
     private var recommendCache: [QQMusicRecommendCategory: [QQMusicTrack]] = [:]
     private var playlistTask: Task<Void, Never>?
+    private var profileTask: Task<Void, Never>?
     private var shufflePool: [Int] = []
     private var shuffleHistory: [Int] = []
 
@@ -125,6 +127,25 @@ final class LyricDashboardCoordinator: ObservableObject {
             self.isLoggedIn = summary.isLoggedIn
             self.nickname = summary.nickname
             self.uin = summary.uin
+            self.avatarURL = summary.avatarURL
+            if summary.isLoggedIn {
+                self.refreshAccountProfile()
+            }
+        }
+    }
+
+    private func refreshAccountProfile() {
+        profileTask?.cancel()
+        profileTask = Task { [weak self] in
+            guard let self else { return }
+            let summary = await self.service.loadSessionSummary()
+            guard !Task.isCancelled, self.isLoggedIn, summary.isLoggedIn else { return }
+            if !summary.nickname.isEmpty {
+                self.nickname = summary.nickname
+            }
+            if !summary.avatarURL.isEmpty {
+                self.avatarURL = summary.avatarURL
+            }
         }
     }
 
@@ -181,10 +202,12 @@ final class LyricDashboardCoordinator: ObservableObject {
                     if self.qrStatus.isEmpty { self.qrStatus = "等待扫码" }
                 case .scanned:
                     self.qrStatus = "已扫码，请在 QQ 中确认登录"
-                case .confirmed(let nickname, let uin):
+                case .confirmed(let nickname, let uin, let avatarURL):
                     self.isLoggedIn = true
                     self.nickname = nickname
                     self.uin = uin
+                    self.avatarURL = avatarURL
+                    self.refreshAccountProfile()
                     self.isQRLoginActive = false
                     self.isStartingQR = false
                     self.qrImage = nil
@@ -229,6 +252,7 @@ final class LyricDashboardCoordinator: ObservableObject {
 
     func logout() {
         cancelQRLogin()
+        profileTask?.cancel()
         loadTask?.cancel()
         stopPlayback()
         currentTrack = nil
@@ -242,6 +266,7 @@ final class LyricDashboardCoordinator: ObservableObject {
         isLoggedIn = false
         nickname = ""
         uin = ""
+        avatarURL = ""
         errorMessage = nil
         Task { await service.logout() }
         publishRendererState()

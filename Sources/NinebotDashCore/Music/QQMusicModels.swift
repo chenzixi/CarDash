@@ -119,7 +119,7 @@ public struct QQMusicQRLogin: Sendable {
 public enum QQMusicQRPollResult: Sendable {
     case waiting
     case scanned
-    case confirmed(nickname: String, uin: String)
+    case confirmed(nickname: String, uin: String, avatarURL: String)
     case expired
     case error(String)
 }
@@ -128,11 +128,13 @@ public struct QQMusicSessionSummary: Sendable {
     public let isLoggedIn: Bool
     public let nickname: String
     public let uin: String
+    public let avatarURL: String
 
-    public init(isLoggedIn: Bool, nickname: String, uin: String) {
+    public init(isLoggedIn: Bool, nickname: String, uin: String, avatarURL: String = "") {
         self.isLoggedIn = isLoggedIn
         self.nickname = nickname
         self.uin = uin
+        self.avatarURL = avatarURL
     }
 }
 

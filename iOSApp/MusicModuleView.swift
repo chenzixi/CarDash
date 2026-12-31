@@ -94,7 +94,11 @@ struct MusicModuleView: View {
                     }
                 } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: music.isLoggedIn ? "person.crop.circle.fill" : "person.crop.circle")
+                        if music.isLoggedIn {
+                            QQMusicAvatarView(urlString: music.avatarURL, name: music.nickname, size: 22)
+                        } else {
+                            Image(systemName: "person.crop.circle")
+                        }
                         Text(music.isLoggedIn ? (music.nickname.isEmpty ? "已登录" : music.nickname) : "登录")
                             .lineLimit(1)
                     }
@@ -621,26 +625,11 @@ private struct MusicLibraryContentView: View {
 
     private var accountCard: some View {
         HStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [DS.accent, DS.purple],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                if music.isLoggedIn {
-                    Text(String((music.nickname.isEmpty ? "Q" : music.nickname).prefix(1)))
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.white)
-                } else {
-                    Image(systemName: "person.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(width: 54, height: 54)
+            QQMusicAvatarView(
+                urlString: music.isLoggedIn ? music.avatarURL : "",
+                name: music.isLoggedIn ? music.nickname : "",
+                size: 54
+            )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(music.isLoggedIn ? (music.nickname.isEmpty ? "QQ 音乐用户" : music.nickname) : "未登录 QQ 音乐")
@@ -1285,9 +1274,7 @@ private struct QQMusicLoginSheet: View {
 
     private var loggedInContent: some View {
         HStack(spacing: 12) {
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 28))
-                .foregroundStyle(DS.green)
+            QQMusicAvatarView(urlString: music.avatarURL, name: music.nickname, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(music.nickname.isEmpty ? "已登录 QQ 音乐" : music.nickname)
                     .font(.headline)
@@ -1468,6 +1455,52 @@ private struct MusicPlaylistCard: View {
             return String(format: "%.1f万", Double(count) / 10_000)
         }
         return "\(count)"
+    }
+}
+
+private struct QQMusicAvatarView: View {
+    let urlString: String
+    let name: String
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if let url = URL(string: urlString), !urlString.isEmpty {
+                AsyncImage(url: url) { phase in
+                    switch phase {
+                    case .success(let image):
+                        image.resizable().scaledToFill()
+                    default:
+                        fallback
+                    }
+                }
+            } else {
+                fallback
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5))
+    }
+
+    @ViewBuilder
+    private var fallback: some View {
+        ZStack {
+            LinearGradient(
+                colors: [DS.accent, DS.purple],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            if let first = name.trimmingCharacters(in: .whitespacesAndNewlines).first {
+                Text(String(first))
+                    .font(.system(size: size * 0.4, weight: .bold))
+                    .foregroundStyle(.white)
+            } else {
+                Image(systemName: "person.fill")
+                    .font(.system(size: size * 0.42, weight: .semibold))
+                    .foregroundStyle(.white)
+            }
+        }
     }
 }
 

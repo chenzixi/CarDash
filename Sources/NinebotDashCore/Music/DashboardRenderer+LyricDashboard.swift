@@ -263,7 +263,7 @@ extension DashboardRenderer {
                 size: 22 * fs, weight: .bold, color: softWhite, align: .left
             )
             canvas.drawText(
-                text: "打开手机设置中的歌词仪表搜索歌曲",
+                text: "在音乐页搜索歌曲并播放",
                 x: infoX, y: H * 0.92,
                 size: 13 * fs, weight: .medium, color: dimWhite, align: .left
             )
@@ -318,7 +318,8 @@ extension DashboardRenderer {
     }
 
     private func lc(_ r: Double, _ g: Double, _ b: Double, _ a: Double = 1.0) -> DashColor {
-        DashColor(r: r / 255.0, g: g / 255.0, b: b / 255.0, a: a)
+        // DashColor 的 RGB 采用 0...255 原始分量（渲染层再统一除以 255），透明度为 0...1。
+        DashColor(r: r, g: g, b: b, a: a)
     }
 
     private func lyricCharWidth(_ scalar: Unicode.Scalar, fontSize: Double) -> Double {

@@ -19,6 +19,7 @@ public actor QQMusicService {
     private struct PersistedSession: Codable {
         var cookies: [String: String]
         var nickname: String
+        var avatarURL: String?
     }
 
     private static let chromeUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
@@ -32,6 +33,7 @@ public actor QQMusicService {
     private let plainSession: URLSession
     private var cookies: [String: String] = [:]
     private var nickname: String = ""
+    private var avatarURL: String = ""
     private var qrSessions: [String: QRSession] = [:]
 
     public init(defaults: UserDefaults = .standard) {
@@ -47,6 +49,7 @@ public actor QQMusicService {
            let saved = try? JSONDecoder().decode(PersistedSession.self, from: data) {
             self.cookies = saved.cookies
             self.nickname = saved.nickname
+            self.avatarURL = saved.avatarURL ?? ""
         }
     }
 
@@ -54,12 +57,34 @@ public actor QQMusicService {
 
     public func sessionSummary() -> QQMusicSessionSummary {
         let loggedIn = hasUsableAccount && !loginKey.isEmpty
-        return QQMusicSessionSummary(isLoggedIn: loggedIn, nickname: nickname, uin: uin)
+        if loggedIn {
+            applyProfileFallbacks()
+        }
+        return QQMusicSessionSummary(isLoggedIn: loggedIn, nickname: nickname, uin: uin, avatarURL: avatarURL)
+    }
+
+    /// 恢复会话时读取 QQ 音乐账号资料（昵称与头像），失败时沿用本地缓存与头像兜底。
+    public func loadSessionSummary() async -> QQMusicSessionSummary {
+        guard hasUsableAccount && !loginKey.isEmpty else {
+            return QQMusicSessionSummary(isLoggedIn: false, nickname: "", uin: uin, avatarURL: "")
+        }
+        if let profile = await fetchAccountProfile() {
+            if let nick = Self.usableNickname(profile.nickname) {
+                nickname = nick
+            }
+            if let avatar = profile.avatarURL {
+                avatarURL = avatar
+            }
+        }
+        applyProfileFallbacks()
+        persistSession()
+        return sessionSummary()
     }
 
     public func logout() {
         cookies = [:]
         nickname = ""
+        avatarURL = ""
         qrSessions.removeAll()
         Self.clearSharedQQCookies()
         defaults.removeObject(forKey: Self.defaultsKey)
@@ -82,7 +107,7 @@ public actor QQMusicService {
     }
 
     private func persistSession() {
-        let saved = PersistedSession(cookies: cookies, nickname: nickname)
+        let saved = PersistedSession(cookies: cookies, nickname: nickname, avatarURL: avatarURL)
         if let data = try? JSONEncoder().encode(saved) {
             defaults.set(data, forKey: Self.defaultsKey)
         }
@@ -211,12 +236,11 @@ public actor QQMusicService {
                 }
                 qrSessions.removeValue(forKey: key)
                 cookies = session.cookies
-                let fallback = "QQ音乐用户\(uin.suffix(4))"
-                if nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    nickname = Self.usableNickname(parsed.nickname) ?? fallback
-                }
+                nickname = Self.usableNickname(parsed.nickname) ?? ""
+                avatarURL = ""
+                applyProfileFallbacks()
                 persistSession()
-                return .confirmed(nickname: nickname, uin: uin)
+                return .confirmed(nickname: nickname, uin: uin, avatarURL: avatarURL)
             }
 
             qrSessions[key] = session
@@ -392,6 +416,163 @@ public actor QQMusicService {
             throw QQMusicError.server("QQ 已授权，但未取得 QQ 音乐登录凭证，请重新登录")
         }
         return session
+    }
+
+    // MARK: - Account profile
+
+    /// 登录后读取 QQ 音乐账号昵称与头像；使用移动端会话参数，失败时由本地 Cookie 与头像地址兜底。
+    private func fetchAccountProfile() async -> (nickname: String?, avatarURL: String?)? {
+        guard hasUsableAccount && !loginKey.isEmpty else { return nil }
+        let uid = uin
+        let musicKey = loginKey
+        let loginType: Int = (cookies["music_login_type"] == "1" || musicKey.hasPrefix("W_X")) ? 1 : 2
+        var comm: [String: Any] = [
+            "ct": 11,
+            "cv": 14090008,
+            "v": 14090008,
+            "chid": "10003505",
+            "os_ver": "15",
+            "phonetype": "24122RKC7C",
+            "tmeAppID": "qqmusic",
+            "nettype": "NETWORK_WIFI",
+            "udid": "0",
+            "OpenUDID": "0",
+            "QIMEI36": "0",
+            "uin": uid,
+            "qq": uid,
+            "authst": musicKey,
+            "tmeLoginType": loginType
+        ]
+
+        // 先获取客户端会话 uid/sid/userip，供用户资料接口识别登录态。
+        if let sessionJSON = await postAccountMusicu(
+            comm: comm,
+            module: "music.getSession.session",
+            method: "GetSession",
+            param: ["caller": 0, "uid": uid, "vkey": 0]
+        ), let block = Self.responseBlock(sessionJSON),
+           Self.intValue(block["code"]) == 0,
+           let data = block["data"] as? [String: Any],
+           let session = data["session"] as? [String: Any] {
+            for key in ["uid", "sid", "userip"] {
+                if let value = Self.optionalString(session[key]) {
+                    comm[key] = value
+                }
+            }
+        }
+
+        guard let json = await postAccountMusicu(
+            comm: comm,
+            module: "music.UserInfo.userInfoServer",
+            method: "GetLoginUserInfo",
+            param: [:]
+        ), let block = Self.responseBlock(json) else { return nil }
+        if let code = Self.intValue(block["code"]), code != 0 { return nil }
+        guard let data = block["data"] as? [String: Any] else { return nil }
+        let info = (data["info"] as? [String: Any])
+            ?? (data["user_info"] as? [String: Any])
+            ?? (data["userInfo"] as? [String: Any])
+            ?? (data["profile"] as? [String: Any])
+            ?? data
+
+        let nick = Self.optionalString(info["nick"])
+            ?? Self.optionalString(info["nickname"])
+            ?? Self.optionalString(info["name"])
+            ?? Self.optionalString(info["nickName"])
+        let avatarRaw = Self.optionalString(info["logo"])
+            ?? Self.optionalString(info["headpic"])
+            ?? Self.optionalString(info["headimgurl"])
+            ?? Self.optionalString(info["avatar"])
+            ?? Self.optionalString(info["avatarUrl"])
+            ?? Self.optionalString(info["headurl"])
+            ?? Self.optionalString(info["headUrl"])
+            ?? Self.optionalString(info["pic"])
+        let avatar = avatarRaw.flatMap(Self.normalizedAvatarURL)
+        if nick == nil && avatar == nil { return nil }
+        return (nickname: nick, avatarURL: avatar)
+    }
+
+    private func postAccountMusicu(
+        comm: [String: Any],
+        module: String,
+        method: String,
+        param: [String: Any]
+    ) async -> [String: Any]? {
+        let payload: [String: Any] = [
+            "comm": comm,
+            "request": [
+                "module": module,
+                "method": method,
+                "param": param
+            ]
+        ]
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+        let req = makeRequest(
+            url: Self.musicuURL,
+            method: "POST",
+            headers: [
+                "Content-Type": "application/json",
+                "User-Agent": "QQMusic 14090008(android 15)",
+                "Referer": "https://y.qq.com/"
+            ],
+            body: body,
+            jar: cookies
+        )
+        guard let result = try? await perform(req, jar: cookies, followRedirects: true),
+              result.response.statusCode == 200,
+              let json = Self.parseJSONObject(result.data) else { return nil }
+        return json
+    }
+
+    private static func responseBlock(_ json: [String: Any]) -> [String: Any]? {
+        for key in ["request", "req_0", "req"] {
+            if let block = json[key] as? [String: Any] { return block }
+        }
+        return nil
+    }
+
+    /// 资料接口不可用时仍保证有昵称和头像可展示：昵称取 Cookie 或用户编号，头像用 QQ 头像地址兜底。
+    private func applyProfileFallbacks() {
+        guard hasUsableAccount && !loginKey.isEmpty else { return }
+        if avatarURL.isEmpty {
+            avatarURL = Self.fallbackAvatarURL(uin: uin) ?? ""
+        }
+        if nickname.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            nickname = Self.cookieNickname(cookies, uin: uin) ?? "QQ音乐用户\(uin.suffix(4))"
+        }
+    }
+
+    private static func cookieNickname(_ cookies: [String: String], uin: String) -> String? {
+        let keys = ["ptnick_\(uin)", "ptnick_0\(uin)", "ptnick", "nick", "nickname"]
+        for key in keys {
+            if let raw = cookies[key] {
+                let decoded = raw.removingPercentEncoding ?? raw
+                if let usable = usableNickname(decoded) {
+                    return decodeHTMLEntities(usable)
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func fallbackAvatarURL(uin: String) -> String? {
+        guard hasUsableID(uin) else { return nil }
+        return "https://q.qlogo.cn/headimg_dl?dst_uin=\(encodeURIComponent(uin))&spec=100"
+    }
+
+    private static func normalizedAvatarURL(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        if value.hasPrefix("//") {
+            value = "https:" + value
+        } else if value.lowercased().hasPrefix("http://") {
+            value = "https://" + String(value.dropFirst(7))
+        }
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http",
+              let host = url.host, !host.isEmpty else { return nil }
+        return value
     }
 
     // MARK: - Search
