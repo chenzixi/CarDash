@@ -440,6 +440,10 @@ public enum DashFontDesign: String, Sendable, Hashable {
     case standard
     case mecha
     case serifOS
+    /// 书法歌词字体（Ma Shan Zheng，与模拟器一致）。
+    case lyricKai
+    /// 速度表窄体数字（Barlow Semi Condensed，与模拟器一致）。
+    case speedCondensed
 }
 
 public enum DashTextAlign: String, Sendable, Hashable {
@@ -509,6 +513,8 @@ public protocol DashCanvas: AnyObject {
     func restore()
     func translate(dx: Double, dy: Double)
     func scale(sx: Double, sy: Double)
+    func rotate(angle: Double)
+    func setAdditiveBlend()
     func clipRect(rect: DashRect)
     func clipPath(path: DashPath, evenOdd: Bool)
     func clipStrokedPath(path: DashPath, lineWidth: Double, cap: DashLineCap, join: DashLineJoin)
@@ -583,6 +589,8 @@ public protocol DashCanvas: AnyObject {
 }
 
 public extension DashCanvas {
+    func rotate(angle: Double) {}
+    func setAdditiveBlend() {}
     func notePaintedContent(_ rect: DashRect) {}
     var paintedContentRects: [DashRect] { [] }
 

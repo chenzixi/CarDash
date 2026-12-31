@@ -383,6 +383,8 @@
 		A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */ = {isa = PBXBuildFile; fileRef = D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */; };
 		CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */ = {isa = PBXBuildFile; fileRef = 808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */; };
 		EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */; };
+		B4A1C2D3E4F5061728394A5C /* BarlowSemiCondensed-SemiBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = B4A1C2D3E4F5061728394A5B /* BarlowSemiCondensed-SemiBold.ttf */; };
+		C5B2D3E4F5061728394A5B6D /* MaShanZheng-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = C5B2D3E4F5061728394A5B6C /* MaShanZheng-Regular.ttf */; };
 		4B4775744ED44894E12389E4 /* freedom_bokeh_mote.png in Resources */ = {isa = PBXBuildFile; fileRef = C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */; };
 		6FF1F08944269758FF1A64EC /* freedom_flame_blue.png in Resources */ = {isa = PBXBuildFile; fileRef = 9B04978D5074175D785E92E6 /* freedom_flame_blue.png */; };
 		138F5E749035854DB5A596AB /* freedom_flame_pink.png in Resources */ = {isa = PBXBuildFile; fileRef = FE0698A6868730383732C30A /* freedom_flame_pink.png */; };
@@ -824,6 +826,8 @@
 		D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_l.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_l.png"; sourceTree = "<group>"; };
 		808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "firefly_sam_wing_r.png"; path = "Sources/NinebotDashCore/Resources/Firefly/firefly_sam_wing_r.png"; sourceTree = "<group>"; };
 		A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "ChakraPetch-Bold.ttf"; path = "Sources/NinebotDashCore/Resources/Fonts/ChakraPetch-Bold.ttf"; sourceTree = "<group>"; };
+		B4A1C2D3E4F5061728394A5B /* BarlowSemiCondensed-SemiBold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "BarlowSemiCondensed-SemiBold.ttf"; path = "Sources/NinebotDashCore/Resources/Fonts/BarlowSemiCondensed-SemiBold.ttf"; sourceTree = "<group>"; };
+		C5B2D3E4F5061728394A5B6C /* MaShanZheng-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; name = "MaShanZheng-Regular.ttf"; path = "Sources/NinebotDashCore/Resources/Fonts/MaShanZheng-Regular.ttf"; sourceTree = "<group>"; };
 		C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_bokeh_mote.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_bokeh_mote.png"; sourceTree = "<group>"; };
 		9B04978D5074175D785E92E6 /* freedom_flame_blue.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_flame_blue.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_flame_blue.png"; sourceTree = "<group>"; };
 		FE0698A6868730383732C30A /* freedom_flame_pink.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; name = "freedom_flame_pink.png"; path = "Sources/NinebotDashCore/Resources/Freedom/freedom_flame_pink.png"; sourceTree = "<group>"; };
@@ -1116,6 +1120,8 @@
 				D681BE8B1AB835A4196F67FA /* firefly_sam_wing_l.png */,
 				808B3AA10B37E96E199955D1 /* firefly_sam_wing_r.png */,
 				A94E99502538B538B4E73042 /* ChakraPetch-Bold.ttf */,
+				B4A1C2D3E4F5061728394A5B /* BarlowSemiCondensed-SemiBold.ttf */,
+				C5B2D3E4F5061728394A5B6C /* MaShanZheng-Regular.ttf */,
 				C16FB4F98E6D92664FEBEAFF /* freedom_bokeh_mote.png */,
 				9B04978D5074175D785E92E6 /* freedom_flame_blue.png */,
 				FE0698A6868730383732C30A /* freedom_flame_pink.png */,
@@ -1506,6 +1512,8 @@
 				A12C7545A32D5C35FC48E8C7 /* firefly_sam_wing_l.png in Resources */,
 				CBCFAF8221B1533C5FE33F79 /* firefly_sam_wing_r.png in Resources */,
 				EB3D40F58704CD64ADC7CF66 /* ChakraPetch-Bold.ttf in Resources */,
+				B4A1C2D3E4F5061728394A5C /* BarlowSemiCondensed-SemiBold.ttf in Resources */,
+				C5B2D3E4F5061728394A5B6D /* MaShanZheng-Regular.ttf in Resources */,
 				4B4775744ED44894E12389E4 /* freedom_bokeh_mote.png in Resources */,
 				6FF1F08944269758FF1A64EC /* freedom_flame_blue.png in Resources */,
 				138F5E749035854DB5A596AB /* freedom_flame_pink.png in Resources */,
@@ -1933,7 +1941,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
@@ -1962,7 +1970,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 60;
+				CURRENT_PROJECT_VERSION = 61;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = iOSApp/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 16.0;

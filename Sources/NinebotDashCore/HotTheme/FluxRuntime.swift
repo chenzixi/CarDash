@@ -89,6 +89,7 @@ public final class ScopedHotDashCanvas: DashCanvas {
     }
 
     public func translate(dx: Double, dy: Double) { base.translate(dx: dx, dy: dy) }
+    public func rotate(angle: Double) { base.rotate(angle: angle) }
     public func scale(sx: Double, sy: Double) { base.scale(sx: sx, sy: sy) }
     public func clipRect(rect: DashRect) { base.clipRect(rect: rect) }
     public func clipPath(path: DashPath, evenOdd: Bool) { base.clipPath(path: path, evenOdd: evenOdd) }

@@ -64,6 +64,10 @@ public final class DashboardRenderer {
     private var fontCache: [FontCacheKey: CTFont] = [:]
     private var mechaCGFontLoaded: Bool = false
     private var mechaCGFont: CGFont? = nil
+    private var lyricKaiCGFontLoaded: Bool = false
+    private var lyricKaiCGFont: CGFont? = nil
+    private var speedCondensedCGFontLoaded: Bool = false
+    private var speedCondensedCGFont: CGFont? = nil
     private let imageCacheLock = NSLock()
     private var imageCache: [String: CachedSprite] = [:]
     private var imageCacheBytes: Int = 0
@@ -1103,6 +1107,57 @@ public final class DashboardRenderer {
         return mechaCGFont
     }
 
+    private func loadLyricKaiCGFontLocked() -> CGFont? {
+        if lyricKaiCGFontLoaded { return lyricKaiCGFont }
+        lyricKaiCGFontLoaded = true
+        lyricKaiCGFont = loadBundledCGFontLocked(fileName: "MaShanZheng-Regular", ext: "ttf")
+        return lyricKaiCGFont
+    }
+
+    private func loadSpeedCondensedCGFontLocked() -> CGFont? {
+        if speedCondensedCGFontLoaded { return speedCondensedCGFont }
+        speedCondensedCGFontLoaded = true
+        speedCondensedCGFont = loadBundledCGFontLocked(fileName: "BarlowSemiCondensed-SemiBold", ext: "ttf")
+        return speedCondensedCGFont
+    }
+
+    private func loadBundledCGFontLocked(fileName: String, ext: String) -> CGFont? {
+        var candidateBundles: [Bundle] = []
+        #if SWIFT_PACKAGE
+        candidateBundles.append(Bundle.module)
+        #endif
+        candidateBundles.append(Bundle.main)
+        candidateBundles.append(Bundle(for: DashboardRenderer.self))
+        let targetName = "\(fileName).\(ext)"
+        let fm = FileManager.default
+        var fontURL: URL? = nil
+        for bundle in candidateBundles {
+            if let resRoot = bundle.url(forResource: "Resources", withExtension: nil),
+               let enumerator = fm.enumerator(
+                   at: resRoot,
+                   includingPropertiesForKeys: [.isRegularFileKey],
+                   options: [.skipsHiddenFiles]
+               ) {
+                for case let url as URL in enumerator where url.lastPathComponent == targetName {
+                    fontURL = url
+                    break
+                }
+            }
+            if fontURL != nil { break }
+            if let direct = bundle.url(forResource: fileName, withExtension: ext) {
+                fontURL = direct
+                break
+            }
+        }
+        if let url = fontURL,
+           let data = try? Data(contentsOf: url),
+           let provider = CGDataProvider(data: data as CFData),
+           let cgFont = CGFont(provider) {
+            return cgFont
+        }
+        return nil
+    }
+
     fileprivate func makeFont(
         size: CGFloat,
         weight: DashFontWeight,
@@ -1130,6 +1185,20 @@ public final class DashboardRenderer {
             }
         case .serifOS:
             created = CTFontCreateWithName("TimesNewRomanPS-BoldMT" as CFString, roundedSize, nil)
+        case .lyricKai:
+            let cgFont = fontCacheLock.withLock { loadLyricKaiCGFontLocked() }
+            if let cgFont {
+                created = CTFontCreateWithGraphicsFont(cgFont, roundedSize, nil, nil)
+            } else {
+                created = CTFontCreateWithName("PingFangSC-Semibold" as CFString, roundedSize, nil)
+            }
+        case .speedCondensed:
+            let cgFont = fontCacheLock.withLock { loadSpeedCondensedCGFontLocked() }
+            if let cgFont {
+                created = CTFontCreateWithGraphicsFont(cgFont, roundedSize, nil, nil)
+            } else {
+                created = CTFontCreateWithName("DINCondensed-Bold" as CFString, roundedSize, nil)
+            }
         case .standard:
             #if canImport(UIKit)
             let uiWeight: UIFont.Weight
@@ -1459,6 +1528,14 @@ private final class CoreGraphicsDashCanvas: DashCanvas {
 
     func translate(dx: Double, dy: Double) {
         ctx.translateBy(x: CGFloat(dx), y: CGFloat(dy))
+    }
+
+    func rotate(angle: Double) {
+        ctx.rotate(by: CGFloat(angle))
+    }
+
+    func setAdditiveBlend() {
+        ctx.setBlendMode(.plusLighter)
     }
 
     func scale(sx: Double, sy: Double) {
