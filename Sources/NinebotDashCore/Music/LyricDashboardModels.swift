@@ -104,6 +104,8 @@ public struct LyricDashboardState: Equatable, Sendable {
     public var trackTitle: String
     public var artist: String
     public var album: String
+    /// 当前歌曲封面 URL（QQ 音乐等在线源）；为空时渲染器使用内置星球封面。
+    public var artworkURL: String?
     public var lines: [LyricLine]
     public var activeLineIndex: Int
     public var activeLineProgress: Double
@@ -115,6 +117,7 @@ public struct LyricDashboardState: Equatable, Sendable {
         trackTitle: String = "",
         artist: String = "",
         album: String = "",
+        artworkURL: String? = nil,
         lines: [LyricLine] = [],
         activeLineIndex: Int = -1,
         activeLineProgress: Double = 0.0,
@@ -125,6 +128,7 @@ public struct LyricDashboardState: Equatable, Sendable {
         self.trackTitle = trackTitle
         self.artist = artist
         self.album = album
+        self.artworkURL = artworkURL
         self.lines = lines
         self.activeLineIndex = activeLineIndex
         self.activeLineProgress = activeLineProgress

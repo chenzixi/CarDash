@@ -738,6 +738,7 @@ final class LyricDashboardCoordinator: ObservableObject {
             trackTitle: currentTrack?.name ?? "",
             artist: currentTrack?.artist ?? "",
             album: currentTrack?.album ?? "",
+            artworkURL: currentTrack?.coverURL,
             lines: lyricLines,
             activeLineIndex: index,
             activeLineProgress: progress,

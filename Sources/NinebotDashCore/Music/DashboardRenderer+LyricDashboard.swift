@@ -306,7 +306,7 @@ extension DashboardRenderer {
     }
 
     private func lyricCurvePath(curve c: LyricAuroraCurve, offset: Double, W: Double, H: Double, fs: Double, t: Double, xStart: Double = -0.03, xEnd: Double = 1.03) -> DashPath {
-        let steps = 96
+        let steps = 48
         let path = DashPath()
         for i in 0...steps {
             let xn = xStart + (Double(i) / Double(steps)) * (xEnd - xStart)
@@ -318,7 +318,7 @@ extension DashboardRenderer {
     }
 
     private func lyricBandPath(curve c: LyricAuroraCurve, scale: Double, W: Double, H: Double, fs: Double, t: Double) -> DashPath {
-        let steps = 96
+        let steps = 48
         let xStart = -0.03
         let xEnd = 1.03
         let path = DashPath()
@@ -392,7 +392,7 @@ extension DashboardRenderer {
 
         for (ci, c) in lyricAuroraCurves.enumerated() {
             let hot = 0.56 + 0.10 * sin(timeSec * 0.32 + Double(ci) * 1.2)
-            let passes: [(Double, Double, Double)] = [(5.0 * c.width, 0.18, 14.0), (1.95 * c.width, 0.76, 10.0), (0.95 * c.width, 0.55, 0.0)]
+            let passes: [(Double, Double, Double)] = [(5.0 * c.width, 0.18, 0.0), (1.95 * c.width, 0.76, 8.0), (0.95 * c.width, 0.55, 0.0)]
             let coreColor = lc(118, 208, 255, 1.0)
             let path = lyricCurvePath(curve: c, offset: 0, W: W, H: H, fs: fs, t: timeSec)
             for pass in passes {
@@ -408,10 +408,10 @@ extension DashboardRenderer {
                 )
                 canvas.restore()
             }
-            for k in -4...4 where k != 0 {
+            for k in -3...3 where k != 0 {
                 let ak = abs(k)
-                let alpha = 0.12 + 0.060 * Double(4 - ak)
-                let lw: Double = ak == 1 ? 1.25 : (ak == 2 ? 1.0 : (ak == 3 ? 0.82 : 0.66))
+                let alpha = 0.12 + 0.060 * Double(3 - ak)
+                let lw: Double = ak == 1 ? 1.25 : (ak == 2 ? 1.0 : 0.82)
                 let p = lyricCurvePath(curve: c, offset: Double(k) * 3.0 * fs, W: W, H: H, fs: fs, t: timeSec + Double(k) * 0.14)
                 canvas.strokePath(path: p, color: coreColor.withAlpha(alpha * 0.92), lineWidth: lw * fs, cap: .round, join: .round, dash: nil)
             }
@@ -534,6 +534,23 @@ extension DashboardRenderer {
         let hash = Int(lyricVinylHash(title + "|" + artist))
         let palettes = lyricVinylPalettes()
         let pal = (title.isEmpty || title == "零距离的思念") ? palettes[5] : palettes[hash % palettes.count]
+        let vinylAngle = state.isPlaying ? Date().timeIntervalSinceReferenceDate * 1.15 : 0.85
+        let artworkURL = state.artworkURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artwork = lyricArtworkImage(for: artworkURL)
+        let artworkName = (artwork != nil && artworkURL?.isEmpty == false)
+            ? DashboardRenderer.lyricArtworkDrawPrefix + artworkURL!
+            : nil
+        let artworkHash = lyricVinylHash(artworkURL ?? "")
+        let artworkToken: String
+        if let artwork {
+            artworkToken = "cover-\(artworkHash)-\(artwork.width)x\(artwork.height)"
+        } else if artworkURL?.isEmpty == false {
+            artworkToken = "cover-loading-\(artworkHash)"
+        } else {
+            artworkToken = "planet"
+        }
+        let pivotX = gx + RD * 0.94
+        let pivotY = gy + RD * 0.97
 
         canvas.drawRadialGlow(cx: gx, cy: gy, radius: R * 1.62, innerColor: lc(26, 110, 245, 0.36), outerColor: lc(26, 110, 245, 0))
         canvas.drawRadialGlow(cx: gx, cy: gy, radius: RD * 1.22, innerColor: lc(40, 146, 255, 0.20), outerColor: lc(40, 146, 255, 0))
@@ -548,28 +565,156 @@ extension DashboardRenderer {
         canvas.fillCircle(cx: gx, cy: gy, radius: RD + 5 * fs, color: lc(1, 6, 20, 0.92))
         canvas.restore()
 
-        // 黑胶盘体
-        let discPath = circlePath(cx: gx, cy: gy, radius: RD)
+        // 黑胶盘体（沟槽、星球封面和斑块变化很少，按尺寸/歌曲缓存为位图后只做旋转合成）
+        let lyricScaleX = Double(canvas.screen.backingPixelWidth) / max(1.0, W)
+        let lyricScaleY = Double(canvas.screen.backingPixelHeight) / max(1.0, H)
+        let discD = RD * 2.0
+        let discPixelW = max(2, Int((discD * lyricScaleX).rounded()))
+        let discPixelH = max(2, Int((discD * lyricScaleY).rounded()))
+        let discKey = "lyric-disc-rot-v3-\(Int(W.rounded()))x\(Int(H.rounded()))-\(discPixelW)x\(discPixelH)-\(hash)-\(title.isEmpty ? 1 : 0)-\(artworkToken)"
+        let discCached = renderLyricGeneratedLayer(
+            named: discKey,
+            screen: canvas.screen,
+            pixelWidth: discPixelW,
+            pixelHeight: discPixelH,
+            scaleX: lyricScaleX,
+            scaleY: lyricScaleY
+        ) { layer in
+            drawLyricDiscBody(
+                canvas: layer,
+                cx: RD,
+                cy: RD,
+                RD: RD,
+                fs: fs,
+                hash: hash,
+                pal: pal,
+                angle: 0.0,
+                includesBase: false,
+                artworkName: artworkName,
+                artworkPixelW: artwork?.width,
+                artworkPixelH: artwork?.height
+            )
+        } != nil
+        if discCached {
+            drawLyricDiscBase(canvas: canvas, cx: gx, cy: gy, RD: RD, pal: pal)
+            canvas.drawImage(
+                name: discKey,
+                cx: gx,
+                cy: gy,
+                width: discD,
+                height: discD,
+                anchorX: 0.5,
+                anchorY: 0.5,
+                rotationDeg: vinylAngle * 180.0 / Double.pi,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                alpha: 1.0,
+                additive: false
+            )
+        } else {
+            drawLyricDiscBody(
+                canvas: canvas,
+                cx: gx,
+                cy: gy,
+                RD: RD,
+                fs: fs,
+                hash: hash,
+                pal: pal,
+                angle: vinylAngle,
+                includesBase: true,
+                artworkName: artworkName,
+                artworkPixelW: artwork?.width,
+                artworkPixelH: artwork?.height
+            )
+        }
+
+        // 转盘外环、螺钉、唱臂和枢轴同样是静态矢量，缓存后避免每帧重复阴影合成。
+        let frontPixelW = max(2, canvas.screen.backingPixelWidth)
+        let frontPixelH = max(2, canvas.screen.backingPixelHeight)
+        let frontKey = "lyric-arm-v1-\(Int(W.rounded()))x\(Int(H.rounded()))-\(frontPixelW)x\(frontPixelH)"
+        let frontCached = renderLyricGeneratedLayer(
+            named: frontKey,
+            screen: canvas.screen,
+            pixelWidth: frontPixelW,
+            pixelHeight: frontPixelH,
+            scaleX: lyricScaleX,
+            scaleY: lyricScaleY
+        ) { layer in
+            drawLyricGaugeFront(canvas: layer, W: W, H: H, fs: fs, gx: W * 0.068, gy: H * 0.285, RD: H * 0.36 * 0.90)
+        } != nil
+        if frontCached {
+            canvas.drawImage(
+                name: frontKey,
+                cx: W * 0.5,
+                cy: H * 0.5,
+                width: W,
+                height: H,
+                anchorX: 0.5,
+                anchorY: 0.5,
+                rotationDeg: 0.0,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                alpha: 1.0,
+                additive: false
+            )
+        } else {
+            drawLyricGaugeFront(canvas: canvas, W: W, H: H, fs: fs, gx: gx, gy: gy, RD: RD)
+        }
+
+        // 功率读数：紧跟在唱臂枢轴正后方同一水平线，负值保留负号（动能回收）
+        let darkGlow = lc(2, 10, 30, 0.78)
+        let rawKw = (snapshot.vehiclePowerWatts ?? 0.0) / 1000.0
+        let kwValue = max(-9.9, min(9.9, rawKw))
+        let kwText = String(format: "%.1f", kwValue)
+        let kwSize = 40 * fs
+        let kwUnitSize = 18 * fs
+        let kwX = pivotX + 22 * fs
+        let kwY = pivotY
+        let kwW = lyricEstimatedWidth(kwText, fontSize: kwSize)
+        drawLyricText(canvas, kwText, x: kwX, y: kwY, size: kwSize, weight: .bold, color: lc(255, 255, 255), align: .left, glow: darkGlow)
+        drawLyricText(canvas, "kW", x: kwX + kwW + 5 * fs, y: kwY + 8 * fs, size: kwUnitSize, weight: .semibold, color: lc(255, 255, 255), align: .left, glow: darkGlow)
+    }
+
+    private func drawLyricDiscBase(canvas: DashCanvas, cx: Double, cy: Double, RD: Double, pal: LyricPalette) {
+        let discPath = circlePath(cx: cx, cy: cy, radius: RD)
         canvas.save()
         canvas.clipPath(path: discPath, evenOdd: false)
-        canvas.fillRect(rect: DashRect(x: gx - RD, y: gy - RD, width: RD * 2, height: RD * 2), color: lc(2, 9, 24))
+        canvas.fillRect(rect: DashRect(x: cx - RD, y: cy - RD, width: RD * 2, height: RD * 2), color: lc(2, 9, 24))
         canvas.drawRadialGradient(
-            cx: gx - RD * 0.28, cy: gy - RD * 0.30, radius: RD * 1.02,
+            cx: cx - RD * 0.28, cy: cy - RD * 0.30, radius: RD * 1.02,
             colors: [lc(10, 29, 66), lc(4, 16, 42), lc(2, 9, 24), lc(2, 8, 22), lc(10, 42, 96)],
             locations: [0.0, 0.38, 0.78, 0.95, 1.0]
         )
+        canvas.restore()
+    }
 
-        let vinylAngle: Double
-        if state.isPlaying {
-            vinylAngle = Date().timeIntervalSinceReferenceDate * 1.15
-        } else {
-            vinylAngle = 0.85
+    private func drawLyricDiscBody(
+        canvas: DashCanvas,
+        cx: Double,
+        cy: Double,
+        RD: Double,
+        fs: Double,
+        hash: Int,
+        pal: LyricPalette,
+        angle: Double,
+        includesBase: Bool,
+        artworkName: String?,
+        artworkPixelW: Int?,
+        artworkPixelH: Int?
+    ) {
+        if includesBase {
+            drawLyricDiscBase(canvas: canvas, cx: cx, cy: cy, RD: RD, pal: pal)
         }
+
+        // 旋转层仍需裁切到唱片圆形。
+        let discPath = circlePath(cx: cx, cy: cy, radius: RD)
+        canvas.save()
+        canvas.clipPath(path: discPath, evenOdd: false)
 
         // 随唱片旋转的沟槽、高光、反光
         canvas.save()
-        canvas.translate(dx: gx, dy: gy)
-        canvas.rotate(angle: vinylAngle)
+        canvas.translate(dx: cx, dy: cy)
+        canvas.rotate(angle: angle)
         let RC_RATIO = 0.66
         let grooveCount = 38
         for i in 0..<grooveCount {
@@ -610,8 +755,8 @@ extension DashboardRenderer {
         // 中心大号圆形歌曲封面
         let RC = RD * RC_RATIO
         canvas.save()
-        canvas.translate(dx: gx, dy: gy)
-        canvas.rotate(angle: vinylAngle)
+        canvas.translate(dx: cx, dy: cy)
+        canvas.rotate(angle: angle)
         canvas.strokePath(path: circlePath(cx: 0, cy: 0, radius: RC + 3.2 * fs), color: lc(2, 12, 34, 0.88), lineWidth: 5.2 * fs, cap: .butt, join: .miter, dash: nil)
         canvas.save()
         canvas.setShadow(blur: 16 * fs, color: lc(0, 4, 16, 0.72))
@@ -626,6 +771,38 @@ extension DashboardRenderer {
             colors: [lc(1, 6, 22), pal.c2, lc(5, 20, 47)],
             locations: [0.0, 0.5, 1.0]
         )
+
+        if let artworkName,
+           let artworkPixelW, let artworkPixelH,
+           artworkPixelW > 0, artworkPixelH > 0 {
+            // 专辑图按 AspectFill 填满圆形封面；外层已经完成圆形裁切和唱片旋转。
+            let coverScale = max(RC * 2.0 / Double(artworkPixelW), RC * 2.0 / Double(artworkPixelH))
+            let drawW = Double(artworkPixelW) * coverScale
+            let drawH = Double(artworkPixelH) * coverScale
+            canvas.drawImage(
+                name: artworkName,
+                cx: 0,
+                cy: 0,
+                width: drawW,
+                height: drawH,
+                anchorX: 0.5,
+                anchorY: 0.5,
+                rotationDeg: 0.0,
+                scaleX: 1.0,
+                scaleY: 1.0,
+                alpha: 1.0,
+                additive: false
+            )
+            canvas.drawRadialGradient(
+                cx: 0, cy: 0, radius: RC,
+                colors: [lc(0, 0, 0, 0), lc(0, 0, 0, 0), lc(0, 4, 18, 0.10), lc(0, 4, 20, 0.34)],
+                locations: [0.0, 0.58, 0.84, 1.0]
+            )
+            canvas.restore() // 封面圆形裁切
+            canvas.restore() // 封面旋转/位移
+            canvas.restore() // 黑胶旋转层裁切
+            return
+        }
 
         var rng = LyricLCG(state: UInt32(truncatingIfNeeded: hash ^ 0x51ed270b))
         for _ in 0..<28 {
@@ -706,23 +883,38 @@ extension DashboardRenderer {
         canvas.restore()
         canvas.restore()
 
+
+    }
+
+    private func drawLyricGaugeFront(
+        canvas: DashCanvas,
+        W: Double,
+        H: Double,
+        fs: Double,
+        gx: Double,
+        gy: Double,
+        RD: Double
+    ) {
+        let cx = gx
+        let cy = gy
+
         // 转盘亮环与螺钉
         canvas.save()
         canvas.setShadow(blur: 12 * fs, color: lc(60, 170, 255, 0.85))
-        canvas.strokePath(path: circlePath(cx: gx, cy: gy, radius: RD + 11.5 * fs), color: lc(96, 190, 255, 0.32), lineWidth: 2.0 * fs, cap: .butt, join: .miter, dash: nil)
+        canvas.strokePath(path: circlePath(cx: cx, cy: cy, radius: RD + 11.5 * fs), color: lc(96, 190, 255, 0.32), lineWidth: 2.0 * fs, cap: .butt, join: .miter, dash: nil)
         canvas.restore()
         for i in 0..<6 {
             let a = (Double(i) / 6.0) * Double.pi * 2.0 + 0.4
-            let rx = gx + cos(a) * (RD + 16.5 * fs)
-            let ry = gy + sin(a) * (RD + 16.5 * fs)
+            let rx = cx + cos(a) * (RD + 16.5 * fs)
+            let ry = cy + sin(a) * (RD + 16.5 * fs)
             canvas.fillCircle(cx: rx, cy: ry, radius: 1.5 * fs, color: lc(150, 214, 255, 0.52))
         }
 
         // 唱臂：枢轴（右下）→ 细金属臂管 → 银色唱头 → 唱针
-        let pivotX = gx + RD * 0.94
-        let pivotY = gy + RD * 0.97
-        let stylusX = gx - RD * 0.14
-        let stylusY = gy + RD * 0.74
+        let pivotX = cx + RD * 0.94
+        let pivotY = cy + RD * 0.97
+        let stylusX = cx - RD * 0.14
+        let stylusY = cy + RD * 0.74
         let armAng = atan2(stylusY - pivotY, stylusX - pivotX)
         let armLen = hypot(stylusX - pivotX, stylusY - pivotY)
 
@@ -795,18 +987,7 @@ extension DashboardRenderer {
         canvas.fillCircle(cx: 0, cy: 0, radius: 1.5 * fs, color: lc(255, 255, 255))
         canvas.restore()
 
-        // 功率读数：紧跟在唱臂枢轴正后方同一水平线，负值保留负号（动能回收）
-        let darkGlow = lc(2, 10, 30, 0.78)
-        let rawKw = (snapshot.vehiclePowerWatts ?? 0.0) / 1000.0
-        let kwValue = max(-9.9, min(9.9, rawKw))
-        let kwText = String(format: "%.1f", kwValue)
-        let kwSize = 40 * fs
-        let kwUnitSize = 18 * fs
-        let kwX = pivotX + 22 * fs
-        let kwY = pivotY
-        let kwW = lyricEstimatedWidth(kwText, fontSize: kwSize)
-        drawLyricText(canvas, kwText, x: kwX, y: kwY, size: kwSize, weight: .bold, color: lc(255, 255, 255), align: .left, glow: darkGlow)
-        drawLyricText(canvas, "kW", x: kwX + kwW + 5 * fs, y: kwY + 8 * fs, size: kwUnitSize, weight: .semibold, color: lc(255, 255, 255), align: .left, glow: darkGlow)
+
     }
 
     // MARK: - Lyric stage
@@ -1132,10 +1313,9 @@ extension DashboardRenderer {
     }
 
     private func drawLyricGlowDot(canvas: DashCanvas, x: Double, y: Double, radius: Double, color: DashColor, glow: Double) {
-        canvas.save()
-        canvas.setShadow(blur: radius * 6.0 * glow, color: color.withAlpha(0.72))
+        // 星屑数量较多，使用两层实心圆模拟辉光，避免每颗粒子都触发一次 CoreGraphics 阴影离屏合成。
+        canvas.fillCircle(cx: x, cy: y, radius: radius * (2.2 + glow), color: color.withAlpha(0.10))
         canvas.fillCircle(cx: x, cy: y, radius: radius, color: color)
-        canvas.restore()
     }
 
     private func circlePath(cx: Double, cy: Double, radius: Double) -> DashPath {

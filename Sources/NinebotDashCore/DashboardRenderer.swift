@@ -75,6 +75,21 @@ public final class DashboardRenderer {
     private var spriteURLIndex: [String: URL]?
     private var missingImages: Set<String> = []
     private var dynamicMapBackdrop: CGImage?
+    /// 歌词仪表中按“尺寸 + 封面/唱臂样式”缓存的静态位图，避免每帧重绘上百条沟槽、斑块和阴影。
+    private let lyricGeneratedLayers: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 12
+        cache.totalCostLimit = 48 * 1024 * 1024
+        return cache
+    }()
+    private let lyricArtworkCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+    private let lyricArtworkLock = NSLock()
+    private var lyricArtworkTasks: [String: URLSessionDataTask] = [:]
     private var customWallpaperThemeId: String?
     private var customWallpaperImage: CGImage?
     private var customWallpaperConfig: CustomWallpaperConfig = CustomWallpaperConfig()
@@ -283,6 +298,99 @@ public final class DashboardRenderer {
         return (scaled, true)
     }
 
+    /// 生成并缓存歌词仪表的局部静态图层。调用方使用逻辑坐标绘制，缓存位图按当前车机/手机像素倍率栅格化。
+    func renderLyricGeneratedLayer(
+        named name: String,
+        screen: DashScreenProfile,
+        pixelWidth: Int,
+        pixelHeight: Int,
+        scaleX: Double,
+        scaleY: Double,
+        draw: (DashCanvas) -> Void
+    ) -> CGImage? {
+        if let cached = lyricGeneratedLayers.object(forKey: name as NSString) {
+            return cached
+        }
+        guard pixelWidth > 0, pixelHeight > 0, scaleX > 0, scaleY > 0 else { return nil }
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: pixelWidth,
+            height: pixelHeight,
+            bitsPerComponent: 8,
+            bytesPerRow: pixelWidth * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else { return nil }
+
+        // 与主渲染缓冲一致：DashCanvas 使用左上原点的逻辑坐标，CGContext 内部翻转 Y。
+        ctx.translateBy(x: 0, y: CGFloat(pixelHeight))
+        ctx.scaleBy(x: CGFloat(scaleX), y: -CGFloat(scaleY))
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsFontSmoothing(true)
+        ctx.setShouldSmoothFonts(true)
+
+        let canvas = CoreGraphicsDashCanvas(
+            ctx: ctx,
+            screen: screen,
+            colorSpace: colorSpace,
+            fontProvider: self,
+            shadowScale: CGFloat(min(scaleX, scaleY)),
+            deviceScaleX: scaleX,
+            deviceScaleY: scaleY,
+            customWallpaperImage: nil,
+            customWallpaperConfig: CustomWallpaperConfig(isEnabled: false),
+            customWallpaperGeneration: 0
+        )
+        draw(canvas)
+        guard let image = ctx.makeImage() else { return nil }
+        let cost = max(1, image.bytesPerRow * image.height)
+        lyricGeneratedLayers.setObject(image, forKey: name as NSString, cost: cost)
+        return image
+    }
+
+    static let lyricArtworkDrawPrefix = "__lyric_album__/"
+
+    /// 歌词黑胶中心封面：同步返回已解码缓存；未命中时后台下载，后续渲染帧自动替换内置星球。
+    func lyricArtworkImage(for urlString: String?) -> CGImage? {
+        guard let url = normalizedLyricArtworkURL(urlString) else { return nil }
+        let key = url.absoluteString as NSString
+        if let cached = lyricArtworkCache.object(forKey: key) { return cached }
+
+        let task = lyricArtworkLock.withLock { () -> URLSessionDataTask? in
+            guard lyricArtworkTasks[url.absoluteString] == nil else { return nil }
+            let task = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
+                guard let self else { return }
+                self.lyricArtworkLock.withLock {
+                    _ = self.lyricArtworkTasks.removeValue(forKey: url.absoluteString)
+                }
+                guard let data,
+                      let source = CGImageSourceCreateWithData(data as CFData, nil),
+                      let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return }
+                let cost = max(1, image.bytesPerRow * image.height)
+                self.lyricArtworkCache.setObject(image, forKey: key, cost: cost)
+            }
+            lyricArtworkTasks[url.absoluteString] = task
+            return task
+        }
+        task?.resume()
+        return nil
+    }
+
+    private func normalizedLyricArtworkURL(_ urlString: String?) -> URL? {
+        guard var value = urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !value.isEmpty,
+              let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https" else { return nil }
+        if value.contains("y.gtimg.cn"),
+           let range = value.range(of: #"T002R\d+x\d+M000"#, options: .regularExpression) {
+            value.replaceSubrange(range, with: "T002R800x800M000")
+        }
+        return URL(string: value) ?? url
+    }
+
     // MARK: - Render timing
 
     public func recordRenderMs(_ ms: Double) {
@@ -330,6 +438,12 @@ public final class DashboardRenderer {
             missingImages.removeAll(keepingCapacity: false)
             scaledImageCache.removeAll(keepingCapacity: false)
             scaledImageCacheBytes = 0
+        }
+        lyricGeneratedLayers.removeAllObjects()
+        lyricArtworkCache.removeAllObjects()
+        lyricArtworkLock.withLock {
+            lyricArtworkTasks.values.forEach { $0.cancel() }
+            lyricArtworkTasks.removeAll()
         }
     }
 
@@ -1283,6 +1397,13 @@ public final class DashboardRenderer {
     fileprivate func loadImage(named name: String) -> CGImage? {
         if name == "__nav_map_backdrop" {
             return imageCacheLock.withLock { dynamicMapBackdrop }
+        }
+        if let generated = lyricGeneratedLayers.object(forKey: name as NSString) {
+            return generated
+        }
+        if name.hasPrefix(Self.lyricArtworkDrawPrefix) {
+            let rawURL = String(name.dropFirst(Self.lyricArtworkDrawPrefix.count))
+            return lyricArtworkImage(for: rawURL)
         }
 
         let cachedHit: (CGImage?, Bool, URL?, Bool) = imageCacheLock.withLock {
