@@ -521,18 +521,24 @@ public struct VehicleGearReading: Equatable, Codable, Sendable {
     /// 刹车日志（0x03BF/0x01BD、0x00F9/0x02FB、0x01FD）中 bit5 始终为 1，按键脉冲锁存不会被普通刹车误触发。
     /// 优先级：R（port bit2=0）→ H（高 4 位=0x30）→ P（port bit6=0 或按键锁存）→ H（bit9 过渡）→ 低 4 位档位。
     /// R 档倒车时 gear 高 4 位也可能同时为 0x30，必须先判 R，否则静止时会先误显示 H，行驶后才变数字。
+    /// 骑行中（速度 ≥ 6km/h）的 bit2 低脉冲是“倒车键触发定速巡航”，不是 R 档；巡航状态位有效时同样不显示 R。
     public static func fromAPTA8State(
         gear: Int?,
         rawGearByte: Int?,
         statusBits: UInt16?,
         portBits: UInt16?,
-        parkLatched: Bool = false
+        parkLatched: Bool = false,
+        movingSpeedKmh: Double? = nil
     ) -> VehicleGearReading {
         guard let g = gear else { return VehicleGearReading() }
         let base = fromExternalControllerRaw(g)
         guard base.hasData else { return VehicleGearReading() }
         let confirmedHold = ((rawGearByte ?? 0) & 0xF0) == 0x30
-        let isReverse = portBits.map { ($0 & 0x0004) == 0 } ?? false
+        let cruiseActive = ((statusBits ?? 0) & 0x0040) != 0
+        let cruiseToggleAtRidingSpeed = (movingSpeedKmh ?? 0) >= 6.0
+        let isReverse = (portBits.map { ($0 & 0x0004) == 0 } ?? false)
+            && !cruiseActive
+            && !cruiseToggleAtRidingSpeed
         let isPark = parkLatched || (portBits.map { ($0 & 0x0040) == 0 } ?? false)
         let isHoldTransition = ((statusBits ?? 0) & 0x0200) != 0
         let override: String?
@@ -723,6 +729,9 @@ public struct TelemetrySnapshot: Sendable {
     /// External controller (APT NeoPolo A8 / FarDriver) MOS temperature in ℃ (`nil` when no controller reports it).
     public var controllerTempC: Int?
 
+    /// 外接控制器上报的定速巡航状态（当前仅 APT A8 解析）。
+    public var cruiseControlActive: Bool
+
     /// Active vehicle gear / riding mode (Ninebot `DIS 0x01:0x09` or external controller gear).
     public var vehicleGear: VehicleGearReading
 
@@ -769,6 +778,7 @@ public struct TelemetrySnapshot: Sendable {
         weather: WeatherReading = WeatherReading(),
         nitro: NitroReading = NitroReading(),
         controllerTempC: Int? = nil,
+        cruiseControlActive: Bool = false,
         vehicleGear: VehicleGearReading = VehicleGearReading(),
         wallpaper: WallpaperPresentation = WallpaperPresentation()
     ) {
@@ -811,6 +821,7 @@ public struct TelemetrySnapshot: Sendable {
         self.weather = weather
         self.nitro = nitro
         self.controllerTempC = controllerTempC
+        self.cruiseControlActive = cruiseControlActive
         self.vehicleGear = vehicleGear
         self.wallpaper = wallpaper
     }

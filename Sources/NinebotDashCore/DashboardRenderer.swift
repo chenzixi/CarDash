@@ -820,6 +820,13 @@ public final class DashboardRenderer {
                         installId: installId,
                         reactiveFX: reactiveFX
                     )
+                    drawHotThemeRidingModeOverlay(
+                        canvas: canvas,
+                        screen: screenProfile,
+                        snapshot: effectiveSnapshot,
+                        installId: installId,
+                        reactiveFX: reactiveFX
+                    )
                 }
             } else {
                 FluxRuntime.drawFailSafeSpeedHUD(
@@ -829,6 +836,11 @@ public final class DashboardRenderer {
                 )
             }
             drawWeatherAlertBanner(canvas: canvas, s: effectiveSnapshot)
+            drawHotThemeCruiseIcon(
+                canvas: canvas,
+                s: effectiveSnapshot,
+                installId: installId
+            )
             // Shared external-controller temperature badge for hot-loaded community themes too:
             // placed by bestBadgeRect using the theme's painted content rects (no per-theme edits).
             drawControllerTempBadge(
@@ -2310,6 +2322,80 @@ private func drawHotThemeDateOverlay(
     }
 }
 
+/// MiSport / MiSport Ultra 顶部中央状态：E/D/S 时把原 `READY` 替换为中文骑行模式。
+/// 颜色沿用主题档位域：E 经济绿、D 舒适蓝、S 运动红；P/H/R 等特殊状态不在这里改写。
+private func drawHotThemeRidingModeOverlay(
+    canvas: DashCanvas,
+    screen: DashScreenProfile,
+    snapshot: TelemetrySnapshot,
+    installId: String,
+    reactiveFX: ReactiveThemeState
+) {
+    let isUltra = installId == "hot.silencexsj.misport_ultra"
+    let isMiSport = installId == "hot.zyfzsi.misport"
+    guard isUltra || isMiSport, screen.isZeehoFullScreenViewport else { return }
+    guard !isNavigationSessionActive(snapshot.navigation) else { return }
+
+    let gear = snapshot.vehicleGear.label.uppercased()
+    let modeText: String
+    let modeColor: DashColor
+    switch gear {
+    case "E":
+        modeText = "经济"
+        modeColor = rgba(52.0, 238.0, 142.0, 1.0)
+    case "D":
+        modeText = "舒适"
+        modeColor = rgba(72.0, 168.0, 255.0, 1.0)
+    case "S":
+        modeText = "运动"
+        modeColor = rgba(255.0, 78.0, 82.0, 1.0)
+    default:
+        return
+    }
+
+    let width = screen.width
+    let height = screen.height
+    let u = width / 848.0
+    let edge = dClamp(width * 0.018, 10.0 * u, 22.0 * u)
+    let stageX = edge
+    let stageW = dMax(240.0, (width - edge) - stageX)
+    let topBarY = dMax(4.0, height * 0.022)
+    let topBarH = dClamp(height * 0.108, 36.0 * u, 58.0 * u)
+    let sc = dMin(u, dMin(stageW / 780.0, topBarH / 46.0))
+    let centerX = width * 0.5
+    let centerY = topBarY + topBarH * 0.42 + 1.0 * sc
+    let fontSize = dMax(14.5, 20.0 * sc)
+
+    let restoreW = fontSize * 4.8
+    let restoreH = fontSize * 1.85
+    redrawHotThemeBackdropRegion(
+        canvas: canvas,
+        screen: screen,
+        snapshot: snapshot,
+        reactiveFX: reactiveFX,
+        region: DashRect(
+            x: centerX - restoreW * 0.5,
+            y: centerY - fontSize * 0.92,
+            width: restoreW,
+            height: restoreH
+        )
+    )
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+    canvas.drawText(
+        text: modeText,
+        x: centerX,
+        y: centerY,
+        size: fontSize,
+        weight: DashFontWeight.heavy,
+        color: modeColor,
+        align: DashTextAlign.center,
+        monoDigits: false
+    )
+    canvas.restore()
+}
+
 /// 把指定区域恢复成极核主题的底图 / 壁纸 + 与 `drawThemeBackdrop` 相同的遮罩层。
 private func redrawHotThemeBackdropRegion(
     canvas: DashCanvas,
@@ -2645,6 +2731,103 @@ private func drawHotThemeControllerTempText(
     }
     canvas.restore()
     return true
+}
+
+/// MiSport / MiSport Ultra 的 APT 定速巡航状态：绿色矢量巡航表图标，
+/// 锚定在中央大速度数字右上角。两套极核主题共用同一套位置与绘制，避免风格漂移。
+private func drawHotThemeCruiseIcon(
+    canvas: DashCanvas,
+    s: TelemetrySnapshot,
+    installId: String
+) {
+    guard s.cruiseControlActive else { return }
+    let isUltra = installId == "hot.silencexsj.misport_ultra"
+    let isMiSport = installId == "hot.zyfzsi.misport"
+    let sp = canvas.screen
+    guard isUltra || isMiSport, sp.isZeehoFullScreenViewport else { return }
+    // 导航态速度区会移动到右侧信息面板；当前先只处理用户实车截图对应的巡航主界面。
+    guard !isNavigationSessionActive(s.navigation) else { return }
+
+    let width = sp.width
+    let height = sp.height
+    let speedDigits = max(1, dashboardSpeedText(s).count)
+    // 一位数“0”时中心约在 W*0.59；速度位数增加时随数字右缘向右避让。
+    let centerX = width * (0.565 + 0.026 * Double(min(speedDigits, 3)))
+    let centerY = height * 0.268
+    let side = dClamp(width * 0.043, 32.0, 48.0)
+    let green = rgba(54.0, 232.0, 116.0, 0.98)
+
+    canvas.save()
+    canvas.clipOutKeepouts()
+    canvas.setShadow(blur: 4.0, color: rgba(0.0, 0.0, 0.0, 0.58))
+    canvas.translate(dx: centerX - side * 0.5, dy: centerY - side * 0.5)
+    canvas.scale(sx: side / 64.0, sy: side / 64.0)
+
+    let gaugeCX = 35.0
+    let gaugeCY = 39.0
+    let gaugeR = 17.5
+
+    // 下方开口的 270° 速度表弧线。用折线采样，避免不同 Canvas 后端对圆弧方向解释不一致。
+    let arc = DashPath()
+    let arcSteps = 30
+    for i in 0...arcSteps {
+        let theta = (135.0 + 270.0 * Double(i) / Double(arcSteps)) * Double.pi / 180.0
+        let x = gaugeCX + gaugeR * cos(theta)
+        let y = gaugeCY + gaugeR * sin(theta)
+        if i == 0 {
+            arc.moveTo(x, y)
+        } else {
+            arc.lineTo(x, y)
+        }
+    }
+    canvas.strokePath(
+        path: arc,
+        color: green,
+        lineWidth: 4.4,
+        cap: DashLineCap.round,
+        join: DashLineJoin.round,
+        dash: nil
+    )
+
+    // 刻度
+    for degree in [180.0, 225.0, 270.0, 315.0, 360.0] {
+        let theta = degree * Double.pi / 180.0
+        let innerR = 9.2
+        let outerR = 13.2
+        canvas.drawLine(
+            x1: gaugeCX + innerR * cos(theta),
+            y1: gaugeCY + innerR * sin(theta),
+            x2: gaugeCX + outerR * cos(theta),
+            y2: gaugeCY + outerR * sin(theta),
+            color: green,
+            width: 3.5,
+            cap: DashLineCap.round
+        )
+    }
+
+    // 指针指向左上方，与巡航箭头形成标准 cruise 标识。
+    let needleTheta = 225.0 * Double.pi / 180.0
+    canvas.drawLine(
+        x1: gaugeCX + 2.0 * cos(needleTheta),
+        y1: gaugeCY + 2.0 * sin(needleTheta),
+        x2: gaugeCX + 12.0 * cos(needleTheta),
+        y2: gaugeCY + 12.0 * sin(needleTheta),
+        color: green,
+        width: 4.2,
+        cap: DashLineCap.round
+    )
+    canvas.fillCircle(cx: gaugeCX, cy: gaugeCY, radius: 3.8, color: green)
+
+    // 左上方斜向箭头（填充三角 + 圆头短杆）。
+    canvas.drawLine(x1: 20.8, y1: 6.2, x2: 13.0, y2: 14.0, color: green, width: 4.2, cap: DashLineCap.round)
+    let arrowHead = DashPath()
+    arrowHead.moveTo(6.4, 19.6)
+    arrowHead.lineTo(7.4, 9.4)
+    arrowHead.lineTo(16.6, 18.6)
+    arrowHead.close()
+    canvas.fillPath(path: arrowHead, color: green)
+
+    canvas.restore()
 }
 
 /// 外接控制器（APT NeoPolo A8 / 远驱）MOS 温度徽标。

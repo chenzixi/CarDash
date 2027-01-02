@@ -493,6 +493,8 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
     public var motorTempC: Int?
     public var gear: Int?
     public var brakeActive: Bool?
+    /// APT A8 定速巡航状态（status bit6 / 0x0040）；其他协议保持 nil。
+    public var cruiseActive: Bool?
     public var faultFlags: UInt16?
     /// 诊断用：控制器原始档位字节（高/低 4 位都保留），用于确认 P/H/R 状态位。
     public var rawGearByte: Int?
@@ -545,6 +547,7 @@ public struct ExternalControllerTelemetry: Sendable, Equatable {
         motorTempC = nil
         gear = nil
         brakeActive = nil
+        cruiseActive = nil
         faultFlags = nil
         rawGearByte = nil
         statusBits = nil

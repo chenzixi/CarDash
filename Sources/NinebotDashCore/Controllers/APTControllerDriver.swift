@@ -1276,6 +1276,9 @@ public final class APTControllerDriver: ExternalControllerDriver {
             Self.updateAPTParkLatch(sample: sample, telemetry: &telemetry)
             telemetry.throttleVoltageVolts = sample.throttleVoltageVolts
             telemetry.brakeActive = sample.brakeActive
+            // 2027-01-02 实车日志：骑行中点动倒车键开启巡航后 status bit6(0x0040) 置位，
+            // 再次点动/刹车退出时清零；倒车键本身的 bit2 脉冲不能按行驶中的 R 档处理。
+            telemetry.cruiseActive = (sample.statusBits & 0x0040) != 0
             telemetry.faultFlags = sample.faultBits & 0x07FF
             telemetry.lastUpdatedAt = now
 
@@ -1395,6 +1398,7 @@ public final class APTControllerDriver: ExternalControllerDriver {
             telemetry.rawGearByte = Int(f[30])
             telemetry.statusBits = nil
             telemetry.portBits = nil
+            telemetry.cruiseActive = nil
             telemetry.throttleVoltageVolts = nil
             telemetry.lastUpdatedAt = now
 

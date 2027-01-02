@@ -80,12 +80,14 @@ public enum TelemetrySourceArbiter {
                 rawGearByte: controllerTelemetry.rawGearByte,
                 statusBits: controllerTelemetry.statusBits,
                 portBits: controllerTelemetry.portBits,
-                parkLatched: controllerTelemetry.aptParkLatched
+                parkLatched: controllerTelemetry.aptParkLatched,
+                movingSpeedKmh: controllerTelemetry.speedKmh
             )
             snap.vehicleGear = ctrlGear.hasData ? ctrlGear : VehicleGearReading()
         } else {
             snap.vehicleGear = VehicleGearReading()
         }
+        snap.cruiseControlActive = activeControllerConnected && (controllerTelemetry.cruiseActive ?? false)
 
         // Power priority: External Controller (accurate modified high-power & regen) > Ninebot BLE > Smart BMS fallback
         if activeControllerConnected, let ctrlWatts = controllerTelemetry.powerWatts {

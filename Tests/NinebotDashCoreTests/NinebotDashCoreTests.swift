@@ -7486,6 +7486,22 @@ final class NinebotDashCoreTests: XCTestCase {
         XCTAssertEqual(feed(0x03FF, rpm: 500).displayLabel, "D")
         XCTAssertFalse(tel.aptParkLatched)
 
+        // 骑行中按倒车键开启/退出定速巡航：status bit6=0x0040 跟随，bit2 脉冲不能显示成 R。
+        let cruiseOn = feed(0x03FF, 0x0042, rpm: 154)
+        XCTAssertEqual(cruiseOn.displayLabel, "D")
+        XCTAssertTrue(tel.cruiseActive ?? false)
+        let cruiseToggleAtSpeed = VehicleGearReading.fromAPTA8State(
+            gear: tel.gear,
+            rawGearByte: tel.rawGearByte,
+            statusBits: 0x0002,
+            portBits: 0x02FB,
+            movingSpeedKmh: 11.2
+        )
+        XCTAssertNotEqual(cruiseToggleAtSpeed.displayLabel, "R")
+        let cruiseOff = feed(0x03FF, 0x0002, rpm: 150)
+        XCTAssertEqual(cruiseOff.displayLabel, "D")
+        XCTAssertFalse(tel.cruiseActive ?? true)
+
         // R 档倒车静止时 gearByte 高 4 位可能同时为 0x30，port bit2=0 必须优先显示 R，不能先闪 H
         let rAtStandstill = VehicleGearReading.fromAPTA8State(
             gear: 2,
